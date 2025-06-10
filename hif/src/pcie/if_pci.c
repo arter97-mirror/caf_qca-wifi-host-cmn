@@ -2369,8 +2369,8 @@ int hif_pci_bus_suspend(struct hif_softc *scn)
 	if (ret)
 		hif_err("draining fw_diag_ce not got cleaned");
 
-	ret = hif_try_complete_tasks(scn);
-	if (QDF_IS_STATUS_ERROR(ret)) {
+	if (QDF_IS_STATUS_ERROR(hif_try_complete_tasks(scn)) ||
+	    (ret == -EAGAIN)) {
 		hif_apps_irqs_enable(GET_HIF_OPAQUE_HDL(scn));
 		return -EBUSY;
 	}
