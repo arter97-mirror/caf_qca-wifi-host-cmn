@@ -6867,6 +6867,9 @@ typedef enum {
 #endif
 	wmi_service_delete_all_peer_bitmap_support,
 	wmi_service_l3_header_padding_enable,
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
+	wmi_service_wfd_r2,
+#endif
 	wmi_services_max,
 } wmi_conv_service_ids;
 #define WMI_SERVICE_UNAVAILABLE 0xFFFF
