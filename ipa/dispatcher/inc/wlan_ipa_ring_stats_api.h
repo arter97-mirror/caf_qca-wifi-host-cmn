@@ -56,5 +56,33 @@ struct ipa_ring_stats_event_params {
 	struct ipa_ring_stat *ring_stats;
 };
 
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+
+/**
+ * wlan_ipa_stats_init() - API to init IPA ring stats component
+ */
+QDF_STATUS wlan_ipa_ring_stats_init(void);
+
+/**
+ * wlan_ipa_stats_deinit() - API to deinit IPA ring stats component
+ */
+QDF_STATUS wlan_ipa_ring_stats_deinit(void);
+
+#else
+
+static inline
+QDF_STATUS wlan_ipa_ring_stats_init(void)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS wlan_ipa_ring_stats_deinit(void)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+#endif /* WLAN_FEATURE_IPA_RING_STATS */
+
 #endif /* __WLAN_IPA_RING_STATS_API_H__ */
 
