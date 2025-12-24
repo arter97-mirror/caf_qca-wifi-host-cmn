@@ -75,6 +75,9 @@
 #ifdef CONVERGED_P2P_ENABLE
 #include "wlan_p2p_api.h"
 #endif
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+#include "wmi_unified_ipa_ring_stats_api.h"
+#endif
 
 /*
  * If FW supports WMI_SERVICE_SCAN_CONFIG_PER_CHANNEL,
@@ -24723,6 +24726,10 @@ static void populate_tlv_events_id(WMI_EVT_ID *event_ids)
 #ifdef FEATURE_WLAN_TX_POWERBOOST
 	event_ids[wmi_pdev_power_boost_eventid] = WMI_PDEV_POWER_BOOST_EVENTID;
 #endif
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+	event_ids[wmi_vendor_get_ipa_ring_stats_id] =
+				WMI_IPA_RING_STATS_CONF_EVENTID;
+#endif
 }
 
 #ifdef WLAN_FEATURE_LINK_LAYER_STATS
@@ -25477,6 +25484,7 @@ void wmi_tlv_attach(wmi_unified_t wmi_handle)
 	wmi_coap_attach_tlv(wmi_handle);
 	wmi_mlme_attach_tlv(wmi_handle);
 	wmi_wifi_radar_attach_tlv(wmi_handle);
+	wmi_ipa_ring_stats_attach_tlv(wmi_handle);
 }
 qdf_export_symbol(wmi_tlv_attach);
 

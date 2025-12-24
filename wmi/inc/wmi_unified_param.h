@@ -5672,6 +5672,9 @@ typedef enum {
 	wmi_pdev_power_boost_eventid,
 #endif
 
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+	wmi_vendor_get_ipa_ring_stats_id,
+#endif
 	wmi_events_max,
 } wmi_conv_event_id;
 
