@@ -43,9 +43,21 @@
 
 #define IPA_SPS_DESC_SIZE 8
 #define IPA_DEFAULT_HDL 0
+
+#ifdef CONFIG_BORON
 #ifdef IPA_WDS_EASYMESH_FEATURE
-#define IPA_TA_PEER_ID_ATTRI 2
-#endif
+#define IPA_MSG_EX_NUM_ATTRIBS 3
+#else /* !IPA_WDS_EASYMESH_FEATURE */
+#define IPA_MSG_EX_NUM_ATTRIBS 2
+#endif /* IPA_WDS_EASYMESH_FEATURE */
+#else /* !CONFIG_BORON */
+#ifdef IPA_WDS_EASYMESH_FEATURE
+#define IPA_MSG_EX_NUM_ATTRIBS 2
+#else /* !IPA_WDS_EASYMESH_FEATURE */
+#define IPA_MSG_EX_NUM_ATTRIBS 1
+#endif /* IPA_WDS_EASYMESH_FEATURE */
+#endif /* CONFIG_BORON */
+
 #ifdef IPA_OPT_WIFI_DP
 #define IPA_WDI_MAX_FILTER 2
 #define IPA_WDI_MAX_TX_FILTER 3
@@ -611,7 +623,7 @@ static inline void wlan_ipa_wdi_get_wdi_version(struct wlan_ipa_priv *ipa_ctx)
 {
 	ipa_ctx->wdi_version = IPA_WDI_3;
 }
-#elif defined(QCA_WIFI_FIG) && defined(IPA_OPT_WIFI_DP)
+#elif defined(QCA_WIFI_FIG)
 static inline void wlan_ipa_wdi_get_wdi_version(struct wlan_ipa_priv *ipa_ctx)
 {
 	ipa_ctx->wdi_version = IPA_WDI_5;
@@ -3781,6 +3793,46 @@ wlan_ipa_save_bssid_iface_ctx(struct wlan_ipa_priv *ipa_ctx, uint8_t iface_id,
 		     mac_addr, QDF_MAC_ADDR_SIZE);
 }
 
+#ifdef CONFIG_BORON
+static QDF_STATUS
+wlan_ipa_set_msg_ex_txpt_classify_idx(struct wlan_ipa_priv *ipa_ctx,
+				      uint8_t vdev_id,
+				      const uint8_t *mac_addr,
+				      qdf_ipa_wlan_msg_ex_t *msg_ex)
+{
+	struct cdp_peer_output_param peer_info = {0};
+	QDF_STATUS status = QDF_STATUS_E_INVAL;
+
+	cdp_peer_get_info_by_peer_addr(ipa_ctx->dp_soc, (uint8_t *)mac_addr,
+				       vdev_id, &peer_info);
+
+	if (peer_info.txpt_classify_idx_valid) {
+		QDF_IPA_WLAN_MSG_EX_TXPT_CLASSIFY_IDX_TYPE(msg_ex) =
+			WLAN_HDR_ATTRIB_TXPKT_CLSSFY_INFO_INDX;
+
+		QDF_IPA_WLAN_MSG_EX_TXPT_CLASSIFY_IDX(msg_ex) =
+			peer_info.txpt_classify_idx;
+
+		ipa_info("vdev %u mac " QDF_MAC_ADDR_FMT " tx_classify_idx %u",
+			 vdev_id, QDF_MAC_ADDR_REF(mac_addr),
+			 peer_info.txpt_classify_idx);
+
+		status = QDF_STATUS_SUCCESS;
+	}
+
+	return status;
+}
+#else /* !CONFIG_BORON */
+static inline QDF_STATUS
+wlan_ipa_set_msg_ex_txpt_classify_idx(struct wlan_ipa_priv *ipa_ctx,
+				      uint8_t vdev_id,
+				      const uint8_t *mac_addr,
+				      qdf_ipa_wlan_msg_ex_t *msg_ex)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* CONFIG_BORON */
+
 #ifdef IPA_WDS_EASYMESH_FEATURE
 
 /** wlan_ipa_get_ta_peer_id() - Get peer_id with mac address
@@ -3835,15 +3887,15 @@ wlan_ipa_set_peer_id(struct wlan_ipa_priv *ipa_ctx,
 	QDF_IPA_MSG_META_MSG_LEN(meta) =
 		(sizeof(qdf_ipa_wlan_msg_ex_t) +
 		 sizeof(qdf_ipa_wlan_hdr_attrib_val_t) *
-		 IPA_TA_PEER_ID_ATTRI);
+		 IPA_MSG_EX_NUM_ATTRIBS);
 
 	msg_ex = qdf_mem_malloc(QDF_IPA_MSG_META_MSG_LEN(meta));
 	if (!msg_ex)
 		return QDF_STATUS_E_NOMEM;
 
 	wlan_ipa_set_msg_ifname_by_priv(ipa_ctx, net_dev, sessid, type, msg_ex);
-	msg_ex->num_of_attribs = IPA_TA_PEER_ID_ATTRI;
-	ipa_info("Num of attribute set to: %d", IPA_TA_PEER_ID_ATTRI);
+	msg_ex->num_of_attribs = IPA_MSG_EX_NUM_ATTRIBS;
+	ipa_info("Num of attribute set to: %d", IPA_MSG_EX_NUM_ATTRIBS);
 
 	msg_ex->attribs[0].attrib_type = WLAN_HDR_ATTRIB_MAC_ADDR;
 	if (wlan_ipa_uc_is_enabled(ipa_ctx->config)) {
@@ -3868,6 +3920,14 @@ wlan_ipa_set_peer_id(struct wlan_ipa_priv *ipa_ctx,
 	ipa_info("ta_peer_id set to: %d", ta_peer_id);
 	msg_ex->attribs[1].u.ta_peer_id = ta_peer_id;
 
+	status = wlan_ipa_set_msg_ex_txpt_classify_idx(ipa_ctx, sessid,
+						       mac_addr, msg_ex);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		ipa_err("vdev %u failed to get tx_classify_idx", sessid);
+		qdf_mem_free(msg_ex);
+		return status;
+	}
+
 	if (qdf_ipa_send_msg(meta, msg_ex, wlan_ipa_msg_free_fn)) {
 		ipa_info("%s: Evt: %d send ipa msg fail",
 			 net_dev->name, type);
@@ -3878,7 +3938,7 @@ wlan_ipa_set_peer_id(struct wlan_ipa_priv *ipa_ctx,
 
 	return QDF_STATUS_SUCCESS;
 }
-#else
+#else /* !IPA_WDS_EASYMESH_FEATURE */
 static QDF_STATUS
 wlan_ipa_set_peer_id(struct wlan_ipa_priv *ipa_ctx,
 		     qdf_ipa_msg_meta_t *meta,
@@ -3888,17 +3948,19 @@ wlan_ipa_set_peer_id(struct wlan_ipa_priv *ipa_ctx,
 		     uint8_t sessid)
 {
 	qdf_ipa_wlan_msg_ex_t *msg_ex;
+	QDF_STATUS status;
 
 	QDF_IPA_MSG_META_MSG_LEN(meta) =
 		(sizeof(qdf_ipa_wlan_msg_ex_t) +
-		 sizeof(qdf_ipa_wlan_hdr_attrib_val_t));
+		 sizeof(qdf_ipa_wlan_hdr_attrib_val_t) *
+		 IPA_MSG_EX_NUM_ATTRIBS);
 
 	msg_ex = qdf_mem_malloc(QDF_IPA_MSG_META_MSG_LEN(meta));
 	if (!msg_ex)
 		return QDF_STATUS_E_NOMEM;
 
 	wlan_ipa_set_msg_ifname_by_priv(ipa_ctx, net_dev, sessid, type, msg_ex);
-	msg_ex->num_of_attribs = 1;
+	msg_ex->num_of_attribs = IPA_MSG_EX_NUM_ATTRIBS;
 	msg_ex->attribs[0].attrib_type = WLAN_HDR_ATTRIB_MAC_ADDR;
 
 	if (wlan_ipa_uc_is_enabled(ipa_ctx->config)) {
@@ -3909,6 +3971,14 @@ wlan_ipa_set_peer_id(struct wlan_ipa_priv *ipa_ctx,
 	}
 	memcpy(msg_ex->attribs[0].u.mac_addr, mac_addr, IPA_MAC_ADDR_SIZE);
 
+	status = wlan_ipa_set_msg_ex_txpt_classify_idx(ipa_ctx, sessid,
+						       mac_addr, msg_ex);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		ipa_err("vdev %u failed to get tx_classify_idx", sessid);
+		qdf_mem_free(msg_ex);
+		return status;
+	}
+
 	if (qdf_ipa_send_msg(meta, msg_ex, wlan_ipa_msg_free_fn)) {
 		ipa_info("%s: Evt: %d send ipa msg fail",
 			 net_dev->name, type);
@@ -3919,7 +3989,8 @@ wlan_ipa_set_peer_id(struct wlan_ipa_priv *ipa_ctx,
 
 	return QDF_STATUS_SUCCESS;
 }
-#endif
+#endif /* IPA_WDS_EASYMESH_FEATURE */
+
 #if defined(CONFIG_BORON) && defined(IPA_OPT_WIFI_DP)
 /**
  * wlan_ipa_update_txpt_classfy_info_idx() - send tx pkt classify info to IPA

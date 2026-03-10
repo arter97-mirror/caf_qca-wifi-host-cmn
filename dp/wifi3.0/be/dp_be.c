@@ -66,7 +66,8 @@ static struct wlan_cfg_tcl_wbm_ring_num_map g_tcl_wbm_map_array[MAX_TCL_DATA_RIN
 	{2, 2, HAL_BE_WBM_SW2_BM_ID, 0},
 	{3, 3, HAL_BE_WBM_SW3_BM_ID, 0},
 	{4, 4, HAL_BE_WBM_SW4_BM_ID, 0},
-	{6, 6, HAL_BE_WBM_SW6_BM_ID, 0}
+	{5, 5, HAL_BE_WBM_SW5_BM_ID, 1},
+	{6, 6, HAL_BE_WBM_SW6_BM_ID, 1}
 };
 #else /* CONFIG_BORON */
 static struct wlan_cfg_tcl_wbm_ring_num_map g_tcl_wbm_map_array[MAX_TCL_DATA_RINGS] = {

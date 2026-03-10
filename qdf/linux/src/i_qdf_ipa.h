@@ -495,7 +495,13 @@ typedef struct ipa_ast_info_type __qdf_ipa_ast_info_type_t;
 
 #define QDF_IPA_WLAN_MSG_WDS_UPDATE(ipa_msg)	\
 	(((struct ipa_wlan_msg *)(ipa_msg))->ast_update)
-#endif
+
+#ifdef QCA_WIFI_FIG
+#define QDF_IPA_WLAN_MSG_BANK_ID(ipa_msg) \
+	(((struct ipa_wlan_msg *)(ipa_msg))->bank_id)
+#endif /* QCA_WIFI_FIG */
+
+#endif /* IPA_WDS_EASYMESH_FEATURE */
 
 #define QDF_IPA_WLAN_MSG_NAME(ipa_msg)	\
 	(((struct ipa_wlan_msg *)(ipa_msg))->name)
@@ -536,6 +542,31 @@ typedef struct ipa_wlan_msg_ex __qdf_ipa_wlan_msg_ex_t;
 	(((struct ipa_wlan_msg_ex *)(ipa_msg))->attribs.offset)
 #define QDF_IPA_WLAN_MSG_EX_MAC_ADDR(ipa_msg)	\
 	(((struct ipa_wlan_msg_ex *)(ipa_msg))->attribs.u.mac_addr)
+
+#ifdef QCA_WIFI_FIG
+#ifdef IPA_WDS_EASYMESH_FEATURE
+/**
+ * num_of_attribs: 3
+ * attr[0]: MAC_ADDR
+ * attr[1]: TA_PEER_ID
+ * attr[2]: TXPT_CLASSIFY_IDX
+ */
+#define QDF_IPA_WLAN_MSG_EX_TXPT_CLASSIFY_IDX_TYPE(ipa_msg)	\
+	(((struct ipa_wlan_msg_ex *)(ipa_msg))->attribs[2].attrib_type)
+#define QDF_IPA_WLAN_MSG_EX_TXPT_CLASSIFY_IDX(ipa_msg)	\
+	(((struct ipa_wlan_msg_ex *)(ipa_msg))->attribs[2].u.txpkt_classfy_info_indx)
+#else /* !IPA_WDS_EASYMESH_FEATURE */
+/**
+ * num_of_attribs: 2
+ * attr[0]: MAC_ADDR
+ * attr[1]: TXPT_CLASSIFY_IDX
+ */
+#define QDF_IPA_WLAN_MSG_EX_TXPT_CLASSIFY_IDX_TYPE(ipa_msg)	\
+	(((struct ipa_wlan_msg_ex *)(ipa_msg))->attribs[1].attrib_type)
+#define QDF_IPA_WLAN_MSG_EX_TXPT_CLASSIFY_IDX(ipa_msg)	\
+	(((struct ipa_wlan_msg_ex *)(ipa_msg))->attribs[1].u.txpkt_classfy_info_indx)
+#endif /* IPA_WDS_EASYMESH_FEATURE */
+#endif /* QCA_WIFI_FIG */
 
 typedef struct ipa_ioc_tx_intf_prop __qdf_ipa_ioc_tx_intf_prop_t;
 
