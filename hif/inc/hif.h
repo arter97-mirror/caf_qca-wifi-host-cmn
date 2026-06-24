@@ -1582,4 +1582,23 @@ static inline void hif_config_irq_set_perf_affinity_hint(
 {
 }
 #endif
+
+/**
+ * hif_ce_get_ring_state() - Read HP, TP and size for a CE pipe ring
+ * @hif_ctx:   opaque HIF handle (hdd_ctx->hif_handle)
+ * @ce_id:     CE pipe number — only CE_ID_5 (IPA Tx) or CE_ID_8 (IPA Rx)
+ *             are supported
+ * @hp:        output: head pointer
+ * @tp:        output: tail pointer
+ * @nentries:  output: total ring capacity
+ *
+ * Return: 0 on success, -EINVAL if ce_id is unsupported or out of range,
+ *         -ENODEV if the HIF context is not initialised.
+ */
+int hif_ce_get_ring_state(struct hif_opaque_softc *hif_ctx,
+			uint8_t ce_id,
+			uint32_t *hp,
+			uint32_t *tp,
+			uint32_t *nentries);
+
 #endif /* _HIF_H_ */

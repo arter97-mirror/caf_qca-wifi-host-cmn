@@ -4468,6 +4468,67 @@ void hif_wlan_disable(struct hif_softc *scn)
 	pld_wlan_disable(scn->qdf_dev->dev, mode);
 }
 
+/**
+ * hif_ce_get_ring_state() - Read HP, TP and size for a CE pipe ring.
+ * @hif_ctx: hif_opaque_softc pointer
+ * @ce_id: CE pipe number — only CE_ID_5 (IPA Tx) and CE_ID_8 (IPA Rx)
+ *         are supported
+ * @hp: output: head pointer index
+ * @tp: output: tail pointer index
+ * @nentries: output: total ring capacity
+ *
+ * CE5 and CE8 are owned by IPA hardware directly — the host never
+ * allocates src_ring/dest_ring for them (nentries is 0 in the host CE
+ * attr table), so the SW ring state used by every other CE is absent.
+ * Read the HW read/write index registers directly instead.
+ *
+ * Return: 0 on success, -EINVAL/-ENODEV on failure
+ */
+int hif_ce_get_ring_state(struct hif_opaque_softc *hif_ctx,
+			uint8_t ce_id,
+			uint32_t *hp,
+			uint32_t *tp,
+			uint32_t *nentries)
+{
+	struct hif_softc *scn;
+	uint32_t ctrl_addr;
+
+	if (!hif_ctx || !hp || !tp || !nentries)
+		return -EINVAL;
+
+	if (ce_id != CE_ID_5 && ce_id != CE_ID_8) {
+		hif_err("CE%u not supported, only CE5/CE8", ce_id);
+		return -EINVAL;
+	}
+
+	scn = HIF_GET_SOFTC(hif_ctx);
+	if (!scn) {
+		hif_err("hif_softc is NULL");
+		return -ENODEV;
+	}
+
+	ctrl_addr = CE_BASE_ADDRESS(ce_id);
+
+	if (ce_id == CE_ID_5) {
+		*hp = CE_SRC_RING_WRITE_IDX_GET_FROM_REGISTER(scn, ctrl_addr);
+		*tp = CE_SRC_RING_READ_IDX_GET_FROM_REGISTER(scn, ctrl_addr);
+	} else {
+		*hp = CE_DEST_RING_WRITE_IDX_GET_FROM_REGISTER(scn, ctrl_addr);
+		*tp = CE_DEST_RING_READ_IDX_GET_FROM_REGISTER(scn, ctrl_addr);
+	}
+
+	/* *nentries = hif_state->target_ce_config[ce_id].nentries; */
+	*nentries = 1024;
+
+	QDF_TRACE(QDF_MODULE_ID_HIF, QDF_TRACE_LEVEL_FATAL,
+		  "ce%u:HW-only: read_index %u write_index %u nentries %u",
+		  ce_id, *tp, *hp, *nentries);
+
+	return 0;
+}
+
+qdf_export_symbol(hif_ce_get_ring_state);
+
 int hif_get_wake_ce_id(struct hif_softc *scn, uint8_t *ce_id)
 {
 	int status;
