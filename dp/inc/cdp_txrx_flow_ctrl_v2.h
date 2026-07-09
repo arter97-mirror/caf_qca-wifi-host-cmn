@@ -129,4 +129,33 @@ cdp_tx_desc_thresh_reached(struct cdp_soc_t *soc, uint8_t vdev_id)
 
 	return soc->ops->flowctl_ops->tx_desc_thresh_reached(soc, vdev_id);
 }
+
+/**
+ * cdp_get_vdev_flow_pool_stats() - get a vdev's flow pool desc stats
+ * @soc: data path soc handle
+ * @vdev_id: vdev_id of the vdev whose flow pool stats are needed
+ * @flow_pool_size: out param, total descriptors in the vdev's flow pool
+ * @avail_desc: out param, descriptors currently available in the pool
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error status otherwise
+ */
+static inline QDF_STATUS
+cdp_get_vdev_flow_pool_stats(struct cdp_soc_t *soc, uint8_t vdev_id,
+			     uint16_t *flow_pool_size, uint16_t *avail_desc)
+{
+	if (!soc || !soc->ops) {
+		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_DEBUG,
+			"%s invalid instance", __func__);
+		QDF_BUG(0);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!soc->ops->flowctl_ops ||
+	    !soc->ops->flowctl_ops->get_vdev_flow_pool_stats)
+		return QDF_STATUS_E_NOSUPPORT;
+
+	return soc->ops->flowctl_ops->get_vdev_flow_pool_stats(soc, vdev_id,
+							       flow_pool_size,
+							       avail_desc);
+}
 #endif /* _CDP_TXRX_FC_V2_H_ */

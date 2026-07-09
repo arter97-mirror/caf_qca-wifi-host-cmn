@@ -1446,6 +1446,7 @@ struct cdp_cfg_ops {
  * @set_desc_global_pool_size: handler to set global pool size
  * @dump_flow_pool_info: handler to dump global and flow pool info
  * @tx_desc_thresh_reached: handler to set tx desc threshold
+ * @get_vdev_flow_pool_stats: handler to get a vdev's flow pool desc stats
  *
  * Function pointers for operations related to flow control
  */
@@ -1464,6 +1465,11 @@ struct cdp_flowctl_ops {
 
 	bool (*tx_desc_thresh_reached)(struct cdp_soc_t *soc_hdl,
 				       uint8_t vdev_id);
+
+	QDF_STATUS (*get_vdev_flow_pool_stats)(struct cdp_soc_t *soc_hdl,
+					       uint8_t vdev_id,
+					       uint16_t *flow_pool_size,
+					       uint16_t *avail_desc);
 };
 
 /**
