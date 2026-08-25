@@ -1,5 +1,5 @@
 /* Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -35,6 +35,20 @@ enum thermal_throttle_level {
 	 THERMAL_SHUTDOWN_TARGET,
 	 THERMAL_UNKNOWN,
 };
+
+#ifdef THERMAL_UTIL_THROTTLE_SUPPORT
+/**
+ * enum thermal_algo_type - thermal throttling algorithm type
+ * @THERMAL_ALGO_TIMER_BASED: Timer based thermal throttling
+ * @THERMAL_ALGO_UTIL_BASED: Utilization based thermal throttling
+ * @THERMAL_ALGO_MAX: Max/invalid thermal algorithm type
+ */
+enum thermal_algo_type {
+	THERMAL_ALGO_TIMER_BASED = 0,
+	THERMAL_ALGO_UTIL_BASED = 1,
+	THERMAL_ALGO_MAX,
+};
+#endif /* THERMAL_UTIL_THROTTLE_SUPPORT */
 
 enum thermal_stats_request_type {
 	thermal_stats_none = 0,
