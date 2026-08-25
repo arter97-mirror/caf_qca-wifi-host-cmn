@@ -10137,6 +10137,43 @@ static inline void wmi_convert_host_client_id_to_fw_client_id(
 	}
 }
 
+#ifdef THERMAL_UTIL_THROTTLE_SUPPORT
+/**
+ * wmi_get_therm_throt_enable_val() - derive the FW "enable" value to be sent
+ * in WMI_THERM_THROT_SET_CONF_CMDID
+ * @wmi_handle: handle to WMI
+ * @param: pointer to hold thermal mitigation param
+ *
+ * FW expects "enable" to carry the throttling algorithm type:
+ * WMI_THERM_THROT_DISABLE(0), WMI_THERM_THROT_ENABLE_DEFAULT_THROTTLE(1)
+ * or WMI_THERM_THROT_ENABLE_UTIL_THROTTLE(2). Use utilization based
+ * throttling only if host requested it and FW advertises support for it.
+ *
+ * Return: value to be programmed in tt_conf->enable
+ */
+static uint32_t
+wmi_get_therm_throt_enable_val(wmi_unified_t wmi_handle,
+			       struct thermal_mitigation_params *param)
+{
+	if (!param->enable)
+		return WMI_THERM_THROT_DISABLE;
+
+	if (param->algo_type == THERMAL_ALGO_UTIL_BASED &&
+	    wmi_service_enabled(wmi_handle,
+				wmi_service_util_based_throttling_supported))
+		return WMI_THERM_THROT_ENABLE_UTIL_THROTTLE;
+
+	return WMI_THERM_THROT_ENABLE_DEFAULT_THROTTLE;
+}
+#else
+static uint32_t
+wmi_get_therm_throt_enable_val(wmi_unified_t wmi_handle,
+			       struct thermal_mitigation_params *param)
+{
+	return param->enable;
+}
+#endif /* THERMAL_UTIL_THROTTLE_SUPPORT */
+
 /**
  * send_thermal_mitigation_param_cmd_tlv() - configure thermal mitigation params
  * @wmi_handle : handle to WMI.
@@ -10174,7 +10211,7 @@ static QDF_STATUS send_thermal_mitigation_param_cmd_tlv(
 	tt_conf->pdev_id = wmi_handle->ops->convert_pdev_id_host_to_target(
 								wmi_handle,
 								param->pdev_id);
-	tt_conf->enable = param->enable;
+	tt_conf->enable = wmi_get_therm_throt_enable_val(wmi_handle, param);
 	tt_conf->dc = param->dc;
 	tt_conf->dc_per_event = param->dc_per_event;
 	tt_conf->therm_throt_levels = param->num_thermal_conf;
@@ -10183,9 +10220,10 @@ static QDF_STATUS send_thermal_mitigation_param_cmd_tlv(
 		wmi_convert_host_client_id_to_fw_client_id(tt_conf, param);
 		tt_conf->priority = param->priority;
 	}
-	wmi_debug("therm_throt_levels: %u duty cycle: %d, dc_per_event: %d, priority: %d, client_id: %d",
+	wmi_debug("therm_throt_levels: %u duty cycle: %d, dc_per_event: %d, priority: %d, client_id: %d enable: %d",
 		  tt_conf->therm_throt_levels, tt_conf->dc,
-		  tt_conf->dc_per_event, param->priority, tt_conf->client_id);
+		  tt_conf->dc_per_event, param->priority, tt_conf->client_id,
+		  tt_conf->enable);
 
 	buf_ptr = (uint8_t *) ++tt_conf;
 	/* init TLV params */
@@ -27172,6 +27210,10 @@ static void populate_tlv_service(uint32_t *wmi_service)
 #ifdef THERMAL_STATS_SUPPORT
 	wmi_service[wmi_service_thermal_stats_temp_range_supported] =
 			WMI_SERVICE_THERMAL_THROT_STATS_TEMP_RANGE_SUPPORT;
+#endif
+#ifdef THERMAL_UTIL_THROTTLE_SUPPORT
+	wmi_service[wmi_service_util_based_throttling_supported] =
+			WMI_SERVICE_UTIL_BASED_THROTTLING;
 #endif
 	wmi_service[wmi_service_hw_mode_policy_offload_support] =
 			WMI_SERVICE_HW_MODE_POLICY_OFFLOAD_SUPPORT;
