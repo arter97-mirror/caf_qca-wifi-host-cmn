@@ -29,9 +29,9 @@
 #include <wlan_osif_priv.h>
 #include <wlan_cfg80211_ipa_ring_stats.h>
 #include "qdf_module.h"
-#include "hif.h"
-#include "ce_main.h"
-#include "init_deinit_lmac.h"
+#include <wlan_objmgr_psoc_obj.h>
+#include <wlan_objmgr_pdev_obj.h>
+#include <wlan_ipa_ucfg_api.h>
 
 /*
  * IPA stats netlink attribute policy
@@ -44,24 +44,70 @@ wlan_cfg80211_ipa_ring_stats_policy[QCA_WLAN_VENDOR_ATTR_IPA_RING_STATS_PARAM_MA
 };
 
 /**
- * ipa_ring_id_to_ce_id() - Map vendor ring ID to Copy Engine ID
- * @ring_id: vendor ring ID from NL attribute
- *           QCA_WLAN_VENDOR_IPA_RING_STATS_ID_TCL → CE5 (IPA Tx)
- *           QCA_WLAN_VENDOR_IPA_RING_STATS_ID_REO → CE8 (IPA Rx)
+ * wlan_ipa_ring_stats_get() - Read HP/TP/size for an IPA ring
+ * @psoc: psoc object, used to resolve a pdev for the FW stats request
+ * @ring_id: QCA_WLAN_VENDOR_IPA_RING_STATS_ID_REO or _ID_TCL
+ * @hp: output: head pointer index
+ * @tp: output: tail pointer index
+ * @nentries: output: total ring capacity
  *
- * Return: CE ID on success, CE_ID_MAX on invalid ring_id.
+ * Triggers a fresh WLAN_IPA_UC_STAT_REASON_DEBUG firmware stats request
+ * (blocking up to the firmware round-trip timeout) and derives hp/tp/size
+ * entirely from the resulting struct ipa_uc_fw_stats snapshot:
+ *
+ * REO (Rx): size = rx_ind_ring_siz; hp/tp are the doorbell/read-index
+ * cached values.
+ *
+ * TCL (Tx): size = tx_comp_ring_size; hp/tp are the cumulative
+ * enqueued/completed packet counters.
+ *
+ * Return: 0 on success; negative errno on failure
  */
-static enum ce_id_type ipa_ring_id_to_ce_id(uint32_t ring_id)
+int wlan_ipa_ring_stats_get(struct wlan_objmgr_psoc *psoc, uint32_t ring_id,
+			   uint32_t *hp, uint32_t *tp, uint32_t *nentries)
 {
-	switch (ring_id) {
-	case QCA_WLAN_VENDOR_IPA_RING_STATS_ID_TCL:
-		return CE_ID_5;
-	case QCA_WLAN_VENDOR_IPA_RING_STATS_ID_REO:
-		return CE_ID_8;
-	default:
-		return CE_ID_MAX;
+	struct wlan_objmgr_pdev *pdev;
+	struct ipa_uc_fw_stats stats = {0};
+	QDF_STATUS status;
+
+	pdev = wlan_objmgr_get_pdev_by_id(psoc, 0, WLAN_IPA_ID);
+	if (!pdev) {
+		osif_err("Failed to get pdev");
+		return -ENODEV;
 	}
+
+	status = ucfg_ipa_uc_fw_stats_get(pdev, &stats);
+	wlan_objmgr_pdev_release_ref(pdev, WLAN_IPA_ID);
+	if (status != QDF_STATUS_SUCCESS) {
+		osif_err("Failed to fetch IPA fw stats: %d", status);
+		return -ETIMEDOUT;
+	}
+
+	if (ring_id == QCA_WLAN_VENDOR_IPA_RING_STATS_ID_REO) {
+		*nentries = stats.rx_ind_ring_size;
+		if (*nentries == 0) {
+			osif_err("REO ring size is zero");
+			return -ENODEV;
+		}
+		*hp = stats.rx_ind_ring_dbell_ind_cached_val;
+		*tp = stats.rx_ind_ring_rd_idx_cached_val;
+	} else if (ring_id == QCA_WLAN_VENDOR_IPA_RING_STATS_ID_TCL) {
+		*nentries = stats.tx_comp_ring_size;
+		if (*nentries == 0) {
+			osif_err("TCL ring size is zero");
+			return -ENODEV;
+		}
+		*hp = stats.tx_pkts_enqueued;
+		*tp = stats.tx_pkts_completed;
+	} else {
+		osif_err("Invalid IPA stats ring id %u", ring_id);
+		return -EINVAL;
+	}
+
+	return 0;
 }
+qdf_export_symbol(wlan_ipa_ring_stats_get);
+
 
 /**
  * wlan_cfg80211_start_ipa_ring_stats - Handle IPA ring stats request
@@ -82,8 +128,6 @@ wlan_cfg80211_start_ipa_ring_stats(struct wiphy *wiphy,
 	struct nlattr *id_attr;
 	uint32_t id_val;
 	struct sk_buff *skb;
-	struct hif_opaque_softc *hif_ctx;
-	enum ce_id_type ce_id;
 	uint32_t hp = 0, tp = 0, nentries = 0, free_entries = 0, used;
 	int ret;
 
@@ -108,23 +152,16 @@ wlan_cfg80211_start_ipa_ring_stats(struct wiphy *wiphy,
 		return -EINVAL;
 	}
 
-	ce_id = ipa_ring_id_to_ce_id(id_val);
-	if (ce_id == CE_ID_MAX) {
-		osif_err("No CE mapping for ring id %u", id_val);
-		return -EINVAL;
-	}
-
-	hif_ctx = lmac_get_hif_hdl(psoc);
-	if (!hif_ctx) {
-		osif_err("HIF handle is NULL");
-		return -ENODEV;
-	}
-
-	ret = hif_ce_get_ring_state(hif_ctx, (uint8_t)ce_id, &hp, &tp, &nentries);
-	if (ret) {
-		osif_err("hif_ce_get_ring_state CE%u failed: %d",
-			    (unsigned int)ce_id, ret);
+	ret = wlan_ipa_ring_stats_get(psoc, id_val, &hp, &tp, &nentries);
+	if (ret)
 		return ret;
+
+	if (id_val ==  QCA_WLAN_VENDOR_IPA_RING_STATS_ID_TCL) {
+		/* Since hp/tp are cumulative enqueued/completed packet counters
+		 * to get the actual hp/tp, wrap it with the ring size.
+		 */
+		hp %= nentries;
+		tp %= nentries;
 	}
 
 	free_entries = 0;
@@ -132,6 +169,16 @@ wlan_cfg80211_start_ipa_ring_stats(struct wiphy *wiphy,
 		used = (hp >= tp) ? (hp - tp) : (nentries - tp + hp);
 		free_entries = (used <= nentries) ? (nentries - used) : 0;
 	}
+
+	if (id_val == QCA_WLAN_VENDOR_IPA_RING_STATS_ID_REO) {
+		/* Firmware actually uses 3/4 of the allocated Rx indication
+		 * ring, hence free entries are reduced further by unused buffer.
+		 */
+		free_entries -= nentries/4;
+	}
+
+	osif_info("HW stats(%s): hp=%u, tp=%u, free_entries=%u",
+		(id_val == 0 ? "RX" : "TX"), hp, tp, free_entries);
 
 	skb = wlan_cfg80211_vendor_cmd_alloc_reply_skb(
 			wiphy,

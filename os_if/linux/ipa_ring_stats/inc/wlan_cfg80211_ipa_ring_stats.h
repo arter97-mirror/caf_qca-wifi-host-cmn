@@ -42,15 +42,24 @@ extern const struct nla_policy
  * @data: Pointer to the data passed via vendor interface
  * @data_len: Length of the data passed
  *
- * This API parses the IPA ring stats vendor command attributes from userspace,
- * prepares internal IPA ring stats request and forwards it to lower layers
- * (ucfg/tgt/fw) using appropriate WMI command.
- *
  * Return: 0 on success; negative errno on failure
  */
 int wlan_cfg80211_start_ipa_ring_stats(struct wiphy *wiphy,
 				  struct wlan_objmgr_psoc *psoc,
 				  const void *data, int data_len);
+
+/**
+ * wlan_ipa_ring_stats_get() - Read HP/TP/size for an IPA ring
+ * @psoc: psoc object, used to resolve a pdev for the FW stats request
+ * @ring_id: QCA_WLAN_VENDOR_IPA_RING_STATS_ID_REO or _ID_TCL
+ * @hp: output: head pointer index
+ * @tp: output: tail pointer index
+ * @nentries: output: total ring capacity
+ *
+ * Return: 0 on success; negative errno on failure
+ */
+int wlan_ipa_ring_stats_get(struct wlan_objmgr_psoc *psoc, uint32_t ring_id,
+			   uint32_t *hp, uint32_t *tp, uint32_t *nentries);
 
 #else
 static inline
@@ -59,6 +68,13 @@ int wlan_cfg80211_start_ipa_ring_stats(struct wiphy *wiphy,
 				  const void *data, int data_len)
 {
 	return 0;
+}
+
+static inline
+int wlan_ipa_ring_stats_get(struct wlan_objmgr_psoc *psoc, uint32_t ring_id,
+			   uint32_t *hp, uint32_t *tp, uint32_t *nentries)
+{
+	return -ENOTSUPP;
 }
 #endif /* WLAN_FEATURE_IPA_RING_STATS */
 
