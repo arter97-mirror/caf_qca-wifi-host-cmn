@@ -10206,60 +10206,6 @@ static inline void dp_set_passthru_ampdu_feature(struct dp_soc *soc,
 }
 #endif
 
-#ifdef DP_UMAC_HW_RESET_SUPPORT
-/**
- * dp_umac_rst_skel_enable_update() - Update skel dbg flag for umac reset
- * @soc: dp soc handle
- * @en: ebable/disable
- *
- * Return: void
- */
-static void dp_umac_rst_skel_enable_update(struct dp_soc *soc, bool en)
-{
-	soc->umac_reset_ctx.skel_enable = en;
-	dp_cdp_debug("UMAC HW reset debug skeleton code enabled :%u",
-		     soc->umac_reset_ctx.skel_enable);
-}
-
-/**
- * dp_umac_rst_skel_enable_get() - Get skel dbg flag for umac reset
- * @soc: dp soc handle
- *
- * Return: enable/disable flag
- */
-static bool dp_umac_rst_skel_enable_get(struct dp_soc *soc)
-{
-	return soc->umac_reset_ctx.skel_enable;
-}
-#else
-static void dp_umac_rst_skel_enable_update(struct dp_soc *soc, bool en)
-{
-}
-
-static bool dp_umac_rst_skel_enable_get(struct dp_soc *soc)
-{
-	return false;
-}
-#endif
-
-#if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_MLO_MULTI_CHIP)
-/**
- * dp_get_mldev_mode: function to get mlo operation mode
- * @soc: soc structure for data path
- *
- * Return: uint8_t
- */
-static uint8_t dp_get_mldev_mode(struct dp_soc *soc)
-{
-	return soc->mld_mode_ap;
-}
-#else
-static uint8_t dp_get_mldev_mode(struct dp_soc *cdp_soc)
-{
-	return MLD_MODE_INVALID;
-}
-#endif
-
 /**
  * dp_set_psoc_param: function to set parameters in psoc
  * @cdp_soc: DP soc handle
@@ -10276,59 +10222,6 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 	struct wlan_cfg_dp_soc_ctxt *wlan_cfg_ctx = soc->wlan_cfg_ctx;
 
 	switch (param) {
-	case CDP_SET_NSS_CFG:
-		wlan_cfg_set_dp_soc_nss_cfg(wlan_cfg_ctx,
-					    val.cdp_psoc_param_en_nss_cfg);
-		/*
-		 * TODO: masked out based on the per offloaded radio
-		 */
-		switch (val.cdp_psoc_param_en_nss_cfg) {
-		case dp_nss_cfg_default:
-			break;
-		case dp_nss_cfg_first_radio:
-		/*
-		 * This configuration is valid for single band radio which
-		 * is also NSS offload.
-		 */
-		case dp_nss_cfg_dbdc:
-		case dp_nss_cfg_dbtc:
-			wlan_cfg_set_num_tx_desc_pool(wlan_cfg_ctx, 0);
-			wlan_cfg_set_num_tx_ext_desc_pool(wlan_cfg_ctx, 0);
-			wlan_cfg_set_num_tx_desc(wlan_cfg_ctx, 0);
-			wlan_cfg_set_num_tx_spl_desc(soc->wlan_cfg_ctx, 0);
-			wlan_cfg_set_num_tx_ext_desc(wlan_cfg_ctx, 0);
-			break;
-		default:
-			dp_cdp_err("%pK: Invalid offload config %d",
-				   soc, val.cdp_psoc_param_en_nss_cfg);
-		}
-
-			dp_cdp_err("%pK: nss-wifi<0> nss config is enabled"
-				   , soc);
-		break;
-	case CDP_SET_PREFERRED_HW_MODE:
-		soc->preferred_hw_mode = val.cdp_psoc_param_preferred_hw_mode;
-		break;
-	case CDP_IPA_ENABLE:
-		soc->wlan_cfg_ctx->ipa_enabled = val.cdp_ipa_enabled;
-		break;
-	case CDP_CFG_VDEV_STATS_HW_OFFLOAD:
-		wlan_cfg_set_vdev_stats_hw_offload_config(wlan_cfg_ctx,
-				val.cdp_psoc_param_vdev_stats_hw_offload);
-		break;
-	case CDP_SAWF_ENABLE:
-		wlan_cfg_set_sawf_config(wlan_cfg_ctx, val.cdp_sawf_enabled);
-		break;
-	case CDP_UMAC_RST_SKEL_ENABLE:
-		dp_umac_rst_skel_enable_update(soc, val.cdp_umac_rst_skel);
-		break;
-	case CDP_UMAC_RESET_STATS:
-		dp_umac_reset_stats_print(soc);
-		break;
-	case CDP_SAWF_STATS:
-		wlan_cfg_set_sawf_stats_config(wlan_cfg_ctx,
-					       val.cdp_sawf_stats);
-		break;
 	case CDP_CFG_RX_PEER_METADATA_VER:
 		dp_rx_peer_metadata_ver_update(
 				soc, val.cdp_peer_metadata_ver);
@@ -10367,13 +10260,6 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 						val.cdp_rx_refill_buf_pool_size);
 		break;
 #endif
-	case CDP_CFG_AST_INDICATION_DISABLE:
-		wlan_cfg_set_ast_indication_disable
-			(wlan_cfg_ctx, val.cdp_ast_indication_disable);
-		break;
-	case CDP_CONFIG_DP_DEBUG_LOG:
-		soc->dp_debug_log_en = val.cdp_psoc_param_dp_debug_log;
-		break;
 	case CDP_FW_SUPPORT_ML_MON:
 		soc->features.fw_support_ml_monitor =
 				val.cdp_fw_support_ml_mon;
@@ -10384,22 +10270,6 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 		soc->mon_flags = val.cdp_monitor_flag;
 		dp_info("monior interface flags: 0x%x", soc->mon_flags);
 		break;
-	case CDP_SCAN_RADIO_SUPPORT:
-		soc->scan_radio_support = val.cdp_scan_radio_support;
-		break;
-#ifdef CONFIG_SAWF
-	case CDP_SAWF_MSDUQ_RECLAIM_SUPPORT:
-		if (val.cdp_sawf_msduq_reclaim_enabled) {
-			wlan_cfg_set_sawf_msduq_reclaim_config(
-					soc->wlan_cfg_ctx, true);
-			dp_soc_sawf_msduq_timer_init(soc);
-		} else {
-			dp_soc_sawf_msduq_timer_deinit(soc);
-			wlan_cfg_set_sawf_msduq_reclaim_config(
-					soc->wlan_cfg_ctx, false);
-		}
-		break;
-#endif
 	case CDP_VDEV_TX_NSS_SUPPORT:
 		soc->features.vdev_tx_nss_support = val.cdp_tx_vdev_nss_support;
 		dp_info("FW supports Tx Vdev NSS report: %d",
@@ -10443,17 +10313,6 @@ static QDF_STATUS dp_get_psoc_param(struct cdp_soc_t *cdp_soc,
 	wlan_cfg_ctx = soc->wlan_cfg_ctx;
 
 	switch (param) {
-	case CDP_CFG_PEER_EXT_STATS:
-		val->cdp_psoc_param_pext_stats =
-			wlan_cfg_is_peer_ext_stats_enabled(wlan_cfg_ctx);
-		break;
-	case CDP_CFG_VDEV_STATS_HW_OFFLOAD:
-		val->cdp_psoc_param_vdev_stats_hw_offload =
-			wlan_cfg_get_vdev_stats_hw_offload_config(wlan_cfg_ctx);
-		break;
-	case CDP_UMAC_RST_SKEL_ENABLE:
-		val->cdp_umac_rst_skel = dp_umac_rst_skel_enable_get(soc);
-		break;
 	case CDP_TXRX_HAL_SOC_HDL:
 		val->hal_soc_hdl = soc->hal_soc;
 		break;
@@ -10504,16 +10363,6 @@ static QDF_STATUS dp_get_psoc_param(struct cdp_soc_t *cdp_soc,
 	case CDP_RX_PKT_TLV_SIZE:
 		val->rx_pkt_tlv_size = soc->rx_pkt_tlv_size;
 		break;
-	case CDP_CFG_GET_MLO_OPER_MODE:
-		val->cdp_psoc_param_mlo_oper_mode = dp_get_mldev_mode(soc);
-		break;
-	case CDP_CFG_PEER_JITTER_STATS:
-		val->cdp_psoc_param_jitter_stats =
-			wlan_cfg_is_peer_jitter_stats_enabled(soc->wlan_cfg_ctx);
-		break;
-	case CDP_CONFIG_DP_DEBUG_LOG:
-		val->cdp_psoc_param_dp_debug_log = soc->dp_debug_log_en;
-		break;
 	case CDP_FW_SUPPORT_ML_MON:
 		val->cdp_fw_support_ml_mon =
 				soc->features.fw_support_ml_monitor;
@@ -10524,10 +10373,6 @@ static QDF_STATUS dp_get_psoc_param(struct cdp_soc_t *cdp_soc,
 		break;
 	case CDP_MONITOR_FLAG:
 		val->cdp_monitor_flag = soc->mon_flags;
-		break;
-	case CDP_VDEV_TX_NSS_SUPPORT:
-		val->cdp_tx_vdev_nss_support =
-					soc->features.vdev_tx_nss_support;
 		break;
 	case CDP_CFG_REPLENISH_RING_SIZE:
 		if (soc->features.direct_refill_support)

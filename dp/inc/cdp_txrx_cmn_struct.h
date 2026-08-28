@@ -1389,24 +1389,20 @@ struct cdp_soc_t {
 /**
  * enum cdp_peer_param_type - different types of parameters
  *			      to set values in peer
- * @CDP_CONFIG_NAC: Enable nac
  * @CDP_CONFIG_ISOLATION: Enable isolation
  * @CDP_CONFIG_IN_TWT: In TWT session or not
  * @CDP_CONFIG_MLD_PEER_VDEV: Change MLD peer's vdev
  * @CDP_CONFIG_PEER_FREQ: Set peer frequency
- * @CDP_CONFIG_PEER_DMS: Dms capability of peer
  * @CDP_CONFIG_TX_PKT_INFO: TX packet count
  * @CDP_CONFIG_RX_PKT_INFO: RX packet count
  * @CDP_CONFIG_PEER_BW: configure peer bandwidth
  * @CDP_CONFIG_PEER_ASSOC_STATE: set peer assoc state
  */
 enum cdp_peer_param_type {
-	CDP_CONFIG_NAC,
 	CDP_CONFIG_ISOLATION,
 	CDP_CONFIG_IN_TWT,
 	CDP_CONFIG_MLD_PEER_VDEV,
 	CDP_CONFIG_PEER_FREQ,
-	CDP_CONFIG_PEER_DMS,
 	CDP_CONFIG_TX_PKT_INFO,
 	CDP_CONFIG_RX_PKT_INFO,
 	CDP_CONFIG_PEER_BW,
@@ -1454,11 +1450,8 @@ enum cdp_pdev_param_type {
  * typedef cdp_config_param_type - union of different types of parameters
  *			to set values into dp handles.
  *
- * @cdp_peer_param_nawds: Enable nawds mode
  * @cdp_peer_param_isolation: Enable isolation
- * @cdp_peer_param_dms: Enable dms
  * @cdp_peer_param_in_twt: in TWT session or not
- * @cdp_peer_param_nac: Enable nac
  * @cdp_peer_param_freq: Peer frequency
  * @cdp_peer_param_bw: peer bandwidth
  * @cdp_peer_param_assoc_done: peer assoc param
@@ -1551,8 +1544,6 @@ enum cdp_pdev_param_type {
 typedef union cdp_config_param_t {
 	/* peer params */
 	bool cdp_peer_param_isolation;
-	bool cdp_peer_param_dms;
-	uint8_t cdp_peer_param_nac;
 	bool cdp_peer_param_in_twt;
 	uint32_t cdp_peer_param_freq;
 	enum cdp_peer_bw cdp_peer_param_bw;
@@ -1790,16 +1781,6 @@ enum cdp_vdev_param_type {
 /**
  * enum cdp_psoc_param_type - different types of parameters
  *			      to set values in psoc
- * @CDP_ENABLE_RATE_STATS: set rate stats enable/disable
- * @CDP_SET_NSS_CFG: set nss cfg
- * @CDP_SET_PREFERRED_HW_MODE: set preferred hw mode
- * @CDP_CFG_PEER_EXT_STATS: Peer extended stats mode.
- * @CDP_IPA_ENABLE : set IPA enable mode.
- * @CDP_CFG_VDEV_STATS_HW_OFFLOAD: HW Vdev stats config
- * @CDP_SAWF_ENABLE:
- * @CDP_UMAC_RST_SKEL_ENABLE: Enable Umac reset skeleton code for debug
- * @CDP_SAWF_STATS: set SAWF stats config
- * @CDP_UMAC_RESET_STATS: UMAC reset stats
  * @CDP_CFG_RX_PEER_METADATA_VER: RX peer metadata configuration
  * @CDP_TXRX_HAL_SOC_HDL: HAL soc handle
  * @CDP_CFG_TX_DESC_NUM: number of TX descriptors config
@@ -1812,31 +1793,15 @@ enum cdp_vdev_param_type {
  * @CDP_CFG_RX_REFILL_POOL_NUM: RX refill pool size config param
  * @CDP_CFG_FISA_PARAMS: FISA params
  * @CDP_RX_PKT_TLV_SIZE: RX pkt tlv size
- * @CDP_CFG_AST_INDICATION_DISABLE: AST indication disable
- * @CDP_CFG_GET_MLO_OPER_MODE: Get MLO operation mode
- * @CDP_CFG_PEER_JITTER_STATS: Peer Jitter Stats
- * @CDP_CONFIG_DP_DEBUG_LOG: set/get dp debug logging
  * @CDP_FW_SUPPORT_ML_MON: FW support ML monitor
  * @CDP_MONITOR_FLAG: Monitor interface configuration
  * @CDP_CFG_REO_RINGS_MAPPING: Reo rings mapping configuration
- * @CDP_SCAN_RADIO_SUPPORT: Scan Radio capability
- * @CDP_SAWF_MSDUQ_RECLAIM_SUPPORT: To initiate msduq reclaim related functions
  * @CDP_VDEV_TX_NSS_SUPPORT: FW Support vdev Tx NSS command
  * @CDP_DYN_RESOURCE_MGR_SUPPORT: Dynamic RX buffer allocation support
  * @CDP_CFG_REPLENISH_RING_SIZE: Replenish ring size
  * @CDP_CFG_PASSTHRU_AMPDU_SUPPORT: Passthru ampdu support
  */
 enum cdp_psoc_param_type {
-	CDP_ENABLE_RATE_STATS,
-	CDP_SET_NSS_CFG,
-	CDP_SET_PREFERRED_HW_MODE,
-	CDP_CFG_PEER_EXT_STATS,
-	CDP_IPA_ENABLE,
-	CDP_CFG_VDEV_STATS_HW_OFFLOAD,
-	CDP_SAWF_ENABLE,
-	CDP_UMAC_RST_SKEL_ENABLE,
-	CDP_SAWF_STATS,
-	CDP_UMAC_RESET_STATS,
 	CDP_CFG_RX_PEER_METADATA_VER,
 	CDP_TXRX_HAL_SOC_HDL,
 	CDP_CFG_TX_DESC_NUM,
@@ -1851,17 +1816,9 @@ enum cdp_psoc_param_type {
 #endif
 	CDP_CFG_FISA_PARAMS,
 	CDP_RX_PKT_TLV_SIZE,
-	CDP_CFG_AST_INDICATION_DISABLE,
-	CDP_CFG_GET_MLO_OPER_MODE,
-	CDP_CFG_PEER_JITTER_STATS,
-	CDP_CONFIG_DP_DEBUG_LOG,
 	CDP_FW_SUPPORT_ML_MON,
 	CDP_MONITOR_FLAG,
 	CDP_CFG_REO_RINGS_MAPPING,
-	CDP_SCAN_RADIO_SUPPORT,
-#ifdef CONFIG_SAWF
-	CDP_SAWF_MSDUQ_RECLAIM_SUPPORT,
-#endif
 	CDP_VDEV_TX_NSS_SUPPORT,
 	CDP_DYN_RESOURCE_MGR_SUPPORT,
 	CDP_CFG_REPLENISH_RING_SIZE,
