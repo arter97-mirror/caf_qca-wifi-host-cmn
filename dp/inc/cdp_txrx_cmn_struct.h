@@ -1783,31 +1783,20 @@ enum cdp_pdev_bpr_param {
 /**
  * enum cdp_vdev_param_type - different types of parameters
  *			      to set values in vdev
- * @CDP_ENABLE_MCAST_EN: enable/disable multicast enhancement
  * @CDP_ENABLE_WDS: wds sta
  * @CDP_ENABLE_MEC: MEC enable flags
- * @CDP_ENABLE_DA_WAR:
- * @CDP_ENABLE_PROXYSTA: proxy sta
  * @CDP_UPDATE_TDLS_FLAGS: tdls link flags
- * @CDP_CFG_WDS_AGING_TIMER: modify/stop wds aging timer
  * @CDP_ENABLE_AP_BRIDGE: set ap_bridging enable/disable
- * @CDP_ENABLE_CIPHER: set cipher type based on security
- * @CDP_ENABLE_QWRAP_ISOLATION: qwrap isolation mode
  * @CDP_UPDATE_MULTIPASS: enable/disable multipass
  * @CDP_TX_ENCAP_TYPE: tx encap type
  * @CDP_RX_DECAP_TYPE: rx decap type
  * @CDP_MESH_RX_FILTER: set mesh rx filter
- * @CDP_TID_VDEV_PRTY: set tid vdev prty
- * @CDP_TIDMAP_TBL_ID: set tidmap table id
  * @CDP_MESH_MODE: set mesh mode
  * @CDP_SAFEMODE: set safe mode
  * @CDP_DROP_UNENC: set drop unencrypted flag
- * @CDP_ENABLE_IGMP_MCAST_EN: enable/disable igmp multicast enhancement
- * @CDP_ENABLE_HLOS_TID_OVERRIDE: set hlos tid override flag
  * @CDP_CFG_WDS_EXT: enable/disable wds ext feature
  * @CDP_DROP_TX_MCAST: enable/disable tx mcast drop
  * @CDP_WDS_EXT_AP_BRIDGE: enable/disable ap_bridge for wds_ext peers
- * @CDP_ENABLE_PEER_AUTHORIZE: enable peer authorize flag
  * @CDP_ENABLE_PEER_TID_LATENCY: set peer tid latency enable flag
  * @CDP_SET_VAP_MESH_TID: Set latency tid in vap
  * @CDP_SKIP_BAR_UPDATE_AP: enable/disable bar
@@ -1815,46 +1804,32 @@ enum cdp_pdev_bpr_param {
  * @CDP_SET_MCAST_VDEV: Set primary mcast vdev
  * @CDP_RESET_MLO_MCAST_VDEV: Reset mlo mcast vdev settings
  * @CDP_SET_MCAST_VDEV_HW_UPDATE: Not in use
- * @CDP_DROP_3ADDR_MCAST: enable/disable drop 3addr multicast flag
- * @CDP_ENABLE_WRAP: qwrap ap
  * @CDP_ENABLE_TRAFFIC_END_INDICATION: enable/disable traffic end indication
  * @CDP_VDEV_TX_TO_FW: Set to_fw bit for tx packets for the vdev
  * @CDP_VDEV_SET_MAC_ADDR: Set mac address for vdev
  * @CDP_MONITOR_CHANNEL: monitor channel
  * @CDP_MONITOR_FREQUENCY: monitor frequency
- * @CDP_EAPOL_OVER_CONTROL_PORT_DISABLE: Disable eapol over control port
  * @CDP_VDEV_SET_PASSTHRU_FREQ: set passthru vdev frequency
  */
 enum cdp_vdev_param_type {
-	CDP_ENABLE_MCAST_EN,
 	CDP_ENABLE_WDS,
 	CDP_ENABLE_MEC,
-	CDP_ENABLE_DA_WAR,
-	CDP_ENABLE_PROXYSTA,
 	CDP_UPDATE_TDLS_FLAGS,
-	CDP_CFG_WDS_AGING_TIMER,
 	CDP_ENABLE_AP_BRIDGE,
-	CDP_ENABLE_CIPHER,
-	CDP_ENABLE_QWRAP_ISOLATION,
 	CDP_UPDATE_MULTIPASS,
 	CDP_TX_ENCAP_TYPE,
 	CDP_RX_DECAP_TYPE,
 	CDP_MESH_RX_FILTER,
-	CDP_TID_VDEV_PRTY,
-	CDP_TIDMAP_TBL_ID,
 #ifdef MESH_MODE_SUPPORT
 	CDP_MESH_MODE,
 #endif
 	CDP_SAFEMODE,
 	CDP_DROP_UNENC,
-	CDP_ENABLE_IGMP_MCAST_EN,
-	CDP_ENABLE_HLOS_TID_OVERRIDE,
 #ifdef QCA_SUPPORT_WDS_EXTENDED
 	CDP_CFG_WDS_EXT,
 	CDP_DROP_TX_MCAST,
 	CDP_WDS_EXT_AP_BRIDGE,
 #endif /* QCA_SUPPORT_WDS_EXTENDED */
-	CDP_ENABLE_PEER_AUTHORIZE,
 #ifdef WLAN_SUPPORT_MESH_LATENCY
 	CDP_ENABLE_PEER_TID_LATENCY,
 	CDP_SET_VAP_MESH_TID,
@@ -1866,8 +1841,6 @@ enum cdp_vdev_param_type {
 	CDP_SET_MCAST_VDEV,
 	CDP_RESET_MLO_MCAST_VDEV,
 	CDP_SET_MCAST_VDEV_HW_UPDATE,
-	CDP_DROP_3ADDR_MCAST,
-	CDP_ENABLE_WRAP,
 #ifdef DP_TRAFFIC_END_INDICATION
 	CDP_ENABLE_TRAFFIC_END_INDICATION,
 #endif
@@ -1877,7 +1850,6 @@ enum cdp_vdev_param_type {
 	CDP_VDEV_SET_MAC_ADDR,
 	CDP_MONITOR_CHANNEL,
 	CDP_MONITOR_FREQUENCY,
-	CDP_EAPOL_OVER_CONTROL_PORT_DISABLE,
 	CDP_VDEV_SET_PASSTHRU_FREQ,
 };
 

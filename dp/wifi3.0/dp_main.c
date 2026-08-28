@@ -8037,40 +8037,6 @@ void dp_vdev_set_mesh_rx_filter(struct cdp_vdev *vdev_hdl, uint32_t val)
 }
 #endif
 
-/**
- * dp_vdev_set_hlos_tid_override() - to set hlos tid override
- * @vdev: virtual device object
- * @val: value to be set
- *
- * Return: void
- */
-static
-void dp_vdev_set_hlos_tid_override(struct dp_vdev *vdev, uint32_t val)
-{
-	dp_cdp_info("%pK: val %d", vdev->pdev->soc, val);
-	if (val)
-		vdev->skip_sw_tid_classification |=
-			DP_TXRX_HLOS_TID_OVERRIDE_ENABLED;
-	else
-		vdev->skip_sw_tid_classification &=
-			~DP_TXRX_HLOS_TID_OVERRIDE_ENABLED;
-}
-
-/**
- * dp_vdev_get_hlos_tid_override() - to get hlos tid override flag
- * @vdev_hdl: virtual device object
- *
- * Return: 1 if this flag is set
- */
-static
-uint8_t dp_vdev_get_hlos_tid_override(struct cdp_vdev *vdev_hdl)
-{
-	struct dp_vdev *vdev = (struct dp_vdev *)vdev_hdl;
-
-	return !!(vdev->skip_sw_tid_classification &
-			DP_TXRX_HLOS_TID_OVERRIDE_ENABLED);
-}
-
 #ifdef VDEV_PEER_PROTOCOL_COUNT
 static void dp_enable_vdev_peer_protocol_count(struct cdp_soc_t *soc_hdl,
 					       int8_t vdev_id,
@@ -9911,45 +9877,6 @@ static QDF_STATUS dp_get_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 	case CDP_ENABLE_WDS:
 		val->cdp_vdev_param_wds = vdev->wds_enabled;
 		break;
-	case CDP_ENABLE_MEC:
-		val->cdp_vdev_param_mec = vdev->mec_enabled;
-		break;
-	case CDP_ENABLE_DA_WAR:
-		val->cdp_vdev_param_da_war = vdev->pdev->soc->da_war_enabled;
-		break;
-	case CDP_ENABLE_IGMP_MCAST_EN:
-		val->cdp_vdev_param_igmp_mcast_en = vdev->igmp_mcast_enhanc_en;
-		break;
-	case CDP_ENABLE_MCAST_EN:
-		val->cdp_vdev_param_mcast_en = vdev->mcast_enhancement_en;
-		break;
-	case CDP_ENABLE_HLOS_TID_OVERRIDE:
-		val->cdp_vdev_param_hlos_tid_override =
-			    dp_vdev_get_hlos_tid_override((struct cdp_vdev *)vdev);
-		break;
-	case CDP_ENABLE_PEER_AUTHORIZE:
-		val->cdp_vdev_param_peer_authorize =
-			    vdev->peer_authorize;
-		break;
-	case CDP_TX_ENCAP_TYPE:
-		val->cdp_vdev_param_tx_encap = vdev->tx_encap_type;
-		break;
-	case CDP_ENABLE_CIPHER:
-		val->cdp_vdev_param_cipher_en = vdev->sec_type;
-		break;
-#ifdef WLAN_SUPPORT_MESH_LATENCY
-	case CDP_ENABLE_PEER_TID_LATENCY:
-		val->cdp_vdev_param_peer_tid_latency_enable =
-			vdev->peer_tid_latency_enabled;
-		break;
-	case CDP_SET_VAP_MESH_TID:
-		val->cdp_vdev_param_mesh_tid =
-				vdev->mesh_tid_latency_config.latency_tid;
-		break;
-#endif
-	case CDP_DROP_3ADDR_MCAST:
-		val->cdp_drop_3addr_mcast = vdev->drop_3addr_mcast;
-		break;
 	case CDP_SET_MCAST_VDEV:
 		soc->arch_ops.txrx_get_vdev_mcast_param(soc, vdev, val);
 		break;
@@ -9970,13 +9897,14 @@ static QDF_STATUS dp_get_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 		val->cdp_vdev_param_mesh_mode = vdev->mesh_vdev;
 		break;
 #endif
-	case CDP_ENABLE_WRAP:
-		val->cdp_vdev_param_wrap = vdev->wrap_vdev;
+#ifdef WLAN_SUPPORT_MESH_LATENCY
+	case CDP_ENABLE_PEER_TID_LATENCY:
+		val->cdp_vdev_param_peer_tid_latency_enable =
+			vdev->peer_tid_latency_enabled;
 		break;
-
-#ifdef DP_TRAFFIC_END_INDICATION
-	case CDP_ENABLE_TRAFFIC_END_INDICATION:
-		val->cdp_vdev_param_twt_setup_enable = vdev->twt_setup_enable;
+	case CDP_SET_VAP_MESH_TID:
+		val->cdp_vdev_param_mesh_tid =
+				vdev->mesh_tid_latency_config.latency_tid;
 		break;
 #endif
 	case CDP_MONITOR_CHANNEL:
@@ -10042,45 +9970,14 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 			   dsoc, val.cdp_vdev_param_mec, vdev, vdev->vdev_id);
 		vdev->mec_enabled = val.cdp_vdev_param_mec;
 		break;
-	case CDP_ENABLE_DA_WAR:
-		dp_cdp_err("%pK: da_war_enable %d for vdev(%pK) id(%d)",
-			   dsoc, val.cdp_vdev_param_da_war, vdev, vdev->vdev_id);
-		vdev->pdev->soc->da_war_enabled = val.cdp_vdev_param_da_war;
-		dp_wds_flush_ast_table_wifi3(((struct cdp_soc_t *)
-					     vdev->pdev->soc));
-		break;
-	case CDP_ENABLE_MCAST_EN:
-		vdev->mcast_enhancement_en = val.cdp_vdev_param_mcast_en;
-		break;
-	case CDP_ENABLE_IGMP_MCAST_EN:
-		vdev->igmp_mcast_enhanc_en = val.cdp_vdev_param_igmp_mcast_en;
-		break;
-	case CDP_ENABLE_PROXYSTA:
-		vdev->proxysta_vdev = val.cdp_vdev_param_proxysta;
-		break;
 	case CDP_UPDATE_TDLS_FLAGS:
 		vdev->tdls_link_connected = val.cdp_vdev_param_tdls_flags;
-		break;
-	case CDP_CFG_WDS_AGING_TIMER:
-		var = val.cdp_vdev_param_aging_tmr;
-		if (!var)
-			qdf_timer_stop(&vdev->pdev->soc->ast_aging_timer);
-		else if (var != vdev->wds_aging_timer_val)
-			qdf_timer_mod(&vdev->pdev->soc->ast_aging_timer, var);
-
-		vdev->wds_aging_timer_val = var;
 		break;
 	case CDP_ENABLE_AP_BRIDGE:
 		if (wlan_op_mode_sta != vdev->opmode)
 			vdev->ap_bridge_enabled = val.cdp_vdev_param_ap_brdg_en;
 		else
 			vdev->ap_bridge_enabled = false;
-		break;
-	case CDP_ENABLE_CIPHER:
-		vdev->sec_type = val.cdp_vdev_param_cipher_en;
-		break;
-	case CDP_ENABLE_QWRAP_ISOLATION:
-		vdev->isolation_vdev = val.cdp_vdev_param_qwrap_isolation;
 		break;
 	case CDP_UPDATE_MULTIPASS:
 		vdev->multipass_en = val.cdp_vdev_param_update_multipass;
@@ -10093,12 +9990,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 	case CDP_RX_DECAP_TYPE:
 		vdev->rx_decap_type = val.cdp_vdev_param_rx_decap;
 		break;
-	case CDP_TID_VDEV_PRTY:
-		vdev->tidmap_prty = val.cdp_vdev_param_tidmap_prty;
-		break;
-	case CDP_TIDMAP_TBL_ID:
-		vdev->tidmap_tbl_id = val.cdp_vdev_param_tidmap_tbl_id;
-		break;
 #ifdef MESH_MODE_SUPPORT
 	case CDP_MESH_RX_FILTER:
 		dp_vdev_set_mesh_rx_filter((struct cdp_vdev *)vdev,
@@ -10109,12 +10000,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 				      val.cdp_vdev_param_mesh_mode);
 		break;
 #endif
-	case CDP_ENABLE_HLOS_TID_OVERRIDE:
-		dp_info("vdev_id %d enable hlod tid override %d", vdev_id,
-			val.cdp_vdev_param_hlos_tid_override);
-		dp_vdev_set_hlos_tid_override(vdev,
-				val.cdp_vdev_param_hlos_tid_override);
-		break;
 #ifdef QCA_SUPPORT_WDS_EXTENDED
 	case CDP_CFG_WDS_EXT:
 		dp_info("vdev_id %u wds_ext_enabled %d", vdev_id,
@@ -10135,9 +10020,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 					val.cdp_vdev_paran_wds_ext_ap_bridge;
 		break;
 #endif
-	case CDP_ENABLE_PEER_AUTHORIZE:
-		vdev->peer_authorize = val.cdp_vdev_param_peer_authorize;
-		break;
 #ifdef WLAN_SUPPORT_MESH_LATENCY
 	case CDP_ENABLE_PEER_TID_LATENCY:
 		dp_info("vdev_id %d enable peer tid latency %d", vdev_id,
@@ -10160,14 +10042,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 		vdev->skip_bar_update_last_ts = 0;
 		break;
 #endif
-	case CDP_DROP_3ADDR_MCAST:
-		dp_info("vdev_id %d drop 3 addr mcast :%d", vdev_id,
-			val.cdp_drop_3addr_mcast);
-		vdev->drop_3addr_mcast = val.cdp_drop_3addr_mcast;
-		break;
-	case CDP_ENABLE_WRAP:
-		vdev->wrap_vdev = val.cdp_vdev_param_wrap;
-		break;
 #ifdef DP_TRAFFIC_END_INDICATION
 	case CDP_ENABLE_TRAFFIC_END_INDICATION:
 		vdev->twt_setup_enable = val.cdp_vdev_param_twt_setup_enable;
@@ -10194,13 +10068,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 		chan_band = wlan_reg_freq_to_band(val.cdp_vdev_param_mon_freq);
 		dp_monitor_set_chan_freq(vdev, val.cdp_vdev_param_mon_freq);
 		dp_monitor_set_chan_band(vdev, chan_band);
-		break;
-	case CDP_EAPOL_OVER_CONTROL_PORT_DISABLE:
-		dp_cdp_err("%pK: eapol_over_control_port_disable %d for vdev(%pK) id(%d)",
-			   dsoc, val.cdp_eapol_over_control_port_disable,
-			   vdev, vdev->vdev_id);
-		vdev->eapol_over_control_port_disable =
-				val.cdp_eapol_over_control_port_disable;
 		break;
 	case CDP_VDEV_SET_PASSTHRU_FREQ:
 		if (vdev->opmode == wlan_op_mode_passthru)
