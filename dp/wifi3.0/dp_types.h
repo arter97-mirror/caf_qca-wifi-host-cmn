@@ -5056,9 +5056,6 @@ struct dp_vdev {
 	/* WDS Aging timer period */
 	uint32_t wds_aging_timer_val;
 
-	/* NAWDS enabled */
-	bool nawds_enabled;
-
 	/* Multicast enhancement enabled */
 	uint8_t mcast_enhancement_en;
 
@@ -6159,7 +6156,6 @@ struct dp_local_link_id_peer_map {
  * @delay_stats: Peer delay stats
  * @jitter_stats: Peer jitter stats
  * @security: Security credentials
- * @nawds_enabled: NAWDS flag
  * @bss_peer: set for bss peer
  * @isolation: enable peer isolation for this peer
  * @wds_enabled: WDS peer
@@ -6201,8 +6197,7 @@ struct dp_txrx_peer {
 		u_int32_t michael_key[2]; /* relevant for TKIP */
 	} security[2]; /* 0 -> multicast, 1 -> unicast */
 
-	uint16_t nawds_enabled:1,
-		bss_peer:1,
+	uint16_t bss_peer:1,
 		isolation:1,
 		wds_enabled:1,
 		is_dms:1;

@@ -1393,14 +1393,12 @@ dp_print_peer_info(struct dp_soc *soc, struct dp_peer *peer, void *arg)
 
 	DP_PRINT_STATS(" peer id = %d"
 		       " peer_mac_addr = "QDF_MAC_ADDR_FMT
-		       " nawds_enabled = %d"
 		       " bss_peer = %d"
 		       " wds_enabled = %d"
 		       " tx_cap_enabled = %d"
 		       " rx_cap_enabled = %d",
 		       peer->peer_id,
 		       QDF_MAC_ADDR_REF(peer->mac_addr.raw),
-		       txrx_peer->nawds_enabled,
 		       txrx_peer->bss_peer,
 		       txrx_peer->wds_enabled,
 		       dp_monitor_is_tx_cap_enabled(peer),
@@ -1637,12 +1635,6 @@ void dp_pdev_update_fast_rx_flag(struct dp_soc *soc, struct dp_pdev *pdev)
 
 	qdf_spin_lock_bh(&pdev->vdev_list_lock);
 	TAILQ_FOREACH(vdev, &pdev->vdev_list, vdev_list_elem) {
-		/* Check if any VDEV has NAWDS enabled */
-		if (vdev->nawds_enabled) {
-			rx_fast_flag = false;
-			break;
-		}
-
 		/* Check if any VDEV has multipass enabled */
 		if (vdev->multipass_en) {
 			rx_fast_flag = false;
@@ -9061,42 +9053,6 @@ static void dp_txrx_stats_help(void)
 	dp_info(" 37 -- Host SRNG usage watermark stats");
 }
 
-#ifdef DP_UMAC_HW_RESET_SUPPORT
-/**
- * dp_umac_rst_skel_enable_update() - Update skel dbg flag for umac reset
- * @soc: dp soc handle
- * @en: ebable/disable
- *
- * Return: void
- */
-static void dp_umac_rst_skel_enable_update(struct dp_soc *soc, bool en)
-{
-	soc->umac_reset_ctx.skel_enable = en;
-	dp_cdp_debug("UMAC HW reset debug skeleton code enabled :%u",
-		     soc->umac_reset_ctx.skel_enable);
-}
-
-/**
- * dp_umac_rst_skel_enable_get() - Get skel dbg flag for umac reset
- * @soc: dp soc handle
- *
- * Return: enable/disable flag
- */
-static bool dp_umac_rst_skel_enable_get(struct dp_soc *soc)
-{
-	return soc->umac_reset_ctx.skel_enable;
-}
-#else
-static void dp_umac_rst_skel_enable_update(struct dp_soc *soc, bool en)
-{
-}
-
-static bool dp_umac_rst_skel_enable_get(struct dp_soc *soc)
-{
-	return false;
-}
-#endif
-
 #ifndef WLAN_SOFTUMAC_SUPPORT
 static void dp_print_reg_write_stats(struct dp_soc *soc)
 {
@@ -9564,9 +9520,6 @@ static QDF_STATUS dp_set_peer_param(struct cdp_soc_t *cdp_soc,  uint8_t vdev_id,
 	}
 
 	switch (param) {
-	case CDP_CONFIG_NAWDS:
-		txrx_peer->nawds_enabled = val.cdp_peer_param_nawds;
-		break;
 	case CDP_CONFIG_ISOLATION:
 		dp_info("Peer " QDF_MAC_ADDR_FMT " vdev_id %d, isolation %d",
 			QDF_MAC_ADDR_REF(peer_mac), vdev_id,
@@ -10024,10 +9977,6 @@ static QDF_STATUS dp_get_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 		val->cdp_vdev_param_mesh_mode = vdev->mesh_vdev;
 		break;
 #endif
-	case CDP_ENABLE_NAWDS:
-		val->cdp_vdev_param_nawds = vdev->nawds_enabled;
-		break;
-
 	case CDP_ENABLE_WRAP:
 		val->cdp_vdev_param_wrap = vdev->wrap_vdev;
 		break;
@@ -10084,7 +10033,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 	struct dp_soc *dsoc = (struct dp_soc *)cdp_soc;
 	struct dp_vdev *vdev =
 		dp_vdev_get_ref_by_id(dsoc, vdev_id, DP_MOD_ID_CDP);
-	uint32_t var = 0;
 	enum reg_wifi_band chan_band;
 
 	if (!vdev)
@@ -10107,9 +10055,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 		vdev->pdev->soc->da_war_enabled = val.cdp_vdev_param_da_war;
 		dp_wds_flush_ast_table_wifi3(((struct cdp_soc_t *)
 					     vdev->pdev->soc));
-		break;
-	case CDP_ENABLE_NAWDS:
-		vdev->nawds_enabled = val.cdp_vdev_param_nawds;
 		break;
 	case CDP_ENABLE_MCAST_EN:
 		vdev->mcast_enhancement_en = val.cdp_vdev_param_mcast_en;
@@ -10490,6 +10435,60 @@ static inline void dp_set_passthru_ampdu_feature(struct dp_soc *soc,
 }
 #endif
 
+#ifdef DP_UMAC_HW_RESET_SUPPORT
+/**
+ * dp_umac_rst_skel_enable_update() - Update skel dbg flag for umac reset
+ * @soc: dp soc handle
+ * @en: ebable/disable
+ *
+ * Return: void
+ */
+static void dp_umac_rst_skel_enable_update(struct dp_soc *soc, bool en)
+{
+	soc->umac_reset_ctx.skel_enable = en;
+	dp_cdp_debug("UMAC HW reset debug skeleton code enabled :%u",
+		     soc->umac_reset_ctx.skel_enable);
+}
+
+/**
+ * dp_umac_rst_skel_enable_get() - Get skel dbg flag for umac reset
+ * @soc: dp soc handle
+ *
+ * Return: enable/disable flag
+ */
+static bool dp_umac_rst_skel_enable_get(struct dp_soc *soc)
+{
+	return soc->umac_reset_ctx.skel_enable;
+}
+#else
+static void dp_umac_rst_skel_enable_update(struct dp_soc *soc, bool en)
+{
+}
+
+static bool dp_umac_rst_skel_enable_get(struct dp_soc *soc)
+{
+	return false;
+}
+#endif
+
+#if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_MLO_MULTI_CHIP)
+/**
+ * dp_get_mldev_mode: function to get mlo operation mode
+ * @soc: soc structure for data path
+ *
+ * Return: uint8_t
+ */
+static uint8_t dp_get_mldev_mode(struct dp_soc *soc)
+{
+	return soc->mld_mode_ap;
+}
+#else
+static uint8_t dp_get_mldev_mode(struct dp_soc *cdp_soc)
+{
+	return MLD_MODE_INVALID;
+}
+#endif
+
 /**
  * dp_set_psoc_param: function to set parameters in psoc
  * @cdp_soc: DP soc handle
@@ -10651,24 +10650,6 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 
 	return QDF_STATUS_SUCCESS;
 }
-
-#if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_MLO_MULTI_CHIP)
-/**
- * dp_get_mldev_mode: function to get mlo operation mode
- * @soc: soc structure for data path
- *
- * Return: uint8_t
- */
-static uint8_t dp_get_mldev_mode(struct dp_soc *soc)
-{
-	return soc->mld_mode_ap;
-}
-#else
-static uint8_t dp_get_mldev_mode(struct dp_soc *cdp_soc)
-{
-	return MLD_MODE_INVALID;
-}
-#endif
 
 /**
  * dp_get_psoc_param: function to get parameters in soc

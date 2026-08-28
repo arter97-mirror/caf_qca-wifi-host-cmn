@@ -6347,95 +6347,6 @@ dp_tx_per_pkt_vdev_id_check(qdf_nbuf_t nbuf, struct dp_vdev *vdev)
 
 	return QDF_STATUS_SUCCESS;
 }
-
-/**
- * dp_tx_nawds_handler() - NAWDS handler
- *
- * @soc: DP soc handle
- * @vdev: DP vdev handle
- * @msdu_info: msdu_info required to create HTT metadata
- * @nbuf: skb
- * @sa_peer_id:
- *
- * This API transfers the multicast frames with the peer id
- * on NAWDS enabled peer.
- *
- * Return: none
- */
-
-void dp_tx_nawds_handler(struct dp_soc *soc, struct dp_vdev *vdev,
-			 struct dp_tx_msdu_info_s *msdu_info,
-			 qdf_nbuf_t nbuf, uint16_t sa_peer_id)
-{
-	struct dp_peer *peer = NULL;
-	qdf_nbuf_t nbuf_clone = NULL;
-	uint16_t peer_id = DP_INVALID_PEER;
-	struct dp_txrx_peer *txrx_peer;
-	uint8_t link_id __maybe_unused = 0;
-
-	/* This check avoids pkt forwarding which is entered
-	 * in the ast table but still doesn't have valid peerid.
-	 */
-	if (sa_peer_id == HTT_INVALID_PEER)
-		return;
-
-	qdf_spin_lock_bh(&vdev->peer_list_lock);
-	TAILQ_FOREACH(peer, &vdev->peer_list, peer_list_elem) {
-		txrx_peer = dp_get_txrx_peer(peer);
-		if (!txrx_peer)
-			continue;
-
-		if (!txrx_peer->bss_peer && txrx_peer->nawds_enabled) {
-			peer_id = peer->peer_id;
-
-			if (!dp_peer_is_primary_link_peer(peer))
-				continue;
-
-			/* In the case of wds ext peer mcast traffic will be
-			 * sent as part of VLAN interface
-			 */
-			if (dp_peer_is_wds_ext_peer(txrx_peer))
-				continue;
-
-			/* Multicast packets needs to be
-			 * dropped in case of intra bss forwarding
-			 */
-			if (sa_peer_id == txrx_peer->peer_id) {
-				dp_tx_debug("multicast packet");
-				DP_PEER_PER_PKT_STATS_INC(txrx_peer,
-							  tx.nawds_mcast_drop,
-							  1, link_id);
-				continue;
-			}
-
-			nbuf_clone = qdf_nbuf_clone(nbuf);
-
-			if (!nbuf_clone) {
-				QDF_TRACE(QDF_MODULE_ID_DP,
-					  QDF_TRACE_LEVEL_ERROR,
-					  FL("nbuf clone failed"));
-				break;
-			}
-
-			nbuf_clone = dp_tx_send_msdu_single(vdev, nbuf_clone,
-							    msdu_info, peer_id,
-							    NULL);
-
-			if (nbuf_clone) {
-				dp_tx_debug("pkt send failed");
-				qdf_nbuf_free(nbuf_clone);
-			} else {
-				if (peer_id != DP_INVALID_PEER)
-					DP_PEER_PER_PKT_STATS_INC_PKT(txrx_peer,
-								      tx.nawds_mcast,
-								      1, qdf_nbuf_len(nbuf), link_id);
-			}
-		}
-	}
-
-	qdf_spin_unlock_bh(&vdev->peer_list_lock);
-}
-
 #ifdef WLAN_MCAST_MLO
 static inline bool
 dp_tx_check_mesh_vdev(struct dp_vdev *vdev,
@@ -6610,16 +6521,6 @@ dp_tx_send_exception(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	}
 
 	if (qdf_likely(tx_exc_metadata->is_intrabss_fwd)) {
-		if (qdf_unlikely(vdev->nawds_enabled)) {
-			/*
-			 * This is a multicast packet
-			 */
-			dp_tx_nawds_handler(soc, vdev, &msdu_info, nbuf,
-					    tx_exc_metadata->peer_id);
-			DP_STATS_INC_PKT(vdev, tx_i[xmit_type].nawds_mcast,
-					 1, qdf_nbuf_len(nbuf));
-		}
-
 		nbuf = dp_tx_send_msdu_single(vdev, nbuf, &msdu_info,
 					      DP_INVALID_PEER, NULL);
 	} else {
@@ -7369,33 +7270,6 @@ qdf_nbuf_t __dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 
 		goto send_multiple;
 
-	}
-
-	if (qdf_unlikely(vdev->nawds_enabled)) {
-		qdf_ether_header_t *eh = (qdf_ether_header_t *)
-					  qdf_nbuf_data(nbuf);
-		if (DP_FRAME_IS_MULTICAST((eh)->ether_dhost)) {
-			uint16_t sa_peer_id = DP_INVALID_PEER;
-
-			if (!soc->ast_offload_support) {
-				struct dp_ast_entry *ast_entry = NULL;
-
-				qdf_spin_lock_bh(&soc->ast_lock);
-				ast_entry = dp_peer_ast_hash_find_by_pdevid
-					(soc,
-					 (uint8_t *)(eh->ether_shost),
-					 vdev->pdev->pdev_id);
-				if (ast_entry)
-					sa_peer_id = ast_entry->peer_id;
-				qdf_spin_unlock_bh(&soc->ast_lock);
-			}
-
-			dp_tx_nawds_handler(soc, vdev, &msdu_info, nbuf,
-					    sa_peer_id);
-		}
-		peer_id = DP_INVALID_PEER;
-		DP_STATS_INC_PKT(vdev, tx_i[xmit_type].nawds_mcast,
-				 1, qdf_nbuf_len(nbuf));
 	}
 
 send_single:

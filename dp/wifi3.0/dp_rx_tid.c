@@ -1231,7 +1231,6 @@ static void dp_peer_rx_tids_init(struct dp_peer *peer)
 void dp_peer_rx_tid_setup(struct dp_peer *peer)
 {
 	struct dp_soc *soc = peer->vdev->pdev->soc;
-	struct dp_txrx_peer *txrx_peer = dp_get_txrx_peer(peer);
 	struct dp_vdev *vdev = peer->vdev;
 
 	dp_peer_rx_tids_init(peer);
@@ -1246,8 +1245,7 @@ void dp_peer_rx_tid_setup(struct dp_peer *peer)
 	 * doesn't do BA negotiation leading to mismatch in BA windows.
 	 * To avoid this send max BA window during init.
 	 */
-	if (qdf_unlikely(vdev->mesh_vdev) ||
-	    qdf_unlikely(txrx_peer->nawds_enabled))
+	if (qdf_unlikely(vdev->mesh_vdev))
 		dp_rx_tid_setup_wifi3(
 				peer, BIT(0),
 				hal_get_rx_max_ba_window(soc->hal_soc, 0),

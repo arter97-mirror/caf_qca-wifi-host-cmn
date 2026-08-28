@@ -181,18 +181,10 @@ static inline void dp_wds_ext_peer_learn_be(struct dp_soc *soc,
 		qdf_atomic_test_and_set_bit(WDS_EXT_PEER_INIT_BIT,
 					    &ta_txrx_peer->wds_ext.init);
 
-		if (qdf_unlikely(ta_txrx_peer->nawds_enabled &&
-				 ta_txrx_peer->is_mld_peer)) {
-			ta_base_peer = dp_get_primary_link_peer_by_id(
-							soc,
-							ta_txrx_peer->peer_id,
-							DP_MOD_ID_RX);
-		} else {
-			ta_base_peer = dp_peer_get_ref_by_id(
-							soc,
-							ta_txrx_peer->peer_id,
-							DP_MOD_ID_RX);
-		}
+		ta_base_peer = dp_peer_get_ref_by_id(
+						soc,
+						ta_txrx_peer->peer_id,
+						DP_MOD_ID_RX);
 
 		if (!ta_base_peer)
 			return;
@@ -1079,21 +1071,6 @@ done:
 					continue;
 				}
 			}
-			if (qdf_unlikely(txrx_peer &&
-					 (txrx_peer->nawds_enabled) &&
-					 (qdf_nbuf_is_da_mcbc(nbuf)) &&
-					 (hal_rx_get_mpdu_mac_ad4_valid_be
-						(rx_tlv_hdr) == false))) {
-				tid_stats->fail_cnt[NAWDS_MCAST_DROP]++;
-				DP_PEER_PER_PKT_STATS_INC(txrx_peer,
-							  rx.nawds_mcast_drop,
-							  1, link_id);
-				dp_verbose_debug("drop nawds");
-				dp_rx_nbuf_free(nbuf);
-				nbuf = next;
-				continue;
-			}
-
 			/* Update the protocol tag in SKB based on CCE metadata
 			 */
 			dp_rx_update_protocol_tag(soc, vdev, nbuf, rx_tlv_hdr,
@@ -1558,14 +1535,13 @@ bool dp_rx_mlo_igmp_handler(struct dp_soc *soc,
 	}
 
 	/*
-	 * In the case of ME5/ME6, Backhaul WDS for a mld peer, NAWDS,
+	 * In the case of ME5/ME6, Backhaul WDS for a mld peer,
 	 * legacy non-mlo AP vdev & non-AP vdev(which is very unlikely),
 	 * send the igmp pkt on the same link where it received, as these
 	 *  features will use peer based tcl metadata.
 	 */
 	if (vdev->mcast_enhancement_en ||
 	    peer->is_mld_peer ||
-	    peer->nawds_enabled ||
 	    !vdev->mlo_vdev ||
 	    qdf_unlikely(wlan_op_mode_ap != vdev->opmode)) {
 		/* send the IGMP to the netdev corresponding to the interface
@@ -2219,31 +2195,6 @@ dp_rx_intrabss_mcast_handler_be(struct dp_soc *soc,
 	uint16_t len = QDF_NBUF_CB_RX_PKT_LEN(nbuf_copy);
 	struct dp_be_intrabss_params params = {0};
 
-	if (qdf_unlikely(ta_txrx_peer->vdev->nawds_enabled)) {
-		struct cdp_tx_exception_metadata tx_exc_metadata = {0};
-
-		tx_exc_metadata.peer_id = ta_txrx_peer->peer_id;
-		tx_exc_metadata.is_intrabss_fwd = 1;
-		tx_exc_metadata.tid = HTT_TX_EXT_TID_INVALID;
-
-		if (dp_tx_send_exception((struct cdp_soc_t *)soc,
-					  ta_txrx_peer->vdev->vdev_id,
-					  nbuf_copy,
-					  &tx_exc_metadata)) {
-			DP_PEER_PER_PKT_STATS_INC_PKT(ta_txrx_peer,
-						      rx.intra_bss.fail, 1,
-						      len, link_id);
-			tid_stats->fail_cnt[INTRABSS_DROP]++;
-			qdf_nbuf_free(nbuf_copy);
-		} else {
-			DP_PEER_PER_PKT_STATS_INC_PKT(ta_txrx_peer,
-						      rx.intra_bss.pkts, 1,
-						      len, link_id);
-			tid_stats->intrabss_cnt++;
-		}
-		return true;
-	}
-
 	if (dp_rx_intrabss_get_mcbc_params_be(soc, ta_txrx_peer->vdev,
 					      &params)) {
 		dp_rx_intrabss_mlo_mcbc_fwd_be(params, nbuf_copy, link_id, len,
@@ -2821,17 +2772,6 @@ dp_rx_null_q_desc_handle_be(struct dp_soc *soc, qdf_nbuf_t nbuf,
 		goto drop_nbuf;
 	}
 
-	if (qdf_unlikely(txrx_peer->nawds_enabled &&
-			 hal_rx_msdu_end_da_is_mcbc_get(soc->hal_soc,
-			 rx_tlv_hdr) &&
-			 (hal_rx_get_mpdu_mac_ad4_valid(soc->hal_soc,
-			 rx_tlv_hdr) == false))) {
-		dp_err_rl("free buffer for multicast packet");
-		DP_PEER_PER_PKT_STATS_INC(txrx_peer, rx.nawds_mcast_drop, 1,
-					  link_id);
-		goto drop_nbuf;
-	}
-
 	if (!dp_wds_rx_policy_check(rx_tlv_hdr, vdev, txrx_peer)) {
 		dp_err_rl("mcast Policy Check Drop pkt");
 		DP_PEER_PER_PKT_STATS_INC(txrx_peer, rx.policy_check_drop, 1,
@@ -2861,8 +2801,7 @@ dp_rx_null_q_desc_handle_be(struct dp_soc *soc, qdf_nbuf_t nbuf,
 			 * leading to mismatch in BA windows.
 			 * To avoid this send max BA window during init.
 			 */
-				if (qdf_unlikely(vdev->mesh_vdev) ||
-				    qdf_unlikely(txrx_peer->nawds_enabled))
+				if (qdf_unlikely(vdev->mesh_vdev))
 					dp_rx_tid_setup_wifi3(
 						peer, BIT(tid),
 						hal_get_rx_max_ba_window(soc->hal_soc,tid),

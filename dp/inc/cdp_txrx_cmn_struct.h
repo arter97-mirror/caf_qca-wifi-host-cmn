@@ -1389,7 +1389,6 @@ struct cdp_soc_t {
 /**
  * enum cdp_peer_param_type - different types of parameters
  *			      to set values in peer
- * @CDP_CONFIG_NAWDS: Enable nawds mode
  * @CDP_CONFIG_NAC: Enable nac
  * @CDP_CONFIG_ISOLATION: Enable isolation
  * @CDP_CONFIG_IN_TWT: In TWT session or not
@@ -1402,7 +1401,6 @@ struct cdp_soc_t {
  * @CDP_CONFIG_PEER_ASSOC_STATE: set peer assoc state
  */
 enum cdp_peer_param_type {
-	CDP_CONFIG_NAWDS,
 	CDP_CONFIG_NAC,
 	CDP_CONFIG_ISOLATION,
 	CDP_CONFIG_IN_TWT,
@@ -1601,7 +1599,6 @@ enum cdp_pdev_param_type {
  */
 typedef union cdp_config_param_t {
 	/* peer params */
-	bool cdp_peer_param_nawds;
 	bool cdp_peer_param_isolation;
 	bool cdp_peer_param_dms;
 	uint8_t cdp_peer_param_nac;
@@ -1613,7 +1610,6 @@ typedef union cdp_config_param_t {
 	/* vdev params */
 	bool cdp_vdev_param_wds;
 	bool cdp_vdev_param_mec;
-	bool cdp_vdev_param_nawds;
 	bool cdp_vdev_param_proxysta;
 	bool cdp_vdev_param_tdls_flags;
 	bool cdp_vdev_param_ap_brdg_en;
@@ -1787,7 +1783,6 @@ enum cdp_pdev_bpr_param {
 /**
  * enum cdp_vdev_param_type - different types of parameters
  *			      to set values in vdev
- * @CDP_ENABLE_NAWDS: set nawds enable/disable
  * @CDP_ENABLE_MCAST_EN: enable/disable multicast enhancement
  * @CDP_ENABLE_WDS: wds sta
  * @CDP_ENABLE_MEC: MEC enable flags
@@ -1831,7 +1826,6 @@ enum cdp_pdev_bpr_param {
  * @CDP_VDEV_SET_PASSTHRU_FREQ: set passthru vdev frequency
  */
 enum cdp_vdev_param_type {
-	CDP_ENABLE_NAWDS,
 	CDP_ENABLE_MCAST_EN,
 	CDP_ENABLE_WDS,
 	CDP_ENABLE_MEC,
