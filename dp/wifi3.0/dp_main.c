@@ -9147,32 +9147,6 @@ dp_print_host_stats(struct dp_vdev *vdev,
 }
 
 /**
- * dp_pdev_tid_stats_ingress_inc() - increment ingress_stack counter
- * @pdev: pdev handle
- * @val: increase in value
- *
- * Return: void
- */
-static void
-dp_pdev_tid_stats_ingress_inc(struct dp_pdev *pdev, uint32_t val)
-{
-	pdev->stats.tid_stats.ingress_stack += val;
-}
-
-/**
- * dp_pdev_tid_stats_osif_drop() - increment osif_drop counter
- * @pdev: pdev handle
- * @val: increase in value
- *
- * Return: void
- */
-static void
-dp_pdev_tid_stats_osif_drop(struct dp_pdev *pdev, uint32_t val)
-{
-	pdev->stats.tid_stats.osif_drop += val;
-}
-
-/**
  * dp_get_fw_peer_stats()- function to print peer stats
  * @soc: soc handle
  * @pdev_id: id of the pdev handle
@@ -9639,20 +9613,12 @@ static QDF_STATUS dp_get_pdev_param(struct cdp_soc_t *cdp_soc, uint8_t pdev_id,
 		return QDF_STATUS_E_FAILURE;
 
 	switch (param) {
-	case CDP_CONFIG_VOW:
-		val->cdp_pdev_param_cfg_vow =
-				((struct dp_pdev *)pdev)->vow_stats;
-		break;
 	case CDP_TX_PENDING:
 		val->cdp_pdev_param_tx_pending = dp_get_tx_pending(pdev);
 		break;
 	case CDP_CONFIG_RXDMA_BUF_RING_SIZE:
 		val->cdp_rxdma_buf_ring_size =
 			wlan_cfg_get_rx_dma_buf_ring_size(((struct dp_pdev *)pdev)->wlan_cfg_ctx);
-		break;
-	case CDP_CONFIG_DELAY_STATS:
-		val->cdp_pdev_param_cfg_delay_stats =
-				((struct dp_pdev *)pdev)->delay_stats_flag;
 		break;
 	default:
 		return QDF_STATUS_E_FAILURE;
@@ -9682,36 +9648,6 @@ static QDF_STATUS dp_set_pdev_param(struct cdp_soc_t *cdp_soc, uint8_t pdev_id,
 		return QDF_STATUS_E_FAILURE;
 
 	switch (param) {
-	case CDP_CONFIG_BPR_ENABLE:
-		return dp_monitor_set_bpr_enable(pdev,
-						 val.cdp_pdev_param_bpr_enable);
-	case CDP_CONFIG_PRIMARY_RADIO:
-		pdev->is_primary = val.cdp_pdev_param_primary_radio;
-		break;
-	case CDP_CONFIG_CAPTURE_LATENCY:
-		pdev->latency_capture_enable = val.cdp_pdev_param_cptr_latcy;
-		break;
-	case CDP_INGRESS_STATS:
-		dp_pdev_tid_stats_ingress_inc(pdev,
-					      val.cdp_pdev_param_ingrs_stats);
-		break;
-	case CDP_OSIF_DROP:
-		dp_pdev_tid_stats_osif_drop(pdev,
-					    val.cdp_pdev_param_osif_drop);
-		break;
-	case CDP_CONFIG_ENH_RX_CAPTURE:
-		return dp_monitor_config_enh_rx_capture(pdev,
-						val.cdp_pdev_param_en_rx_cap);
-	case CDP_CONFIG_ENH_TX_CAPTURE:
-		return dp_monitor_config_enh_tx_capture(pdev,
-						val.cdp_pdev_param_en_tx_cap,
-						0);
-	case CDP_CONFIG_HMMC_TID_OVERRIDE:
-		pdev->hmmc_tid_override_en = val.cdp_pdev_param_hmmc_tid_ovrd;
-		break;
-	case CDP_CONFIG_HMMC_TID_VALUE:
-		pdev->hmmc_tid = val.cdp_pdev_param_hmmc_tid;
-		break;
 	case CDP_CHAN_NOISE_FLOOR:
 		pdev->chan_noise_floor = val.cdp_pdev_param_chn_noise_flr;
 		break;
@@ -9719,34 +9655,9 @@ static QDF_STATUS dp_set_pdev_param(struct cdp_soc_t *cdp_soc, uint8_t pdev_id,
 		dp_set_pdev_tidmap_prty_wifi3(pdev,
 					      val.cdp_pdev_param_tidmap_prty);
 		break;
-	case CDP_FILTER_NEIGH_PEERS:
-		dp_monitor_set_filter_neigh_peers(pdev,
-					val.cdp_pdev_param_fltr_neigh_peers);
-		break;
-	case CDP_SET_ATF_STATS_ENABLE:
-		dp_monitor_set_atf_stats_enable(pdev,
-					val.cdp_pdev_param_atf_stats_enable);
-		break;
-	case CDP_RESET_SCAN_SPCL_VAP_STATS_ENABLE:
-		dp_monitor_pdev_reset_scan_spcl_vap_stats_enable(pdev,
-				val.cdp_pdev_param_reset_scan_spcl_vap_stats_enable);
-		break;
-	case CDP_CONFIG_ENHANCED_STATS_ENABLE:
-		pdev->enhanced_stats_en = val.cdp_pdev_param_enhanced_stats_enable;
-		break;
-	case CDP_ISOLATION:
-		pdev->isolation = val.cdp_pdev_param_isolation;
-		break;
-	case CDP_CONFIG_UNDECODED_METADATA_CAPTURE_ENABLE:
-		return dp_monitor_config_undecoded_metadata_capture(pdev,
-				val.cdp_pdev_param_undecoded_metadata_enable);
-		break;
 	case CDP_CONFIG_RXDMA_BUF_RING_SIZE:
 		wlan_cfg_set_rx_dma_buf_ring_size(pdev->wlan_cfg_ctx,
 						  val.cdp_rxdma_buf_ring_size);
-		break;
-	case CDP_CONFIG_VOW:
-		pdev->vow_stats = val.cdp_pdev_param_cfg_vow;
 		break;
 	default:
 		return QDF_STATUS_E_INVAL;

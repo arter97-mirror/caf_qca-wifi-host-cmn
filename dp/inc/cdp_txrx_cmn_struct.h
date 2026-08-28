@@ -1416,66 +1416,32 @@ enum cdp_peer_param_type {
 /**
  * enum cdp_pdev_param_type - different types of parameters
  *			      to set values in pdev
- * @CDP_CONFIG_BPR_ENABLE: Enable bcast probe feature
- * @CDP_CONFIG_PRIMARY_RADIO: Configure radio as primary
  * @CDP_CONFIG_ENABLE_PERPKT_TXSTATS: Enable per packet statistics
  * @CDP_CONFIG_IGMPMLD_OVERRIDE: Override IGMP/MLD
  * @CDP_CONFIG_IGMPMLD_TID: Configurable TID value when igmmld_override is set
  * @CDP_CONFIG_ARP_DBG_CONF: Enable ARP debug
- * @CDP_CONFIG_CAPTURE_LATENCY: Capture time latency
- * @CDP_INGRESS_STATS: Accumulate ingress statistics
- * @CDP_OSIF_DROP: Accumulate drops in OSIF layer
- * @CDP_CONFIG_ENH_RX_CAPTURE: Enable enhanced RX capture
- * @CDP_CONFIG_ENH_TX_CAPTURE: Enable enhanced TX capture
- * @CDP_CONFIG_HMMC_TID_OVERRIDE: Enable hmmc tid override
- * @CDP_CONFIG_HMMC_TID_VALUE: set hmmc tid value
  * @CDP_CHAN_NOISE_FLOOR: set channel noise floor
- * @CDP_CONFIG_VOW: set/get vow config
  * @CDP_TIDQ_OVERRIDE: set/get tid queue override
  * @CDP_TIDMAP_PRTY: set/get tid map prty
  * @CDP_TX_PENDING: get tx pending
- * @CDP_FILTER_NEIGH_PEERS: filter neighbour peers
- * @CDP_SET_ATF_STATS_ENABLE: set ATF stats flag
  * @CDP_CONFIG_SPECIAL_VAP: Configure Special vap
- * @CDP_RESET_SCAN_SPCL_VAP_STATS_ENABLE: Enable scan spcl vap stats reset
- * @CDP_CONFIG_ENHANCED_STATS_ENABLE:
- * @CDP_ISOLATION: set isolation flag
- * @CDP_CONFIG_UNDECODED_METADATA_CAPTURE_ENABLE: Undecoded metadata capture
  * @CDP_CONFIG_RXDMA_BUF_RING_SIZE: RXDMA buffer ring size configure
- * @CDP_CONFIG_DELAY_STATS: set/get delay stats
  * @CDP_CONFIG_CUST_BEGIN: Customer enum begin
  * @CDP_CONFIG_CUST_END: Customer enum end
  * @CDP_CONFIG_LAST: Last enum
  * @CDP_CONFIG_MAX: Max enum
  */
 enum cdp_pdev_param_type {
-	CDP_CONFIG_BPR_ENABLE,
-	CDP_CONFIG_PRIMARY_RADIO,
 	CDP_CONFIG_ENABLE_PERPKT_TXSTATS,
 	CDP_CONFIG_IGMPMLD_OVERRIDE,
 	CDP_CONFIG_IGMPMLD_TID,
 	CDP_CONFIG_ARP_DBG_CONF,
-	CDP_CONFIG_CAPTURE_LATENCY,
-	CDP_INGRESS_STATS,
-	CDP_OSIF_DROP,
-	CDP_CONFIG_ENH_RX_CAPTURE,
-	CDP_CONFIG_ENH_TX_CAPTURE,
-	CDP_CONFIG_HMMC_TID_OVERRIDE,
-	CDP_CONFIG_HMMC_TID_VALUE,
 	CDP_CHAN_NOISE_FLOOR,
-	CDP_CONFIG_VOW,
 	CDP_TIDQ_OVERRIDE,
 	CDP_TIDMAP_PRTY,
 	CDP_TX_PENDING,
-	CDP_FILTER_NEIGH_PEERS,
-	CDP_SET_ATF_STATS_ENABLE,
 	CDP_CONFIG_SPECIAL_VAP,
-	CDP_RESET_SCAN_SPCL_VAP_STATS_ENABLE,
-	CDP_CONFIG_ENHANCED_STATS_ENABLE,
-	CDP_ISOLATION,
-	CDP_CONFIG_UNDECODED_METADATA_CAPTURE_ENABLE,
 	CDP_CONFIG_RXDMA_BUF_RING_SIZE,
-	CDP_CONFIG_DELAY_STATS,
 
 	/* Add QCA enums above this */
 	CDP_CONFIG_CUST_BEGIN,
@@ -1526,36 +1492,21 @@ enum cdp_pdev_param_type {
  * @cdp_vdev_paran_wds_ext_ap_bridge: enable/disable ap_bridge for wds_ext peers
  * @cdp_passthru_vdev_freq: passthru vdev frequency
  *
- * @cdp_pdev_param_bpr_enable: Enable bcast probe feature
- * @cdp_pdev_param_primary_radio: Configure radio as primary
  * @cdp_pdev_param_en_perpkt_txstats: Enable per packet statistics
  * @cdp_pdev_param_igmpmld_override: Override IGMP/MLD
  * @cdp_pdev_param_igmpmld_tid: TID value when igmmld_override is set
  * @cdp_pdev_param_arp_dbg_conf: Enable ARP debug
- * @cdp_pdev_param_cptr_latcy: Capture time latency
- * @cdp_pdev_param_ingrs_stats: Accumulate ingress statistics
- * @cdp_pdev_param_osif_drop: Accumulate drops in OSIF layer
- * @cdp_pdev_param_en_rx_cap: Enable enhanced RX capture
- * @cdp_pdev_param_en_tx_cap: Enable enhanced TX capture
- * @cdp_pdev_param_hmmc_tid_ovrd: Enable hmmc tid override
- * @cdp_pdev_param_hmmc_tid: set hmmc tid value
  * @cdp_pdev_param_tx_capture: set tx capture
  * @cdp_pdev_param_chn_noise_flr: set channel noise floor
- * @cdp_pdev_param_cfg_vow: set/get vow config
- * @cdp_pdev_param_cfg_delay_stats: set/get delayed stats
  * @cdp_pdev_param_tidq_override: set/get tid queue override
  * @cdp_pdev_param_tidmap_prty: set/get tid map prty
  * @cdp_pdev_param_tx_pending: get tx pending
- * @cdp_pdev_param_fltr_neigh_peers: filter neighbour peers
- * @cdp_pdev_param_atf_stats_enable: ATF stats enable
  * @cdp_pdev_param_config_special_vap: Configure Special vap
- * @cdp_pdev_param_isolation : set isolation mode
  *
  * @cdp_psoc_param_en_rate_stats: set rate stats enable/disable
  * @cdp_psoc_param_en_nss_cfg: set nss cfg
  * @cdp_ipa_enabled : set ipa mode
  * @cdp_psoc_param_vdev_stats_hw_offload: Configure HW vdev stats offload
- * @cdp_pdev_param_undecoded_metadata_enable: Undecoded metadata capture enable
  * @cdp_sawf_enabled: SAWF enable/disable
  * @cdp_sawf_msduq_reclaim_enabled: SAWF MSDUQ reclaim enable/disable
  * @cdp_sawf_stats: SAWF stats config
@@ -1642,32 +1593,16 @@ typedef union cdp_config_param_t {
 	qdf_freq_t cdp_passthru_vdev_freq;
 
 	/* pdev params */
-	bool cdp_pdev_param_cptr_latcy;
-	bool cdp_pdev_param_hmmc_tid_ovrd;
-	bool cdp_pdev_param_fltr_neigh_peers;
-	bool cdp_pdev_param_cfg_vow;
-	bool cdp_pdev_param_cfg_delay_stats;
-	uint8_t cdp_pdev_param_primary_radio;
-	uint8_t cdp_pdev_param_en_rx_cap;
-	uint8_t cdp_pdev_param_en_tx_cap;
 	uint8_t cdp_pdev_param_tx_capture;
-	uint8_t cdp_pdev_param_hmmc_tid;
 	uint8_t cdp_pdev_param_tidmap_prty;
 	uint8_t cdp_pdev_param_igmpmld_override;
 	uint8_t cdp_pdev_param_igmpmld_tid;
 	uint8_t cdp_pdev_param_arp_dbg_conf;
 	uint8_t cdp_pdev_param_tidq_override;
 	uint16_t cdp_pdev_param_chn_noise_flr;
-	int cdp_pdev_param_bpr_enable;
-	uint32_t cdp_pdev_param_ingrs_stats;
-	uint32_t cdp_pdev_param_osif_drop;
 	uint32_t cdp_pdev_param_en_perpkt_txstats;
 	uint32_t cdp_pdev_param_tx_pending;
-	bool cdp_pdev_param_atf_stats_enable;
 	bool cdp_pdev_param_config_special_vap;
-	bool cdp_pdev_param_reset_scan_spcl_vap_stats_enable;
-	bool cdp_pdev_param_enhanced_stats_enable;
-	bool cdp_pdev_param_isolation;
 
 	/* psoc params */
 	bool cdp_psoc_param_en_rate_stats;
@@ -1680,7 +1615,6 @@ typedef union cdp_config_param_t {
 	bool cdp_skip_bar_update;
 	bool cdp_ipa_enabled;
 	bool cdp_psoc_param_vdev_stats_hw_offload;
-	bool cdp_pdev_param_undecoded_metadata_enable;
 	bool cdp_sawf_enabled;
 	bool cdp_sawf_msduq_reclaim_enabled;
 	uint8_t cdp_sawf_stats;

@@ -767,42 +767,12 @@ static inline void dp_monitor_print_pdev_rx_mon_stats(struct dp_pdev *pdev)
 {
 }
 
-static inline QDF_STATUS dp_monitor_config_enh_tx_capture(struct dp_pdev *pdev,
-							  uint32_t val,
-							  uint8_t mac_id)
-{
-	return QDF_STATUS_E_INVAL;
-}
-
 static inline QDF_STATUS dp_monitor_tx_peer_filter(struct dp_pdev *pdev,
 						   struct dp_peer *peer,
 						   uint8_t is_tx_pkt_cap_enable,
 						   uint8_t *peer_mac)
 {
 	return QDF_STATUS_E_INVAL;
-}
-
-static inline QDF_STATUS dp_monitor_config_enh_rx_capture(struct dp_pdev *pdev,
-							  uint32_t val)
-{
-	return QDF_STATUS_E_INVAL;
-}
-
-static inline
-QDF_STATUS dp_monitor_set_bpr_enable(struct dp_pdev *pdev, uint32_t val)
-{
-	return QDF_STATUS_E_FAILURE;
-}
-
-static inline
-int dp_monitor_set_filter_neigh_peers(struct dp_pdev *pdev, bool val)
-{
-	return 0;
-}
-
-static inline
-void dp_monitor_set_atf_stats_enable(struct dp_pdev *pdev, bool value)
-{
 }
 
 static inline
@@ -1045,12 +1015,6 @@ void dp_monitor_pdev_config_scan_spcl_vap(struct dp_pdev *pdev, bool val)
 {
 }
 
-static inline
-void dp_monitor_pdev_reset_scan_spcl_vap_stats_enable(struct dp_pdev *pdev,
-						      bool val)
-{
-}
-
 static inline QDF_STATUS
 dp_monitor_peer_tx_capture_get_stats(struct dp_soc *soc, struct dp_peer *peer,
 				     struct cdp_peer_tx_capture_stats *stats)
@@ -1094,13 +1058,6 @@ static inline void dp_monitor_soc_init(struct dp_soc *soc)
 
 static inline void dp_monitor_soc_deinit(struct dp_soc *soc)
 {
-}
-
-static inline
-QDF_STATUS dp_monitor_config_undecoded_metadata_capture(struct dp_pdev *pdev,
-							int val)
-{
-	return QDF_STATUS_SUCCESS;
 }
 
 static inline QDF_STATUS
