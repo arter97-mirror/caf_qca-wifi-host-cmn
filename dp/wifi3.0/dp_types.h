@@ -547,7 +547,6 @@ enum dp_intr_mode {
  * @dp_tx_frm_tso: TSO segment, with a modified IP header added
  * @dp_tx_frm_sg: SG segment
  * @dp_tx_frm_audio: Audio frames, a custom LLC/SNAP header added
- * @dp_tx_frm_me: Multicast to Unicast Converted frame
  * @dp_tx_frm_raw: Raw Frame
  * @dp_tx_frm_rmnet:
  */
@@ -556,7 +555,6 @@ enum dp_tx_frm_type {
 	dp_tx_frm_tso,
 	dp_tx_frm_sg,
 	dp_tx_frm_audio,
-	dp_tx_frm_me,
 	dp_tx_frm_raw,
 	dp_tx_frm_rmnet,
 };

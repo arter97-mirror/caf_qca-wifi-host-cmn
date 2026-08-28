@@ -82,7 +82,7 @@ void dp_tx_update_eapol_comp_status_stats(struct dp_soc *soc,
 #define DP_TX_DESC_FLAG_MESH		0x10
 #define DP_TX_DESC_FLAG_QUEUED_TX	0x20
 #define DP_TX_DESC_FLAG_COMPLETED_TX	0x40
-#define DP_TX_DESC_FLAG_ME		0x80
+/* 0x80 is free and available for use */
 #define DP_TX_DESC_FLAG_TDLS_FRAME	0x100
 #define DP_TX_DESC_FLAG_ALLOCATED	0x200
 #define DP_TX_DESC_FLAG_MESH_MODE	0x400
@@ -966,20 +966,7 @@ void
 dp_tx_comp_process_desc_list(struct dp_soc *soc,
 			     struct dp_tx_desc_s *comp_head, uint8_t ring_id);
 
-QDF_STATUS
-dp_tx_prepare_send_me(struct dp_vdev *vdev, qdf_nbuf_t nbuf);
-
-QDF_STATUS
-dp_tx_prepare_send_igmp_me(struct dp_vdev *vdev, qdf_nbuf_t nbuf);
-
 #endif /* QCA_HOST_MODE_WIFI_DISABLED */
-
-#if defined(QCA_HOST_MODE_WIFI_DISABLED) || !defined(ATH_SUPPORT_IQUE)
-static inline void dp_tx_me_exit(struct dp_pdev *pdev)
-{
-	return;
-}
-#endif
 
 /**
  * dp_tx_pdev_init() - dp tx pdev init

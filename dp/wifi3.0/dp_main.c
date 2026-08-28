@@ -91,9 +91,6 @@ cdp_dump_flow_pool_info(struct cdp_soc_t *soc)
 #ifdef WLAN_SUPPORT_SCS
 #include "dp_scs.h"
 #endif
-#ifdef ATH_SUPPORT_IQUE
-#include "dp_txrx_me.h"
-#endif
 #if defined(DP_CON_MON)
 #ifndef REMOVE_PKT_LOG
 #include <pktlog_ac_api.h>
@@ -4416,7 +4413,6 @@ static void dp_pdev_deinit(struct cdp_pdev *txrx_pdev, int force)
 		return;
 
 	dp_dal_soc_deinit(pdev->soc);
-	dp_tx_me_exit(pdev);
 	dp_rx_pdev_buffers_free(pdev);
 	dp_rx_pdev_desc_pool_deinit(pdev);
 	dp_pdev_bkp_stats_detach(pdev);
@@ -9533,9 +9529,6 @@ static QDF_STATUS dp_set_peer_param(struct cdp_soc_t *cdp_soc,  uint8_t vdev_id,
 		status =  dp_set_peer_freq(cdp_soc, vdev_id,
 					   peer_mac, param, val);
 		break;
-	case CDP_CONFIG_PEER_DMS:
-		txrx_peer->is_dms = val.cdp_peer_param_dms;
-		break;
 	case CDP_CONFIG_PEER_BW:
 		dp_peer_set_bw(soc, txrx_peer, val.cdp_peer_param_bw);
 		break;
@@ -14586,14 +14579,6 @@ static struct cdp_ctrl_ops dp_ops_ctrl = {
 };
 
 static struct cdp_me_ops dp_ops_me = {
-#ifndef QCA_HOST_MODE_WIFI_DISABLED
-#ifdef ATH_SUPPORT_IQUE
-	.tx_me_alloc_descriptor = dp_tx_me_alloc_descriptor,
-	.tx_me_free_descriptor = dp_tx_me_free_descriptor,
-	.tx_me_convert_ucast = dp_tx_me_send_convert_ucast,
-	.is_peer_dms_capable = dp_peer_check_dms_capable_by_mac,
-#endif
-#endif
 };
 
 static struct cdp_host_stats_ops dp_ops_host_stats = {
