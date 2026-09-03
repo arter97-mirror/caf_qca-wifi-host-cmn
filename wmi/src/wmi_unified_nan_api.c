@@ -44,7 +44,8 @@ QDF_STATUS wmi_unified_nan_disable_req_cmd(wmi_unified_t wmi_handle,
 	return QDF_STATUS_E_FAILURE;
 }
 
-#if defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
 QDF_STATUS wmi_unified_nan_stop_req_cmd(wmi_unified_t wmi_handle,
 					struct nan_disable_req *nan_req)
 {

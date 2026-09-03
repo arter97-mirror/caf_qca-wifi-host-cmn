@@ -49,7 +49,9 @@ static inline uint16_t wmi_nan_get_tlv_len(uint8_t *ptlv)
 	return (uint16_t)((*(ptlv + 2) & 0xFF) | ((*(ptlv + 3) & 0xFF) << 8));
 }
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 static QDF_STATUS
 extract_nan_disable_rsp_event_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 				  struct nan_event_params *temp_evt_params)
@@ -389,7 +391,9 @@ static QDF_STATUS send_nan_disable_req_cmd_tlv(wmi_unified_t wmi_handle,
 	return ret;
 }
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 /**
  * wmi_nan_populate_band_cfg() - Populate NAN band configuration parameters
  * @buf_ptr: Pointer to pointer to buffer where band configs will be written

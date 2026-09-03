@@ -26151,7 +26151,9 @@ struct wmi_ops tlv_ops =  {
 #endif
 };
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 static void populate_tlv_events_id_nan_standard(WMI_EVT_ID *event_ids)
 {
 	event_ids[wmi_nan_disable_rsp_event_id] =

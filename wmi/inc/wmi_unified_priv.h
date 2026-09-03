@@ -1254,7 +1254,8 @@ QDF_STATUS (*send_nan_req_cmd)(wmi_unified_t wmi_handle,
 
 QDF_STATUS (*send_nan_disable_req_cmd)(wmi_unified_t wmi_handle,
 				       struct nan_disable_req *nan_msg);
-#if defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
 QDF_STATUS (*send_nan_stop_req_cmd)(wmi_unified_t wmi_handle,
 				    struct nan_disable_req *nan_msg);
 
@@ -1268,7 +1269,8 @@ QDF_STATUS (*send_nan_change_conf_req_cmd)(wmi_unified_t wmi_handle,
 QDF_STATUS (*extract_nan_event_rsp)(wmi_unified_t wmi_handle, void *evt_buf,
 				    struct nan_event_params *evt_params,
 				    uint8_t **msg_buf, uint32_t nan_config);
-#ifdef FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE
+#if defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
 QDF_STATUS (*extract_nan_disable_rsp_event)(
 				wmi_unified_t wmi_handle,
 				void *evt_buf,

@@ -5704,7 +5704,9 @@ typedef enum {
 	wmi_oem_meas_report_event_id,
 	wmi_oem_report_event_id,
 	wmi_nan_event_id,
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 	wmi_nan_disable_rsp_event_id,
 	wmi_nan_disable_ind_event_id,
 	wmi_nan_enable_rsp_event_id,

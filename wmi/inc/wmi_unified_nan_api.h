@@ -45,7 +45,8 @@ QDF_STATUS wmi_unified_nan_req_cmd(wmi_unified_t wmi_handle,
 QDF_STATUS wmi_unified_nan_disable_req_cmd(wmi_unified_t wmi_handle,
 					   struct nan_disable_req *nan_req);
 
-#if defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
 /**
  * wmi_unified_nan_stop_req_cmd() - to send nan stop request to target
  * @wmi_handle: wmi handle
@@ -289,7 +290,9 @@ QDF_STATUS wmi_extract_nan_event_rsp(wmi_unified_t wmi_handle, void *evt_buf,
 				     uint8_t **nan_msg_buf,
 				     uint32_t nan_config);
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 /**
  * wmi_extract_nan_disable_rsp_event - extract nan disable rsp event
  * @wmi_handle: wmi handle
