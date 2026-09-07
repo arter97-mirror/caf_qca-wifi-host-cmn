@@ -114,6 +114,10 @@ struct dbr_module_config;
 #include "wlan_coap_public_structs.h"
 #endif
 
+#ifdef FEATURE_CQM_RSSI
+struct cqm_rssi_config_param;
+#endif
+
 /**
  * typedef cp_stats_event - Definition of cp stats event
  * Define stats_event from external cp stats component to cp_stats_event
@@ -527,6 +531,8 @@ enum wlan_mlme_cfg_id;
  * @vdev_peer_set_param_send: API to send peer param to FW
  * @sap_suspend_param_send: API to send SAP vdev suspend param
  * @is_sap_suspend_support_enabled: API to check SAP vdev suspend support
+ * @cqm_rssi_config_send: API to send adaptive-hysteresis RSSI CQM config
+ * to FW
  */
 struct wlan_lmac_if_mlme_tx_ops {
 	uint32_t (*get_wifi_iface_id) (struct wlan_objmgr_pdev *pdev);
@@ -640,6 +646,10 @@ QDF_STATUS (*vdev_send_set_mac_addr)(struct qdf_mac_addr mac_addr,
 				struct vdev_suspend_params *param);
 	bool (*is_sap_suspend_support_enabled)
 				(struct wlan_objmgr_vdev *vdev);
+#ifdef FEATURE_CQM_RSSI
+	QDF_STATUS (*cqm_rssi_config_send)(struct wlan_objmgr_vdev *vdev,
+					   struct cqm_rssi_config_param *param);
+#endif
 
 };
 
@@ -2948,6 +2958,7 @@ struct wlan_lmac_if_dfs_rx_ops {
  * @vdev_mgr_quiet_offload: handle quiet status for given link mac addr or
  * mld addr and link id.
  * @vdev_mgr_csa_received: function to handle csa ie received event
+ * @cqm_rssi_breach_cb: adaptive-hysteresis RSSI CQM breach event callback
  */
 struct wlan_lmac_if_mlme_rx_ops {
 	QDF_STATUS (*vdev_mgr_start_response)(
@@ -2993,6 +3004,11 @@ struct wlan_lmac_if_mlme_rx_ops {
 	QDF_STATUS (*vdev_mgr_csa_received)(struct wlan_objmgr_psoc *psoc,
 					    uint8_t vdev_id,
 					    struct csa_offload_params *csa_event);
+#ifdef FEATURE_CQM_RSSI
+	QDF_STATUS
+	(*cqm_rssi_breach_cb)(struct wlan_objmgr_psoc *psoc,
+			      struct vdev_cqm_rssi_breach_event *event);
+#endif
 };
 
 #ifdef WLAN_SUPPORT_GREEN_AP
