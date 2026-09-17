@@ -1307,7 +1307,6 @@ void qdf_trace_hex_ascii_dump(QDF_MODULE_ID module, QDF_TRACE_LEVEL level,
 
 #define ERROR_CODE                      -1
 #define QDF_MAX_NAME_SIZE               32
-#define MAX_PRINT_CONFIG_SUPPORTED      32
 
 #define MAX_SUPPORTED_CATEGORY QDF_MODULE_ID_MAX
 
@@ -1395,24 +1394,16 @@ void qdf_trace_msg_cmn(unsigned int idx,
  * struct qdf_print_ctrl: QDF Print Control structure
  *                        Statically allocated objects of print control
  *                        structure are declared that will support maximum of
- *                        32 print control objects. Any module that needs to
+ *                        print control objects. Any module that needs to
  *                        register to the print control framework needs to
  *                        obtain a print control object using
- *                        qdf_print_ctrl_register API. It will have to pass
- *                        pointer to category info structure, name and
- *                        custom print function to be used if required.
- * @name                : Optional name for the control object
- * @cat_info            : Array of category_info struct
- * @custom_print        : Custom print handler
- * @custom_ctxt         : Custom print context
- * @dbglvlmac_on        : Flag to enable/disable MAC level filtering
- * @in_use              : Boolean to indicate if control object is in use
+ *                        pointer to category info structure
+ * @cat_info:             Array of category_info struct
+ * @dbglvlmac_on:         Flag to enable/disable MAC level filtering
+ * @in_use:               Boolean to indicate if control object is in use
  */
 struct qdf_print_ctrl {
-	char name[QDF_MAX_NAME_SIZE];
 	struct category_info cat_info[MAX_SUPPORTED_CATEGORY];
-	void (*custom_print)(void *ctxt, const char *fmt, va_list args);
-	void *custom_ctxt;
 #ifdef DBG_LVL_MAC_FILTERING
 	unsigned char dbglvlmac_on;
 #endif
@@ -1423,18 +1414,12 @@ struct qdf_print_ctrl {
  * qdf_print_ctrl_register() - Allocate QDF print control object, assign
  *                             pointer to category info or print control
  *                             structure and return the index to the callee
- * @cinfo                 : Pointer to array of category info structure
- * @custom_print_handler  : Pointer to custom print handler
- * @custom_ctx            : Pointer to custom context
- * @pctrl_name            : Pointer to print control object name
+ * @cinfo:                 Pointer to array of category info structure
  *
  * Return                 : Index of qdf_print_ctrl structure
  *
  */
-int qdf_print_ctrl_register(const struct category_info *cinfo,
-			    void *custom_print_handler,
-			    void *custom_ctx,
-			    const char *pctrl_name);
+int qdf_print_ctrl_register(const struct category_info *cinfo);
 
 #ifdef QCA_WIFI_MODULE_PARAMS_FROM_INI
 /**

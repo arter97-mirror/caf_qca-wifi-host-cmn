@@ -161,7 +161,8 @@ static const char *dbglog_get_module_str(uint32_t module_id)
 	}
 }
 
-char *DBG_MSG_ARR[WLAN_MODULE_ID_MAX][MAX_DBG_MSGS] = {
+#ifdef WLAN_FEATURE_DBGLOG_MSG_STRINGS
+static char *DBG_MSG_ARR[WLAN_MODULE_ID_MAX][MAX_DBG_MSGS] = {
 	{
 		"INF_MSG_START",
 		"INF_ASSERTION_FAILED",
@@ -1261,6 +1262,20 @@ char *DBG_MSG_ARR[WLAN_MODULE_ID_MAX][MAX_DBG_MSGS] = {
 	},
 };
 
+static char *dbglog_msg_arr_get(uint32_t moduleid, uint32_t debugid)
+{
+	if (moduleid < WLAN_MODULE_ID_MAX && debugid < MAX_DBG_MSGS)
+		return DBG_MSG_ARR[moduleid][debugid];
+
+	return NULL;
+}
+#else
+static inline char *dbglog_msg_arr_get(uint32_t moduleid, uint32_t debugid)
+{
+	return NULL;
+}
+#endif
+
 int dbglog_module_log_enable(wmi_unified_t wmi_handle, uint32_t mod_id,
 			     bool isenable)
 {
@@ -1385,7 +1400,7 @@ static char *dbglog_get_msg(uint32_t moduleid, uint32_t debugid)
 	static char unknown_str[64];
 
 	if (moduleid < WLAN_MODULE_ID_MAX && debugid < MAX_DBG_MSGS) {
-		char *str = DBG_MSG_ARR[moduleid][debugid];
+		char *str = dbglog_msg_arr_get(moduleid, debugid);
 		if (str && str[0] != '\0')
 			return str;
 	}
@@ -1517,7 +1532,8 @@ static int dbglog_print_raw_data(uint32_t *buffer, uint32_t length)
 			}
 skip_args_processing:
 			if (debugid < MAX_DBG_MSGS) {
-				dbgidString = DBG_MSG_ARR[moduleid][debugid];
+				dbgidString = dbglog_msg_arr_get(moduleid,
+								 debugid);
 				if (dbgidString) {
 					AR_DEBUG_PRINTF(ATH_DEBUG_INFO,
 							("fw:%s(%x %x):%s\n",
