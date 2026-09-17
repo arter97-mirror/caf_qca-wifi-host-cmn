@@ -206,37 +206,6 @@ struct wmi_ext_dbg_msg {
 #define WMI_DEBUG_ENTRY_MAX_LENGTH (16)
 #endif
 
-/* wmi commands */
-#ifndef WMI_CMD_DEBUG_MAX_ENTRY
-#define WMI_CMD_DEBUG_MAX_ENTRY (1024)
-#endif
-#ifndef WMI_CMD_CMPL_DEBUG_MAX_ENTRY
-#define WMI_CMD_CMPL_DEBUG_MAX_ENTRY (1024)
-#endif
-
-/* wmi events */
-#ifndef WMI_EVENT_DEBUG_MAX_ENTRY
-#define WMI_EVENT_DEBUG_MAX_ENTRY (1024)
-#endif
-
-/* wmi mgmt Tx */
-#ifndef WMI_MGMT_TX_DEBUG_MAX_ENTRY
-#define WMI_MGMT_TX_DEBUG_MAX_ENTRY (256)
-#endif
-#ifndef WMI_MGMT_TX_CMPL_DEBUG_MAX_ENTRY
-#define WMI_MGMT_TX_CMPL_DEBUG_MAX_ENTRY (256)
-#endif
-
-/* wmi mgmt Rx */
-#ifndef WMI_MGMT_RX_DEBUG_MAX_ENTRY
-#define WMI_MGMT_RX_DEBUG_MAX_ENTRY (256)
-#endif
-
-/* wmi diag rx events max buffer */
-#ifndef WMI_DIAG_RX_EVENT_DEBUG_MAX_ENTRY
-#define WMI_DIAG_RX_EVENT_DEBUG_MAX_ENTRY (256)
-#endif
-
 /* wmi filtered command event */
 #ifdef WMI_INTERFACE_FILTERED_EVENT_LOGGING
 #ifndef WMI_FILTERED_CMD_EVT_SUPPORTED
