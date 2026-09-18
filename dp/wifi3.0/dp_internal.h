@@ -6216,6 +6216,17 @@ dp_direct_link_refill_ring_end(struct cdp_soc_t *soc_hdl, struct dp_srng *srng)
 }
 
 /**
+ * dp_direct_link_refill_ring_print_stats() - Print HP/TP for the direct link
+ *   RXDMA refill ring
+ * @soc_hdl: CDP SoC handle
+ * @srng: refill ring
+ *
+ * Return: None
+ */
+void dp_direct_link_refill_ring_print_stats(struct cdp_soc_t *soc_hdl,
+					    struct dp_srng *srng);
+
+/**
  * dp_replenish_direct_link_refill_ring() - Post one buffer to the
  *   direct link / WiFi Transport RXDMA refill ring
  * @soc_hdl: CDP SoC handle
