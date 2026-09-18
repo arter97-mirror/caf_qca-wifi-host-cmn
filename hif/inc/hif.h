@@ -3141,6 +3141,16 @@ QDF_STATUS hif_wt_tx_send(struct hif_opaque_softc *hif_ctx, void *transfer_ctx,
  */
 QDF_STATUS hif_wt_rx_requeue(struct hif_opaque_softc *hif_ctx,
 			     void *transfer_ctx, qdf_dma_addr_t dma_addr);
+
+/**
+ * hif_wifi_transport_print_ring_stats() - Print HP/TP stats for
+ *  WiFi Transport CE rings
+ * @hif_ctx: HIF opaque context
+ *
+ *
+ * Return: None
+ */
+void hif_wifi_transport_print_ring_stats(struct hif_opaque_softc *hif_ctx);
 #endif
 
 static inline QDF_STATUS
