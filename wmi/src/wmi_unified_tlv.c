@@ -26799,6 +26799,10 @@ static void populate_tlv_events_id(WMI_EVT_ID *event_ids)
 				WMI_VDEV_CURRENT_OPERATING_PARAM_EVENTID;
 #if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 	event_ids[wmi_nan_next_dw_info_event_id] = WMI_NAN_NEXT_DW_INFO_EVENTID;
+#endif
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 	event_ids[wmi_nan_joined_cluster_event_id] =
 				WMI_NAN_JOINED_CLUSTER_EVENTID;
 	event_ids[wmi_nan_started_cluster_event_id] =

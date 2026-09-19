@@ -532,7 +532,7 @@ static QDF_STATUS send_nan_start_req_cmd_tlv(wmi_unified_t wmi_handle,
 		       WMITLV_GET_STRUCT_TLVLEN(wmi_nan_ctrl_config_param));
 	ctrl_cfg->master_pref = nan_req->nan_conf.master_pref;
 
-	if (nan_req->nan_conf.cluster_id)
+	if (nan_req->nan_conf.cluster_id_len)
 		ctrl_cfg->cluster_id = (nan_req->nan_conf.cluster_id[4] << 8) |
 				       nan_req->nan_conf.cluster_id[5];
 	else
@@ -622,7 +622,7 @@ send_nan_change_conf_req_cmd_tlv(wmi_unified_t wmi_handle,
 		       WMITLV_GET_STRUCT_TLVLEN(wmi_nan_ctrl_config_param));
 	ctrl_cfg->master_pref = nan_req->nan_conf.master_pref;
 
-	if (nan_req->nan_conf.cluster_id)
+	if (nan_req->nan_conf.cluster_id_len)
 		ctrl_cfg->cluster_id = (nan_req->nan_conf.cluster_id[4] << 8) |
 				       nan_req->nan_conf.cluster_id[5];
 	else
