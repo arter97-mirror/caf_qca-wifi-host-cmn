@@ -6081,11 +6081,17 @@ typedef enum {
 	wmi_vdev_current_operating_param_eventid,
 #if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 	wmi_nan_next_dw_info_event_id,
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 	wmi_nan_joined_cluster_event_id,
 	wmi_nan_started_cluster_event_id,
 	wmi_ndp_channel_info_event_id,
 	wmi_nan_dfs_channel_availability_ind_event_id,
 #endif
+
 #ifdef CONFIG_NO_QMI
 	wmi_athdiag_read_write_eventid,
 #endif

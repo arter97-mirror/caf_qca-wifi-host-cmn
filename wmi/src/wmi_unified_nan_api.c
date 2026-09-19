@@ -273,18 +273,9 @@ QDF_STATUS wmi_extract_ndp_host_event(wmi_unified_t wmi_handle, uint8_t *data,
 	return QDF_STATUS_E_FAILURE;
 }
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
-QDF_STATUS wmi_extract_nan_next_dw_info(wmi_unified_t wmi_handle,
-					uint8_t *data,
-					struct nan_next_dw_info_event *event)
-{
-	if (wmi_handle->ops->extract_nan_next_dw_info)
-		return wmi_handle->ops->extract_nan_next_dw_info(wmi_handle,
-								 data, event);
-
-	return QDF_STATUS_E_FAILURE;
-}
-
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 QDF_STATUS
 wmi_extract_nan_disable_rsp_event(wmi_unified_t wmi_handle, void *evt_buf,
 				  struct nan_event_params *temp_evt_params)
@@ -334,6 +325,19 @@ wmi_extract_nan_disable_ind_event(wmi_unified_t wmi_handle, void *evt_buf,
 	if (wmi_handle->ops->extract_nan_disable_ind_event)
 		return wmi_handle->ops->extract_nan_disable_ind_event(
 				wmi_handle, evt_buf, temp_evt_params);
+
+	return QDF_STATUS_E_FAILURE;
+}
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+QDF_STATUS wmi_extract_nan_next_dw_info(wmi_unified_t wmi_handle,
+					uint8_t *data,
+					struct nan_next_dw_info_event *event)
+{
+	if (wmi_handle->ops->extract_nan_next_dw_info)
+		return wmi_handle->ops->extract_nan_next_dw_info(wmi_handle,
+								 data, event);
 
 	return QDF_STATUS_E_FAILURE;
 }

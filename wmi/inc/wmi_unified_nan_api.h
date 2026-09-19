@@ -354,6 +354,22 @@ QDF_STATUS wmi_extract_ndp_channel_info(wmi_unified_t wmi_handle,
 QDF_STATUS wmi_extract_ndp_host_event(wmi_unified_t wmi_handle, uint8_t *data,
 				      struct nan_datapath_host_event *evt);
 
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE))
+/**
+ * wmi_extract_nan_cluster_event() - Extract NAN cluster event from WMI
+ * @wmi_handle: WMI handle
+ * @evt_buf: Event buffer from firmware
+ * @cluster_event: Output structure to fill
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+QDF_STATUS
+wmi_extract_nan_cluster_event(wmi_unified_t wmi_handle, uint8_t *evt_buf,
+			      struct nan_cluster_event *cluster_event);
+#endif
+
 #if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 /**
  * wmi_extract_nan_next_dw_info() - Extract NAN next DW info event
@@ -367,17 +383,6 @@ QDF_STATUS wmi_extract_nan_next_dw_info(wmi_unified_t wmi_handle,
 					uint8_t *data,
 					struct nan_next_dw_info_event *event);
 
-/**
- * wmi_extract_nan_cluster_event() - Extract NAN cluster event from WMI
- * @wmi_handle: WMI handle
- * @evt_buf: Event buffer from firmware
- * @cluster_event: Output structure to fill
- *
- * Return: QDF_STATUS_SUCCESS on success, error code otherwise
- */
-QDF_STATUS wmi_extract_nan_cluster_event(wmi_unified_t wmi_handle,
-					 uint8_t *evt_buf,
-					 struct nan_cluster_event *cluster_event);
 /**
  * wmi_unified_nan_local_schedule_cmd_send - api to send local schedule to FW
  * @wmi_handle: wmi handle

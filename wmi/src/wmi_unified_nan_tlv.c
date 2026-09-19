@@ -531,11 +531,13 @@ static QDF_STATUS send_nan_start_req_cmd_tlv(wmi_unified_t wmi_handle,
 		       WMITLV_TAG_STRUC_wmi_nan_ctrl_config_param,
 		       WMITLV_GET_STRUCT_TLVLEN(wmi_nan_ctrl_config_param));
 	ctrl_cfg->master_pref = nan_req->nan_conf.master_pref;
+
 	if (nan_req->nan_conf.cluster_id)
 		ctrl_cfg->cluster_id = (nan_req->nan_conf.cluster_id[4] << 8) |
 				       nan_req->nan_conf.cluster_id[5];
 	else
 		ctrl_cfg->cluster_id = 0;
+
 	ctrl_cfg->supp_disc_bands = nan_req->nan_conf.bands & 0x3;
 	buf_ptr += sizeof(wmi_nan_ctrl_config_param);
 
@@ -619,6 +621,7 @@ send_nan_change_conf_req_cmd_tlv(wmi_unified_t wmi_handle,
 		       WMITLV_TAG_STRUC_wmi_nan_ctrl_config_param,
 		       WMITLV_GET_STRUCT_TLVLEN(wmi_nan_ctrl_config_param));
 	ctrl_cfg->master_pref = nan_req->nan_conf.master_pref;
+
 	if (nan_req->nan_conf.cluster_id)
 		ctrl_cfg->cluster_id = (nan_req->nan_conf.cluster_id[4] << 8) |
 				       nan_req->nan_conf.cluster_id[5];
@@ -2301,7 +2304,9 @@ static QDF_STATUS extract_ndp_sch_update_tlv(wmi_unified_t wmi_handle,
 	return QDF_STATUS_SUCCESS;
 }
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 /**
  * extract_nan_join_cluster_event_tlv() - Extract NAN cluster event (TLV format)
  * @evt_buf: Event buffer from firmware
@@ -2405,7 +2410,9 @@ static QDF_STATUS extract_nan_cluster_event_tlv(
 
 	return QDF_STATUS_SUCCESS;
 }
+#endif
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 static QDF_STATUS
 extract_nan_next_dw_info_event_tlv(wmi_unified_t wmi_handle,
 				   uint8_t *evt_buf,
@@ -2916,30 +2923,14 @@ static void wmi_nan_attach_schedule_ops_tlv(struct wmi_ops *ops)
 }
 #endif /* FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE */
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
-static
-void wmi_nan_attach_dw_info_tlv(wmi_unified_t wmi_handle)
-{
-	struct wmi_ops *ops = wmi_handle->ops;
-
-	ops->extract_nan_next_dw_info = extract_nan_next_dw_info_event_tlv;
-	ops->extract_nan_dfs_channel_availability_ind =
-			extract_nan_dfs_channel_availability_ind_tlv;
-}
-
-static
-void wmi_nan_attach_cluster_info_tlv(wmi_unified_t wmi_handle)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
+static void wmi_nan_attach_cluster_info_tlv(wmi_unified_t wmi_handle)
 {
 	struct wmi_ops *ops = wmi_handle->ops;
 
 	ops->extract_nan_cluster_event = extract_nan_cluster_event_tlv;
-}
-
-static void wmi_nan_attach_ndp_channel_info_tlv(wmi_unified_t wmi_handle)
-{
-	struct wmi_ops *ops = wmi_handle->ops;
-
-	ops->extract_ndp_channel_info = extract_ndp_channel_info_tlv;
 }
 
 static void wmi_nan_standard_mode_event_ops(struct wmi_ops *ops)
@@ -2953,20 +2944,40 @@ static void wmi_nan_standard_mode_event_ops(struct wmi_ops *ops)
 }
 #else
 static inline
-void wmi_nan_attach_dw_info_tlv(wmi_unified_t wmi_handle)
-{}
-
-static inline
 void wmi_nan_attach_cluster_info_tlv(wmi_unified_t wmi_handle)
-{}
-
-static inline
-void wmi_nan_attach_ndp_channel_info_tlv(wmi_unified_t wmi_handle)
 {}
 
 static inline void wmi_nan_standard_mode_event_ops(struct wmi_ops *ops)
 {
 }
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+static
+void wmi_nan_attach_dw_info_tlv(wmi_unified_t wmi_handle)
+{
+	struct wmi_ops *ops = wmi_handle->ops;
+
+	ops->extract_nan_next_dw_info = extract_nan_next_dw_info_event_tlv;
+	ops->extract_nan_dfs_channel_availability_ind =
+			extract_nan_dfs_channel_availability_ind_tlv;
+}
+
+static void wmi_nan_attach_ndp_channel_info_tlv(wmi_unified_t wmi_handle)
+{
+	struct wmi_ops *ops = wmi_handle->ops;
+
+	ops->extract_ndp_channel_info = extract_ndp_channel_info_tlv;
+}
+
+#else
+static inline
+void wmi_nan_attach_dw_info_tlv(wmi_unified_t wmi_handle)
+{}
+
+static inline
+void wmi_nan_attach_ndp_channel_info_tlv(wmi_unified_t wmi_handle)
+{}
 #endif
 
 void wmi_nan_attach_tlv(wmi_unified_t wmi_handle)
