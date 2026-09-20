@@ -820,7 +820,20 @@ __qdf_nbuf_page_frag_alloc(qdf_device_t osdev, size_t size, int reserve,
 	struct sk_buff *skb;
 	qdf_frag_t frag_data;
 	size_t orig_size = size;
-	int flags = GFP_KERNEL;
+
+	/* For a kernel configured with 4KB pagesize, by default,
+	 * page frag attempts allocation of 32KB(order-3) pages.
+	 * When the memory is under pressure, order-3 allocations
+	 * might fail and kernel triggers memory compaction for
+	 * getting order-3 page, this can block the caller for
+	 * several seconds.
+	 *
+	 * Disable memory compaction by passing GFP_NOWAIT instead of
+	 * GFP_KERNEL. This will first attempt 32KB allocation, if it
+	 * fails, kernel will trigger kswapd in parallel so that next
+	 * allocations of bigger order would be successful.
+	 */
+	int flags = GFP_NOWAIT;
 
 	if (align)
 		size += (align - 1);
