@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -364,6 +364,26 @@ QDF_STATUS dfs_init(void)
 		goto err_pdev_delete;
 	}
 
+	status = wlan_objmgr_register_vdev_create_handler(WLAN_UMAC_COMP_DFS,
+			wlan_dfs_vdev_obj_create_notification,
+			NULL);
+
+	if (QDF_IS_STATUS_ERROR(status)) {
+		dfs_err(NULL, WLAN_DEBUG_DFS_ALWAYS,
+			"Failed to register vdev create handler for dfs");
+		goto err_vdev_create;
+	}
+
+	status = wlan_objmgr_register_vdev_destroy_handler(WLAN_UMAC_COMP_DFS,
+			wlan_dfs_vdev_obj_destroy_notification,
+			NULL);
+
+	if (QDF_IS_STATUS_ERROR(status)) {
+		dfs_err(NULL, WLAN_DEBUG_DFS_ALWAYS,
+			"Failed to register vdev delete handler for dfs");
+		goto err_vdev_delete;
+	}
+
 	status = qdf_print_set_category_verbose(qdf_get_pidx(),
 						QDF_MODULE_ID_DFS,
 						QDF_TRACE_LEVEL_DEBUG,
@@ -378,6 +398,14 @@ QDF_STATUS dfs_init(void)
 	return QDF_STATUS_SUCCESS;
 
 err_category_verbose:
+	wlan_objmgr_unregister_vdev_destroy_handler(WLAN_UMAC_COMP_DFS,
+			wlan_dfs_vdev_obj_destroy_notification,
+			NULL);
+err_vdev_delete:
+	wlan_objmgr_unregister_vdev_create_handler(WLAN_UMAC_COMP_DFS,
+			wlan_dfs_vdev_obj_create_notification,
+			NULL);
+err_vdev_create:
 	wlan_objmgr_unregister_pdev_destroy_handler(WLAN_UMAC_COMP_DFS,
 			wlan_dfs_pdev_obj_destroy_notification,
 			NULL);
@@ -416,6 +444,22 @@ QDF_STATUS dfs_deinit(void)
 	if (QDF_IS_STATUS_ERROR(status))
 		dfs_err(NULL, WLAN_DEBUG_DFS_ALWAYS,
 			"Failed to deregister dfs psoc obj destroy");
+
+	status = wlan_objmgr_unregister_vdev_create_handler(WLAN_UMAC_COMP_DFS,
+			wlan_dfs_vdev_obj_create_notification,
+			NULL);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		dfs_err(NULL, WLAN_DEBUG_DFS_ALWAYS,
+			"Failed to deregister dfs vdev obj create");
+
+	status = wlan_objmgr_unregister_vdev_destroy_handler(WLAN_UMAC_COMP_DFS,
+			wlan_dfs_vdev_obj_destroy_notification,
+			NULL);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		dfs_err(NULL, WLAN_DEBUG_DFS_ALWAYS,
+			"Failed to deregister dfs vdev obj destroy");
 
 	status = wlan_objmgr_unregister_pdev_create_handler(WLAN_UMAC_COMP_DFS,
 			wlan_dfs_pdev_obj_create_notification,
@@ -509,6 +553,8 @@ QDF_STATUS wlan_dfs_pdev_obj_create_notification(struct wlan_objmgr_pdev *pdev,
 	if (!dfs_tx_ops->dfs_is_tgt_offload) {
 		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
 			"dfs_is_tgt_offload is null");
+		global_dfs_to_mlme.pdev_component_obj_detach(pdev,
+				WLAN_UMAC_COMP_DFS, (void *)dfs);
 		dfs_destroy_object(dfs);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -532,6 +578,8 @@ QDF_STATUS wlan_dfs_pdev_obj_create_notification(struct wlan_objmgr_pdev *pdev,
 	if (!dfs_tx_ops->dfs_is_tgt_radar_found_chan_freq_eq_center_freq) {
 		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
 			"dfs_is_radar_found_chan_freq_eq_center_freq is null");
+		global_dfs_to_mlme.pdev_component_obj_detach(pdev,
+				WLAN_UMAC_COMP_DFS, (void *)dfs);
 		dfs_destroy_object(dfs);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -555,11 +603,9 @@ QDF_STATUS wlan_dfs_pdev_obj_create_notification(struct wlan_objmgr_pdev *pdev,
 		dfs->is_retain_nol_cfg_enabled = false;
 	}
 
-	if (dfs_attach(dfs) == 1) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "dfs_attch failed");
-		dfs_destroy_object(dfs);
-		return QDF_STATUS_E_FAILURE;
-	}
+	/* Keep NOL state across SAP/P2P GO VDEV detach/reattach cycles. */
+	dfs_nol_attach(dfs);
+	dfs_postnol_attach(dfs);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -579,7 +625,32 @@ QDF_STATUS wlan_dfs_pdev_obj_destroy_notification(struct wlan_objmgr_pdev *pdev,
 	/* DFS is NULL during unload. should we call this function before */
 	if (dfs) {
 		dfs_destroy_punc_sm(dfs);
-		dfs_detach(dfs);
+		if (QDF_IS_STATUS_ERROR(qdf_mutex_acquire(
+				&dfs->dfs_vdev_ref_lock))) {
+			dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+				"Failed to acquire DFS VDEV ref lock during PDEV destroy");
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		if (dfs->dfs_vdev_resources_attached) {
+			dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
+				 "DFS_DETACH: pdev=%u sap_go_refcnt=0 initiator_vdev=%u during pdev destroy",
+				 wlan_objmgr_pdev_get_pdev_id(pdev), 0);
+			dfs_detach(dfs);
+			dfs->dfs_vdev_resources_attached = false;
+		}
+
+		if (dfs->dfs_sap_go_refcnt) {
+			dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+				"DFS_REFCNT_LEAK: pdev=%u refcnt=%u attached=%u during pdev destroy",
+				wlan_objmgr_pdev_get_pdev_id(pdev),
+				dfs->dfs_sap_go_refcnt,
+				dfs->dfs_vdev_resources_attached);
+			dfs->dfs_sap_go_refcnt = 0;
+		}
+
+		qdf_mutex_release(&dfs->dfs_vdev_ref_lock);
+		dfs_nol_detach(dfs);
 		global_dfs_to_mlme.pdev_component_obj_detach(pdev,
 				WLAN_UMAC_COMP_DFS,
 				(void *)dfs);
@@ -589,6 +660,200 @@ QDF_STATUS wlan_dfs_pdev_obj_destroy_notification(struct wlan_objmgr_pdev *pdev,
 	}
 
 	return QDF_STATUS_SUCCESS;
+}
+
+static bool dfs_is_sap_go_vdev(struct wlan_objmgr_vdev *vdev,
+			       enum QDF_OPMODE *opmode)
+{
+	*opmode = wlan_vdev_mlme_get_opmode(vdev);
+
+	return *opmode == QDF_SAP_MODE || *opmode == QDF_P2P_GO_MODE;
+}
+
+QDF_STATUS wlan_dfs_vdev_obj_create_notification(
+					struct wlan_objmgr_vdev *vdev,
+					void *arg)
+{
+	struct wlan_objmgr_pdev *pdev;
+	struct wlan_dfs *dfs;
+	enum QDF_OPMODE opmode;
+	uint16_t prev_refcnt;
+	uint16_t new_refcnt;
+	uint8_t pdev_id;
+	uint8_t vdev_id;
+	QDF_STATUS status;
+
+	if (!vdev)
+		return QDF_STATUS_E_INVAL;
+
+	if (!dfs_is_sap_go_vdev(vdev, &opmode))
+		return QDF_STATUS_SUCCESS;
+
+	pdev = wlan_vdev_get_pdev(vdev);
+	if (!pdev) {
+		dfs_err(NULL, WLAN_DEBUG_DFS_ALWAYS,
+			"DFS VDEV create has no PDEV");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
+	vdev_id = wlan_vdev_get_id(vdev);
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs) {
+		dfs_info(NULL, WLAN_DEBUG_DFS_ALWAYS,
+			 "DFS VDEV create skipped: pdev=%u vdev=%u mode=%s has no DFS object",
+			 pdev_id, vdev_id, qdf_opmode_str(opmode));
+		return QDF_STATUS_SUCCESS;
+	}
+
+	status = qdf_mutex_acquire(&dfs->dfs_vdev_ref_lock);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			"Failed to acquire DFS VDEV ref lock: pdev=%u vdev=%u mode=%s",
+			pdev_id, vdev_id, qdf_opmode_str(opmode));
+		return status;
+	}
+
+	prev_refcnt = dfs->dfs_sap_go_refcnt;
+	if (prev_refcnt == 0) {
+		if (dfs->dfs_vdev_resources_attached) {
+			dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+				"DFS double attach: pdev=%u vdev=%u mode=%s",
+				pdev_id, vdev_id, qdf_opmode_str(opmode));
+			status = QDF_STATUS_E_FAILURE;
+			goto out;
+		}
+
+		if (dfs_attach(dfs)) {
+			dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+				"DFS_ATTACH_FAILURE: pdev=%u vdev=%u mode=%s",
+				pdev_id, vdev_id, qdf_opmode_str(opmode));
+			status = QDF_STATUS_E_FAILURE;
+			goto out;
+		}
+
+		dfs->dfs_vdev_resources_attached = true;
+	} else if (!dfs->dfs_vdev_resources_attached) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			"DFS attach state missing: pdev=%u vdev=%u mode=%s refcnt=%u",
+			pdev_id, vdev_id, qdf_opmode_str(opmode), prev_refcnt);
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	if (prev_refcnt == 0xffff) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			"DFS refcount overflow: pdev=%u vdev=%u mode=%s",
+			pdev_id, vdev_id, qdf_opmode_str(opmode));
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	new_refcnt = prev_refcnt + 1;
+	dfs->dfs_sap_go_refcnt = new_refcnt;
+	dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
+		 "DFS_REFCNT_INC: pdev=%u vdev=%u mode=%s prev_refcnt=%u new_refcnt=%u",
+		 pdev_id, vdev_id, qdf_opmode_str(opmode),
+		 prev_refcnt, new_refcnt);
+
+	if (prev_refcnt == 0)
+		dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			 "DFS_ATTACH: pdev=%u sap_go_refcnt=%u initiator_vdev=%u",
+			 pdev_id, new_refcnt, vdev_id);
+
+out:
+	qdf_mutex_release(&dfs->dfs_vdev_ref_lock);
+	return status;
+}
+
+QDF_STATUS wlan_dfs_vdev_obj_destroy_notification(
+					struct wlan_objmgr_vdev *vdev,
+					void *arg)
+{
+	struct wlan_objmgr_pdev *pdev;
+	struct wlan_dfs *dfs;
+	enum QDF_OPMODE opmode;
+	uint16_t prev_refcnt;
+	uint16_t new_refcnt;
+	uint8_t pdev_id;
+	uint8_t vdev_id;
+	QDF_STATUS status;
+
+	if (!vdev)
+		return QDF_STATUS_E_INVAL;
+
+	if (!dfs_is_sap_go_vdev(vdev, &opmode))
+		return QDF_STATUS_SUCCESS;
+
+	pdev = wlan_vdev_get_pdev(vdev);
+	if (!pdev) {
+		dfs_err(NULL, WLAN_DEBUG_DFS_ALWAYS,
+			"DFS VDEV destroy has no PDEV");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
+	vdev_id = wlan_vdev_get_id(vdev);
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs)
+		return QDF_STATUS_SUCCESS;
+
+	status = qdf_mutex_acquire(&dfs->dfs_vdev_ref_lock);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			"Failed to acquire DFS VDEV ref lock: pdev=%u vdev=%u mode=%s",
+			pdev_id, vdev_id, qdf_opmode_str(opmode));
+		return status;
+	}
+
+	prev_refcnt = dfs->dfs_sap_go_refcnt;
+	if (!prev_refcnt) {
+		if (dfs->dfs_vdev_resources_attached) {
+			dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+				"DFS double detach: pdev=%u vdev=%u mode=%s",
+				pdev_id, vdev_id, qdf_opmode_str(opmode));
+			new_refcnt = 0;
+			goto new_ref_cnt;
+		} else {
+			dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+				"DFS refcount underflow: pdev=%u vdev=%u mode=%s",
+				pdev_id, vdev_id, qdf_opmode_str(opmode));
+		}
+		status = QDF_STATUS_SUCCESS;
+		goto out;
+	}
+
+	if (!dfs->dfs_vdev_resources_attached) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			"DFS detach state missing: pdev=%u vdev=%u mode=%s refcnt=%u",
+			pdev_id, vdev_id, qdf_opmode_str(opmode), prev_refcnt);
+		dfs->dfs_sap_go_refcnt = 0;
+		status = QDF_STATUS_SUCCESS;
+		goto out;
+	}
+
+	new_refcnt = prev_refcnt - 1;
+	dfs->dfs_sap_go_refcnt = new_refcnt;
+	dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
+		 "DFS_REFCNT_DEC: pdev=%u vdev=%u mode=%s prev_refcnt=%u new_refcnt=%u",
+		 pdev_id, vdev_id, qdf_opmode_str(opmode),
+		 prev_refcnt, new_refcnt);
+
+	if (!new_refcnt)
+		goto new_ref_cnt;
+
+	goto out;
+
+new_ref_cnt:
+	dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
+		 "DFS_DETACH: pdev=%u sap_go_refcnt=%u initiator_vdev=%u",
+		pdev_id, new_refcnt, vdev_id);
+	dfs_detach(dfs);
+	dfs->dfs_vdev_resources_attached = false;
+
+out:
+	qdf_mutex_release(&dfs->dfs_vdev_ref_lock);
+	return status;
 }
 
 static void dfs_scan_serialization_comp_info_cb(

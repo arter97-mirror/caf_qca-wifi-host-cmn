@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2016-2017 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ *
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -63,6 +64,23 @@ QDF_STATUS wlan_dfs_pdev_obj_create_notification(struct wlan_objmgr_pdev *pdev,
  * @arg: component argument
  */
 QDF_STATUS wlan_dfs_pdev_obj_destroy_notification(struct wlan_objmgr_pdev *pdev,
+		void *arg);
+
+/**
+ * wlan_dfs_vdev_obj_create_notification() - DFS VDEV create handler.
+ * @vdev: Pointer to DFS VDEV object.
+ * @arg: component argument
+ */
+QDF_STATUS wlan_dfs_vdev_obj_create_notification(
+					struct wlan_objmgr_vdev *vdev,
+					void *arg);
+
+/**
+ * wlan_dfs_vdev_obj_destroy_notification() - DFS VDEV destroy handler.
+ * @vdev: Pointer to DFS VDEV object.
+ * @arg: component argument
+ */
+QDF_STATUS wlan_dfs_vdev_obj_destroy_notification(struct wlan_objmgr_vdev *vdev,
 		void *arg);
 
 /**

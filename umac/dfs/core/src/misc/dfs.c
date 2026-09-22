@@ -40,8 +40,7 @@
 /* Disable NOL in FW. */
 #define DISABLE_NOL_FW 0
 
-#ifndef WLAN_DFS_STATIC_MEM_ALLOC
-/**
+/*
  * dfs_alloc_wlan_dfs() - allocate wlan_dfs buffer
  *
  * Return: buffer, null on failure.
@@ -88,36 +87,53 @@ static inline void dfs_free_dfs_chan(struct dfs_channel *dfs_chan)
 	qdf_mem_free(dfs_chan);
 }
 
+#ifdef WLAN_DFS_PARTIAL_OFFLOAD
+static void dfs_check_resource_leaks(struct wlan_dfs *dfs,
+				     const char *stage)
+{
+	int n;
+	int filter_count = 0;
+	int table_row_count = 0;
+
+	if (!dfs)
+		return;
+
+	for (n = 0; n < DFS_MAX_RADAR_TYPES; n++) {
+		if (dfs->dfs_radarf[n])
+			filter_count++;
+	}
+
+	if (dfs->dfs_ftindextable) {
+		for (n = 0; n < DFS_NUM_FT_IDX_TBL_ROWS; n++) {
+			if (dfs->dfs_ftindextable[n])
+				table_row_count++;
+		}
+	}
+
+	if (dfs->events || dfs->pulses || dfs->dfs_ftindextable ||
+	    dfs->dfs_b5radars || filter_count || table_row_count) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			"DFS_MEM_LEAK: pdev=%u stage=%s refcnt=%u enabled=%u events=%pK pulses=%pK filters=%d ft_table=%pK ft_rows=%d b5radars=%pK",
+			dfs->dfs_pdev_obj ?
+			wlan_objmgr_pdev_get_pdev_id(dfs->dfs_pdev_obj) : 0,
+			stage, dfs->dfs_sap_go_refcnt, dfs->dfs_enable,
+			dfs->events, dfs->pulses, filter_count,
+			dfs->dfs_ftindextable, table_row_count,
+			dfs->dfs_b5radars);
+	} else {
+		dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			 "DFS_MEM_CLEAN: pdev=%u stage=%s refcnt=%u",
+			 dfs->dfs_pdev_obj ?
+			 wlan_objmgr_pdev_get_pdev_id(dfs->dfs_pdev_obj) : 0,
+			 stage, dfs->dfs_sap_go_refcnt);
+	}
+}
 #else
-
-/* Static buffers for DFS objects */
-static struct wlan_dfs global_dfs;
-static struct dfs_channel global_dfs_curchan;
-static struct dfs_channel global_dfs_prevchan;
-
-static inline struct wlan_dfs *dfs_alloc_wlan_dfs(void)
-{
-	return &global_dfs;
-}
-
-static inline void dfs_free_wlan_dfs(struct wlan_dfs *dfs)
+static void dfs_check_resource_leaks(struct wlan_dfs *dfs,
+				     const char *stage)
 {
 }
-
-static inline struct dfs_channel *dfs_alloc_dfs_curchan(void)
-{
-	return &global_dfs_curchan;
-}
-
-static inline struct dfs_channel *dfs_alloc_dfs_prevchan(void)
-{
-	return &global_dfs_prevchan;
-}
-
-static inline void dfs_free_dfs_chan(struct dfs_channel *dfs_chan)
-{
-}
-#endif
+#endif /* WLAN_DFS_PARTIAL_OFFLOAD */
 
 /*
  * dfs_testtimer_task() - Sends CSA in the current channel.
@@ -169,20 +185,30 @@ void dfs_main_task_testtimer_init(struct wlan_dfs *dfs)
 
 int dfs_create_object(struct wlan_dfs **dfs)
 {
+	QDF_STATUS status;
+
 	*dfs = dfs_alloc_wlan_dfs();
 	if (!(*dfs))
 		return 1;
 
 	qdf_mem_zero(*dfs, sizeof(**dfs));
+	status = qdf_mutex_create(&(*dfs)->dfs_vdev_ref_lock);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		dfs_free_wlan_dfs(*dfs);
+		return 1;
+	}
 
 	(*dfs)->dfs_curchan = dfs_alloc_dfs_curchan();
 	if (!((*dfs)->dfs_curchan)) {
+		qdf_mutex_destroy(&(*dfs)->dfs_vdev_ref_lock);
 		dfs_free_wlan_dfs(*dfs);
 		return 1;
 	}
 
 	(*dfs)->dfs_prevchan = dfs_alloc_dfs_prevchan();
 	if (!((*dfs)->dfs_prevchan)) {
+		dfs_free_dfs_chan((*dfs)->dfs_curchan);
+		qdf_mutex_destroy(&(*dfs)->dfs_vdev_ref_lock);
 		dfs_free_wlan_dfs(*dfs);
 		return 1;
 	}
@@ -242,13 +268,12 @@ int dfs_attach(struct wlan_dfs *dfs)
 		 */
 		if (ret) {
 			dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "dfs_main_attach failed");
+			dfs_check_resource_leaks(dfs, "attach_failure");
 			return ret;
 		}
 	}
 	dfs_cac_timer_attach(dfs);
 	dfs_zero_cac_attach(dfs);
-	dfs_nol_attach(dfs);
-	dfs_postnol_attach(dfs);
 
 	/*
 	 * Init of timer ,dfs_testtimer_task is required by both partial
@@ -319,21 +344,19 @@ void dfs_detach(struct wlan_dfs *dfs)
 	if (!dfs->dfs_is_offload_enabled)
 		dfs_main_detach(dfs);
 	dfs_zero_cac_detach(dfs);
-	dfs_nol_detach(dfs);
+	dfs_check_resource_leaks(dfs, "detach");
 }
 
-#ifndef WLAN_DFS_STATIC_MEM_ALLOC
 void dfs_destroy_object(struct wlan_dfs *dfs)
 {
+	if (!dfs)
+		return;
+
 	dfs_free_dfs_chan(dfs->dfs_prevchan);
 	dfs_free_dfs_chan(dfs->dfs_curchan);
+	qdf_mutex_destroy(&dfs->dfs_vdev_ref_lock);
 	dfs_free_wlan_dfs(dfs);
 }
-#else
-void dfs_destroy_object(struct wlan_dfs *dfs)
-{
-}
-#endif
 
 /* dfs_set_disable_radar_marking()- Set the flag to mark/unmark a radar flag
  * on NOL channel.
