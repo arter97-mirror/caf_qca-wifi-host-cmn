@@ -529,20 +529,26 @@ more_data:
 			 * the new MPDU
 			 */
 			if (is_prev_msdu_last) {
+				uint32_t frags_total;
+
 				/* Get number of entries available in HW ring */
 				num_entries_avail =
 				hal_srng_dst_num_valid(hal_soc,
 						       hal_ring_hdl, 1);
 
-				/* For new MPDU check if we can read complete
-				 * MPDU by comparing the number of buffers
-				 * available and number of buffers needed to
-				 * reap this MPDU
+				/*
+				 * Peek ahead to count actual fragments.
+				 * Returns total frags (including the current
+				 * triggering one) if all are present, or 0 if
+				 * the ring ran dry before finding the last frag
+				 * (HW DMA still in progress).
 				 */
-				if (!dp_rx_can_reap_all_frags(soc, hal_ring_hdl,
-							      num_pending,
-							      num_entries_avail
-							      )) {
+				frags_total =
+					dp_rx_can_reap_all_frags(
+							soc,
+							hal_ring_hdl,
+							num_entries_avail);
+				if (!frags_total) {
 					DP_STATS_INC(soc,
 						     rx.msdu_scatter_wait_break,
 						     1);
@@ -558,6 +564,21 @@ more_data:
 							    hal_ring_hdl);
 					break;
 				}
+
+				/*
+				 * All fragments are present.  If quota alone
+				 * exhausted num_pending before we could collect
+				 * them all, extend both quota and num_pending
+				 * by the deficit.
+				 */
+				if (frags_total > num_pending) {
+					uint32_t extra =
+						frags_total - num_pending;
+
+					quota += extra;
+					num_pending += extra;
+				}
+
 				is_prev_msdu_last = false;
 			}
 		} else {
