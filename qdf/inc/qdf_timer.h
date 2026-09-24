@@ -96,6 +96,34 @@ static inline bool qdf_timer_mod(qdf_timer_t *timer, int msec)
 }
 
 /**
+ * qdf_timer_is_pending() - check whether a timer is currently active
+ * @timer: timer to check
+ *
+ * Non-destructive peek at timer state — unlike qdf_timer_stop(), this does
+ * not cancel the timer as a side effect of checking it.
+ *
+ * Return: true if @timer is currently pending, false otherwise
+ */
+static inline bool qdf_timer_is_pending(qdf_timer_t *timer)
+{
+	return __qdf_timer_is_pending(timer);
+}
+
+/**
+ * qdf_timer_is_initialized() - check whether a timer has been initialized
+ * @timer: timer to check
+ *
+ * A timer is considered initialized from qdf_timer_init() until
+ * qdf_timer_free() is called on it.
+ *
+ * Return: true if @timer is initialized, false otherwise
+ */
+static inline bool qdf_timer_is_initialized(qdf_timer_t *timer)
+{
+	return __qdf_timer_is_initialized(timer);
+}
+
+/**
  * qdf_timer_stop() - cancel a timer
  * @timer: timer to cancel
  *
