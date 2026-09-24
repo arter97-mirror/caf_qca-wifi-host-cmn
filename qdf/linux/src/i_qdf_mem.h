@@ -127,6 +127,7 @@ typedef struct kmem_cache *qdf_kmem_cache_t;
  */
 typedef enum dma_data_direction __dma_data_direction;
 
+#ifndef WLAN_OVERRIDE_DMA_DIR
 /**
  * __qdf_dma_dir_to_os() - Convert DMA data direction to OS specific enum
  * @qdf_dir: QDF DMA data direction
@@ -148,7 +149,20 @@ enum dma_data_direction __qdf_dma_dir_to_os(qdf_dma_dir_t qdf_dir)
 		return DMA_NONE;
 	}
 }
-
+#else
+static inline
+enum dma_data_direction __qdf_dma_dir_to_os(qdf_dma_dir_t qdf_dir)
+{
+	switch (qdf_dir) {
+	case QDF_DMA_BIDIRECTIONAL:
+		return DMA_BIDIRECTIONAL;
+	case QDF_DMA_TO_DEVICE:
+		return DMA_TO_DEVICE;
+	default:
+		return DMA_NONE;
+	}
+}
+#endif
 
 /**
  * __qdf_mem_map_nbytes_single - Map memory for DMA
