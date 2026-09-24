@@ -3890,7 +3890,8 @@ QDF_STATUS hif_post_recv_buffers_for_pipe(struct HIF_CE_pipe_info *pipe_info)
 					 HIF_RX_DESC_POST_NBUF_MAP, NULL, nbuf,
 					 0, 0);
 		qdf_mem_dma_sync_single_for_device(scn->qdf_dev, CE_data,
-					       buf_sz, DMA_FROM_DEVICE);
+				buf_sz,
+				__qdf_dma_dir_to_os(QDF_DMA_FROM_DEVICE));
 		status = ce_recv_buf_enqueue(ce_hdl, (void *)nbuf, CE_data);
 		if (qdf_unlikely(status != QDF_STATUS_SUCCESS)) {
 			hif_post_recv_buffers_failure(pipe_info, nbuf,
