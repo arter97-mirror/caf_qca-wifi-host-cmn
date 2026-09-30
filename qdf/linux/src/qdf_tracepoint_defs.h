@@ -675,23 +675,25 @@ TRACE_EVENT(dp_tx_pp_attach_idle,
 #ifdef FEATURE_WIFI_TRANSPORT
 TRACE_EVENT(wifi_transport_tx_submit,
 	    TP_PROTO(uint16_t cookie, uint32_t skb_len, uint64_t ttp,
-		     uint32_t flush),
-	    TP_ARGS(cookie, skb_len, ttp, flush),
+		     uint32_t flush, uint16_t ip_id),
+	    TP_ARGS(cookie, skb_len, ttp, flush, ip_id),
 	    TP_STRUCT__entry(
 		__field(uint16_t, cookie)
 		__field(uint32_t, skb_len)
 		__field(uint64_t, ttp)
 		__field(uint32_t, flush)
+		__field(uint16_t, ip_id)
 	    ),
 	    TP_fast_assign(
 		__entry->cookie  = cookie;
 		__entry->skb_len = skb_len;
 		__entry->ttp     = ttp;
 		__entry->flush   = flush;
+		__entry->ip_id   = ip_id;
 	    ),
-	    TP_printk("cookie=%u skb_len=%u ttp=%llu flush=%u",
+	    TP_printk("cookie=%u skb_len=%u ttp=%llu flush=%u ip_id=%u",
 		      __entry->cookie, __entry->skb_len, __entry->ttp,
-		      __entry->flush)
+		      __entry->flush, __entry->ip_id)
 );
 
 TRACE_EVENT(wifi_transport_tx_flush,
@@ -743,6 +745,21 @@ TRACE_EVENT(wifi_transport_rx_indication,
 	    ),
 	    TP_printk("num_bufs=%u buf_len=%u",
 		      __entry->num_bufs, __entry->buf_len)
+);
+
+TRACE_EVENT(wifi_transport_rx_pkt,
+	    TP_PROTO(uint16_t ip_id, uint32_t buf_len),
+	    TP_ARGS(ip_id, buf_len),
+	    TP_STRUCT__entry(
+		__field(uint16_t, ip_id)
+		__field(uint32_t, buf_len)
+	    ),
+	    TP_fast_assign(
+		__entry->ip_id   = ip_id;
+		__entry->buf_len = buf_len;
+	    ),
+	    TP_printk("ip_id=%u buf_len=%u",
+		      __entry->ip_id, __entry->buf_len)
 );
 #endif /* FEATURE_WIFI_TRANSPORT */
 

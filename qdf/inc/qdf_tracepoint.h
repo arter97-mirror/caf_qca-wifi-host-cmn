@@ -910,15 +910,13 @@ bool qdf_trace_wifi_transport_tx_submit_enabled(void)
  * @skb_len: Length of the skb payload copied into the TX CE buffer
  * @ttp: Time-to-play TSF from TX metadata
  * @flush: Non-zero if the caller requested an immediate CE0 flush
+ * @tx_nbuf: TX nbuf whose Ethernet frame is used to extract IPv4 IP ID
  *
  * Return: None
  */
-static inline
 void qdf_trace_wifi_transport_tx_submit(uint16_t cookie, uint32_t skb_len,
-					uint64_t ttp, uint32_t flush)
-{
-	__qdf_trace_wifi_transport_tx_submit(cookie, skb_len, ttp, flush);
-}
+					uint64_t ttp, uint32_t flush,
+					qdf_nbuf_t tx_nbuf);
 
 /**
  * qdf_trace_wifi_transport_tx_flush_enabled() - Check if
@@ -1002,5 +1000,26 @@ void qdf_trace_wifi_transport_rx_indication(uint32_t num_bufs,
 {
 	__qdf_trace_wifi_transport_rx_indication(num_bufs, buf_len);
 }
+
+/**
+ * qdf_trace_wifi_transport_rx_pkt_enabled() - Check if
+ *  wifi_transport_rx_pkt tracepoint is enabled
+ *
+ * Return: True if the tracepoint is enabled else false
+ */
+static inline
+bool qdf_trace_wifi_transport_rx_pkt_enabled(void)
+{
+	return __qdf_trace_wifi_transport_rx_pkt_enabled();
+}
+
+/**
+ * qdf_trace_wifi_transport_rx_pkt() - Trace per-packet WiFi transport RX
+ * @eth_hdr: Pointer to Ethernet frame header of the received packet
+ * @buf_len: Length of the received buffer
+ *
+ * Return: None
+ */
+void qdf_trace_wifi_transport_rx_pkt(uint8_t *eth_hdr, uint32_t buf_len);
 #endif /* FEATURE_WIFI_TRANSPORT */
 #endif /* _QDF_TRACEPOINT_H */

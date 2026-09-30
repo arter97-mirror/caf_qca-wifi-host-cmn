@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -151,4 +151,37 @@ void qdf_trace_dp_packet(qdf_nbuf_t nbuf, enum qdf_proto_dir dir,
 		break;
 	}
 }
-#endif
+#endif /* WLAN_TRACEPOINTS */
+
+#ifdef FEATURE_WIFI_TRANSPORT
+static uint16_t qdf_trace_wifi_transport_get_ip_id(uint8_t *eth_hdr)
+{
+	uint16_t ether_type =
+		QDF_SWAP_U16(*(uint16_t *)(eth_hdr +
+				QDF_NBUF_TRAC_ETH_TYPE_OFFSET));
+
+	if (ether_type != QDF_NBUF_TRAC_IPV4_ETH_TYPE)
+		return 0;
+
+	return qdf_ntohs(((qdf_net_iphdr_t *)(eth_hdr +
+			QDF_NBUF_TRAC_IP_OFFSET))->ip_id);
+}
+
+void qdf_trace_wifi_transport_tx_submit(uint16_t cookie, uint32_t skb_len,
+					uint64_t ttp, uint32_t flush,
+					qdf_nbuf_t tx_nbuf)
+{
+	uint8_t *eth_hdr = qdf_nbuf_data(tx_nbuf);
+	uint16_t ip_id = qdf_trace_wifi_transport_get_ip_id(eth_hdr);
+
+	__qdf_trace_wifi_transport_tx_submit(cookie, skb_len, ttp, flush,
+					     ip_id);
+}
+
+void qdf_trace_wifi_transport_rx_pkt(uint8_t *eth_hdr, uint32_t buf_len)
+{
+	uint16_t ip_id = qdf_trace_wifi_transport_get_ip_id(eth_hdr);
+
+	__qdf_trace_wifi_transport_rx_pkt(ip_id, buf_len);
+}
+#endif /* FEATURE_WIFI_TRANSPORT */
