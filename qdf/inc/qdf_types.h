@@ -1717,6 +1717,7 @@ enum qdf_suspend_type {
  * @QDF_VDEV_LINK_MISMATCH: Vdev link info mismatch
  * @QDF_DP_PEER_ID_DUPLICATE_USE: DP peer ID duplicate used
  * @QDF_DP_INVALID_PEER_MAP: DP Invalid peer map
+ * @QDF_USERSPACE_TRIGGERED_SSR: WLAN subsystem restart triggered by userspace
  */
 enum qdf_hang_reason {
 	QDF_REASON_UNSPECIFIED,
@@ -1766,6 +1767,7 @@ enum qdf_hang_reason {
 	QDF_VDEV_LINK_MISMATCH,
 	QDF_DP_PEER_ID_DUPLICATE_USE,
 	QDF_DP_INVALID_PEER_MAP,
+	QDF_USERSPACE_TRIGGERED_SSR,
 };
 
 /**
