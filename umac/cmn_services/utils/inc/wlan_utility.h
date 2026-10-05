@@ -34,6 +34,187 @@
 #define TGT_IS_VALID_SNR(x)     ((x) > 0 && (x) < TGT_MAX_SNR)
 #define TGT_IS_VALID_RSSI(x)    ((x) != 0xFF)
 
+/* Supported Channel Width Set bit in the HT Capabilities Info field
+ * (0 = 20 MHz only, 1 = 20/40 MHz). No equivalent bitmask exists in
+ * wlan_cmn_ieee80211.h today since struct htcap_cmn_ie exposes the field as a
+ * raw uint16_t.
+ */
+#define WLAN_HTCAP_CHWIDTH_SUPPORT BIT(1)
+
+/* Capability Info + Listen Interval, the fixed fields preceding the IE list
+ * in an Association Request frame body.
+ */
+#define WLAN_ASSOCREQ_FIXED_FIELDS_LEN 4
+
+/* Capability Info + Listen Interval + Current AP Address, the fixed fields
+ * preceding the IE list in a Reassociation Request frame body -- 6 bytes
+ * more than an Association Request's (WLAN_ASSOCREQ_FIXED_FIELDS_LEN).
+ */
+#define WLAN_REASSOCREQ_FIXED_FIELDS_LEN 10
+
+/* Generous vs. WLAN_MLO_MAX_VDEVS (2); overflow is flagged via
+ * wlan_assocreq_phy_caps.persta_truncated rather than treated as fatal.
+ */
+#define WLAN_ASSOCREQ_MAX_MLO_LINKS 4
+
+/**
+ * struct wlan_assocreq_basic_caps - Auto-aligned HT/VHT/HE/EHT capability
+ * pointers for a single link (either the top-level Association Request IEs,
+ * or a Multi-Link element Per-STA Profile's nested STA Profile IEs)
+ * @ht_cap: Overlay directly on the frame/STA-Profile buffer, NULL if absent
+ * @vht_cap: Overlay directly on the frame/STA-Profile buffer, NULL if absent
+ * @he_cap: Overlay directly on the frame/STA-Profile buffer, NULL if absent
+ * @he_mcs_bw_map: Pointer into the frame/STA-Profile buffer at the start of
+ * the HE MCS/NSS map region, auto-aligned (always right after he_cap's fixed
+ * MAC/PHY capability bytes)
+ * @he_mcs_bw_map_len: Actual length of the HE MCS/NSS map region present on
+ * the wire (4, 8, or 12 bytes depending on he_cap's channel-width bits),
+ * clamped to what is actually left in the IE
+ * @eht_cap: Overlay directly on the frame/STA-Profile buffer, NULL if absent
+ * @eht_mcs_bw_map: Pointer into the frame/STA-Profile buffer at the start of
+ * the EHT MCS/NSS map region, auto-aligned
+ * @eht_mcs_bw_map_len: Actual length of the EHT MCS/NSS map region present on
+ * the wire (4 bytes if eht_mcs_20mhz_only_fmt, else 3/6/9 bytes), clamped to
+ * what is actually left in the IE
+ * @eht_mcs_20mhz_only_fmt: Whether eht_mcs_bw_map uses the 4-byte 20-MHz-only
+ * format (as opposed to the <=80/160/320 3-byte-block format), per the
+ * HT/VHT/HE 20-MHz-only determination described at
+ * util_parse_assocreq_phy_mlo_caps_body()
+ */
+struct wlan_assocreq_basic_caps {
+	struct htcap_ie *ht_cap;
+	struct wlan_ie_vhtcaps *vht_cap;
+
+#ifdef WLAN_FEATURE_11AX
+	struct wlan_ie_hecaps *he_cap;
+	uint8_t *he_mcs_bw_map;
+	qdf_size_t he_mcs_bw_map_len;
+#endif
+
+#ifdef WLAN_FEATURE_11BE
+	struct wlan_ie_ehtcaps *eht_cap;
+	uint8_t *eht_mcs_bw_map;
+	qdf_size_t eht_mcs_bw_map_len;
+	bool eht_mcs_20mhz_only_fmt;
+#endif
+};
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * struct wlan_assocreq_mlo_persta_caps - Auto-aligned view of one Per-STA
+ * Profile subelement found in a Multi-Link element's Link Info field
+ * @link_id: Link ID decoded from the STA Control field
+ * @payload: STA Control field + STA Info field + STA Profile field,
+ * contiguous (defragmented in place already if this per-STA profile was
+ * subelement-fragmented on the wire)
+ * @payload_len: Length of payload. This is the authoritative length to use
+ * when re-fragmenting via util_assocreq_build_mlo_ie() -- the on-wire
+ * subelem_len byte stays capped at 255 and is not rewritten by defrag.
+ * @sta_profile: Pointer into payload at the start of the nested STA Profile
+ * field (the link-specific IE list), auto-aligned using the STA Info Length
+ * byte
+ * @sta_profile_len: Length of sta_profile
+ * @caps: HT/VHT/HE/EHT caps parsed from sta_profile for this link
+ */
+struct wlan_assocreq_mlo_persta_caps {
+	uint8_t link_id;
+	uint8_t *payload;
+	qdf_size_t payload_len;
+	uint8_t *sta_profile;
+	qdf_size_t sta_profile_len;
+	struct wlan_assocreq_basic_caps caps;
+};
+#endif
+
+/**
+ * struct wlan_assocreq_phy_caps - Auto-aligned VHT/HT/HE/EHT/MLO capability
+ * pointers for a full Association Request frame, as filled in by
+ * util_parse_assocreq_phy_mlo_caps_body()
+ * @caps: Top-level HT/VHT/HE/EHT caps
+ * @mlo_ie: Overlay directly on the original frame buffer: elem_id, elem_len,
+ * elem_id_ext, and mlcontrol only. NULL if no Multi-Link element was found.
+ * @mlo_payload: Defragmented, contiguous: mlcontrol + Common Info + Link
+ * Info. Heap-allocated; freed by util_free_assocreq_phy_mlo_caps().
+ * @mlo_payload_len: Length of mlo_payload
+ * @common_info_len: Common Info Length byte, recorded verbatim
+ * @mlo_span: Total on-wire span of the Multi-Link element as found in the
+ * original frame buffer, i.e. the lead element plus every Fragment IE
+ * continuation (if any) consumed with it. 0 if no Multi-Link element was
+ * found. Needed by callers that mutate caps.persta[]'s auto-aligned
+ * pointers (which point into mlo_payload, a defragmented *copy*, not the
+ * original frame buffer) and then want to write the result back in place
+ * at mlo_ie via util_assocreq_build_mlo_ie() -- this is exactly how many
+ * bytes starting at mlo_ie are safe to overwrite.
+ * @num_persta: Number of entries filled in persta[]
+ * @persta_truncated: True if more Per-STA Profiles existed than fit in
+ * persta[]
+ * @persta: Per-link auto-aligned caps, one entry per Per-STA Profile
+ * subelement found in Link Info
+ */
+struct wlan_assocreq_phy_caps {
+	struct wlan_assocreq_basic_caps caps;
+
+#ifdef WLAN_FEATURE_11BE_MLO
+	struct wlan_ie_multilink *mlo_ie;
+	uint8_t *mlo_payload;
+	qdf_size_t mlo_payload_len;
+	qdf_size_t common_info_len;
+	qdf_size_t mlo_span;
+
+	uint8_t num_persta;
+	bool persta_truncated;
+	struct wlan_assocreq_mlo_persta_caps persta[WLAN_ASSOCREQ_MAX_MLO_LINKS];
+#endif
+};
+
+/**
+ * util_parse_assocreq_phy_caps_body() - Auto-align VHT/HT/HE/EHT/MLO caps
+ * in an Association or Reassociation Request frame body
+ * @body: Pointer to the frame body (fixed fields + IEs), no MAC header --
+ * matching the convention already used by util_gen_link_assoc_req() in this
+ * same file. Useful when inspecting a frame that is still being built (e.g.
+ * before the MAC header has been prepended for transmission).
+ * @body_len: Length of body
+ * @is_reassoc: True if body is a Reassociation Request body (fixed fields
+ * are Capability Info + Listen Interval + Current AP Address, 10 bytes),
+ * false if it is an Association Request body (Capability Info + Listen
+ * Interval only, 4 bytes). Getting this wrong misaligns every IE lookup
+ * that follows by the 6-byte difference.
+ * @caps: Output. Zeroed and filled in by this function; it is not an error
+ * for any individual capability or the Multi-Link element to be absent.
+ *
+ * Walk the IE list of an Association/Reassociation Request frame body and
+ * auto-align pointers/lengths onto the frame buffer for the HT, VHT, HE, and
+ * EHT Capabilities elements and the Multi-Link element, including the
+ * variable-length HE/EHT MCS/NSS map regions and, recursively, the HT/VHT/
+ * HE/EHT caps nested in each Multi-Link Per-STA Profile. If the Multi-Link
+ * element (and/or any Per-STA Profile within it) was fragmented on the wire,
+ * it is defragmented into a contiguous buffer first.
+ *
+ * Return: QDF_STATUS_SUCCESS in the case of success, QDF_STATUS value giving
+ * the reason for error in the case of failure. A missing capability/element
+ * is not treated as an error.
+ */
+QDF_STATUS
+util_parse_assocreq_phy_caps_body(uint8_t *body, qdf_size_t body_len,
+				  bool is_reassoc,
+				  struct wlan_assocreq_phy_caps *caps);
+
+/**
+ * util_assocreq_walk_phy_cap_ies() - Auto-align HT/VHT/HE/EHT caps in a pure
+ * IE list
+ * @ies: Start of the IE list (no MAC header or fixed fields)
+ * @ies_len: Length of ies
+ * @caps: Zeroed and filled in
+ *
+ * Shared between the top-level Association Request IE list and, recursively,
+ * a Multi-Link element Per-STA Profile's nested STA Profile IE list (which
+ * is already a pure IE list, so no further offset computation is needed to
+ * call this a second time).
+ */
+void util_assocreq_walk_phy_cap_ies(uint8_t *ies, qdf_size_t ies_len,
+				    struct wlan_assocreq_basic_caps *caps);
+
 /**
  * struct wlan_vdev_ch_check_filter - vdev chan check filter object
  * @flag:     matches or not

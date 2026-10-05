@@ -420,6 +420,8 @@ enum rsn_element_identifier {
 #define WLAN_MAX_HEOP_IE_LEN                     16
 #define WLAN_HEOP_OUI_TYPE                       "\x24"
 #define WLAN_HEOP_OUI_SIZE                       1
+#define WLAN_HECAP_OUI_TYPE                      "\x23"
+#define WLAN_HECAP_OUI_SIZE                      1
 
 /* HT capability flags */
 #define WLAN_HTCAP_C_ADVCODING             0x0001
@@ -488,6 +490,9 @@ enum rsn_element_identifier {
 #define WLAN_EHT_CHWIDTH_160          3 /* 160MHz Oper Ch width */
 #define WLAN_EHT_CHWIDTH_320          4 /* 320MHz Oper Ch width */
 #endif
+
+#define WLAN_EHTCAP_OUI_TYPE                      "\x6c"
+#define WLAN_EHTCAP_OUI_SIZE                      1
 
 /* Max length of 802.11 subelement */
 #define WLAN_MAX_SUBELEM_LEN          255

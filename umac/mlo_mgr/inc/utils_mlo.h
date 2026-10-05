@@ -27,6 +27,8 @@
 #include <wlan_objmgr_vdev_obj.h>
 #include <wlan_mlo_epcs.h>
 
+struct wlan_assocreq_phy_caps;
+
 #ifdef WLAN_FEATURE_11BE_MLO
 
 #define MLO_LINKSPECIFIC_ASSOC_REQ_FC0  0x00
@@ -767,7 +769,86 @@ QDF_STATUS util_get_pav_mlie_link_info(uint8_t *mlieseq,
  */
 uint8_t *util_find_extn_eid(uint8_t eid, uint8_t extn_eid,
 			    uint8_t *frame, qdf_size_t len);
+
+/**
+ * util_assocreq_parse_mlo_phy_caps_from_body() - Auto-align VHT/HT/HE/EHT/MLO
+ * caps in an MLO-IE's Per-STA profile's IE data from Association or
+ * Reassociation Request frame body
+ * @ies: Pointer to the frame body IEs, no MAC header, no fixed fields
+ * @ies_len: Length of IEs
+ * @caps: Output. Zeroed and filled in by this function; it is not an error
+ * for any individual capability or the Multi-Link element to be absent.
+ *
+ * Walk the IE list of an Association/Reassociation Request frame body and
+ * auto-align pointers/lengths onto the frame buffer for the HT, VHT, HE, and
+ * EHT Capabilities elements in the per-STA profile of Multi-Link element.
+ * If the Multi-Link element (and/or any Per-STA Profile within it) was
+ * fragmented on the wire, it is defragmented into a contiguous buffer first.
+ *
+ * Return: QDF_STATUS_SUCCESS in the case of success, QDF_STATUS value giving
+ * the reason for error in the case of failure. A missing capability/element
+ * is not treated as an error.
+ */
+QDF_STATUS
+util_assocreq_parse_mlo_phy_caps_from_body(uint8_t *ies, qdf_size_t ies_len,
+					   struct wlan_assocreq_phy_caps *caps);
+
+/**
+ * util_free_assocreq_phy_mlo_caps() - Free resources held by caps
+ * @caps: Caps previously filled in by util_parse_assocreq_phy_mlo_caps_body()
+ *
+ * Frees caps->mlo_payload (the only heap allocation) and zeroes the struct.
+ */
+void util_free_assocreq_phy_mlo_caps(struct wlan_assocreq_phy_caps *caps);
+
+/**
+ * util_assocreq_build_mlo_ie() - Re-fragment a parsed Multi-Link element back
+ * into wire-format bytes
+ * @caps: Caps previously filled in by util_parse_assocreq_phy_mlo_caps_body();
+ * caps->mlo_ie/mlo_payload must be non-NULL (i.e. a Multi-Link element must
+ * have been found)
+ * @outbuf: Buffer to receive the rebuilt Multi-Link element, including the
+ * lead element header and any Fragment IEs/subelements required
+ * @outbuf_maxsize: Maximum size of outbuf
+ * @outlen: Pointer to location where the length of the rebuilt bytes written
+ * to outbuf should be updated. Ignored on failure.
+ *
+ * Rebuilds, bottom-up, a wire-format Multi-Link element: each Per-STA
+ * Profile is re-fragmented (if its payload_len requires it) using the
+ * lengths recorded during parsing, then the resulting Link Info plus the
+ * unchanged Common Info and mlcontrol are re-fragmented at the element
+ * level. Uses the existing wlan_create_elem_fragseq()/
+ * wlan_create_subelem_fragseq() primitives rather than new byte-splitting
+ * logic.
+ *
+ * Return: QDF_STATUS_SUCCESS in the case of success, QDF_STATUS value giving
+ * the reason for error in the case of failure
+ */
+QDF_STATUS
+util_assocreq_build_mlo_ie(struct wlan_assocreq_phy_caps *caps,
+			   uint8_t *outbuf, qdf_size_t outbuf_maxsize,
+			   qdf_size_t *outlen);
 #else
+static inline QDF_STATUS
+util_assocreq_parse_mlo_phy_caps_from_body(uint8_t *ies, qdf_size_t ies_len,
+					   struct wlan_assocreq_phy_caps *caps)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline void
+util_free_assocreq_phy_mlo_caps(struct wlan_assocreq_phy_caps *caps)
+{
+}
+
+static inline QDF_STATUS
+util_assocreq_build_mlo_ie(struct wlan_assocreq_phy_caps *caps,
+			   uint8_t *outbuf, qdf_size_t outbuf_maxsize,
+			   qdf_size_t *outlen)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
 static inline QDF_STATUS
 util_gen_link_assoc_req(uint8_t *frame, qdf_size_t frame_len, bool isreassoc,
 			uint8_t link_id,
