@@ -3953,6 +3953,44 @@ static inline void hif_ce_service_init(void)
 
 
 /**
+ * hif_ce_adrastea_set_config() - select the Adrastea CE config
+ * @scn: hif context
+ * @hif_state: HIF CE state pointer
+ *
+ * Under ADRASTEA_LOW_MEM_PROFILE, selects the nopktlog reduced-memory
+ * profile when HIF_NO_PKTLOG_CFG is set, otherwise selects the default
+ * low-memory profile.  Without ADRASTEA_LOW_MEM_PROFILE, always selects
+ * the standard Adrastea profile.
+ */
+#ifdef ADRASTEA_LOW_MEM_PROFILE
+static void hif_ce_adrastea_set_config(struct hif_softc *scn,
+				       struct HIF_CE_state *hif_state)
+{
+	if (hif_is_attribute_set(scn, HIF_LOWMEM_CE_NO_PKTLOG_CFG)) {
+		hif_state->host_ce_config =
+			host_ce_config_wlan_adrastea_nopktlog;
+		hif_state->target_ce_config =
+			target_ce_config_wlan_adrastea_nopktlog;
+		hif_state->target_ce_config_sz =
+			sizeof(target_ce_config_wlan_adrastea_nopktlog);
+	} else {
+		hif_state->host_ce_config = host_ce_config_wlan_adrastea;
+		hif_state->target_ce_config = target_ce_config_wlan_adrastea;
+		hif_state->target_ce_config_sz =
+			sizeof(target_ce_config_wlan_adrastea);
+	}
+}
+#else
+static void hif_ce_adrastea_set_config(struct hif_softc *scn,
+				       struct HIF_CE_state *hif_state)
+{
+	hif_state->host_ce_config = host_ce_config_wlan_adrastea;
+	hif_state->target_ce_config = target_ce_config_wlan_adrastea;
+	hif_state->target_ce_config_sz = sizeof(target_ce_config_wlan_adrastea);
+}
+#endif /* ADRASTEA_LOW_MEM_PROFILE */
+
+/**
  * hif_ce_prepare_config() - load the correct static tables.
  * @scn: hif context
  *
@@ -4122,16 +4160,11 @@ void hif_ce_prepare_config(struct hif_softc *scn)
 			hif_state->host_ce_config =
 				host_lowdesc_ce_config_wlan_adrastea_nopktlog;
 			hif_state->target_ce_config =
-			       target_lowdesc_ce_config_wlan_adrastea_nopktlog;
+			       target_ce_config_wlan_adrastea_nopktlog;
 			hif_state->target_ce_config_sz =
-			sizeof(target_lowdesc_ce_config_wlan_adrastea_nopktlog);
+			sizeof(target_ce_config_wlan_adrastea_nopktlog);
 		} else {
-			hif_state->host_ce_config =
-				host_ce_config_wlan_adrastea;
-			hif_state->target_ce_config =
-					target_ce_config_wlan_adrastea;
-			hif_state->target_ce_config_sz =
-					sizeof(target_ce_config_wlan_adrastea);
+			hif_ce_adrastea_set_config(scn, hif_state);
 		}
 		break;
 	case TARGET_TYPE_WCN6450:

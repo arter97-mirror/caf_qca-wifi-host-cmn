@@ -859,10 +859,12 @@ enum hif_target_status {
  * @HIF_LOWDESC_CE_CFG: Configure HIF with Low descriptor CE
  * @HIF_LOWDESC_CE_NO_PKTLOG_CFG: Configure HIF with Low descriptor
  *  							+ No pktlog CE
+ * @HIF_LOWMEM_CE_NO_PKTLOG_CFG: Configure HIF low memory with no pktlog
  */
 enum hif_attribute_flags {
 	HIF_LOWDESC_CE_CFG = 1,
-	HIF_LOWDESC_CE_NO_PKTLOG_CFG
+	HIF_LOWDESC_CE_NO_PKTLOG_CFG,
+	HIF_LOWMEM_CE_NO_PKTLOG_CFG
 };
 
 #define HIF_DATA_ATTR_SET_TX_CLASSIFY(attr, v) \
