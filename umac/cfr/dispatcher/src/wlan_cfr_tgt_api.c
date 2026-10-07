@@ -205,32 +205,29 @@ uint32_t tgt_cfr_info_send_v3(struct wlan_objmgr_pdev *pdev,
 		return QDF_STATUS_E_INVAL;
 	}
 
-	cfr_debug("CFR vdev_id=%d, chip_id=%d, oui_length=%d",
-		  pcfr->nl_cb.vdev_id, pcfr->chip_id, pcfr->oui_length);
-
 	if (!pcfr->nl_cb.cfr_nl_cb_v3) {
-		cfr_debug("No CFR v3 netlink callback registered");
+		cfr_debug("vdev_id=%d, no CFR v3 netlink callback registered",
+			  pcfr->nl_cb.vdev_id);
 		return QDF_STATUS_SUCCESS;
 	}
 
 	if ((dlen > 0 && !data) || (dlen >= WLAN_CFR_DATA_MAX_LEN)) {
-		cfr_err("Invalid data: non-zero length %zu", dlen);
+		cfr_err("vdev_id=%d, invalid data: non-zero length %zu",
+			pcfr->nl_cb.vdev_id, dlen);
 		return QDF_STATUS_E_INVAL;
 	}
 
 	cfr_populate_event_data(&event_data, &header, &info_v3, pcfr);
 
 	if (!dlen) {
-		cfr_err("Invalid data length %zu", dlen);
+		cfr_err("Invalid data length %zu vdev_id=%d",
+			dlen, pcfr->nl_cb.vdev_id);
 		return QDF_STATUS_E_INVAL;
 	}
 
 	nl_data = qdf_mem_malloc(dlen);
-	if (!nl_data) {
-		cfr_err("Failed to allocate %zu bytes vdev_id=%d",
-			dlen, pcfr->nl_cb.vdev_id);
+	if (!nl_data)
 		return QDF_STATUS_E_NOMEM;
-	}
 
 	qdf_mem_copy(nl_data, data, dlen);
 
@@ -238,14 +235,14 @@ uint32_t tgt_cfr_info_send_v3(struct wlan_objmgr_pdev *pdev,
 				  event_data,
 				  (const void *)nl_data, dlen);
 
-	cfr_info("CFR v3 vdev_id=%d, dlen=%zu, peer=" QDF_MAC_ADDR_FMT,
-		 pcfr->nl_cb.vdev_id, dlen,
-		 QDF_MAC_ADDR_REF(event_data.peer_mac_addr));
+	cfr_info_rl("CFR v3 vdev_id=%d, dlen=%zu, oui_length=%d, peer="
+		    QDF_MAC_ADDR_FMT,
+		    pcfr->nl_cb.vdev_id, dlen, pcfr->oui_length,
+		    QDF_MAC_ADDR_REF(event_data.peer_mac_addr));
 
 	pcfr->is_cfr_data_present = true;
 
 	qdf_mem_free(nl_data);
-	cfr_debug("Freed allocated CFR data memory");
 
 	return status;
 }
