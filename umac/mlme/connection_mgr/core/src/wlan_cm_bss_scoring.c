@@ -36,6 +36,7 @@
 #include "wlan_cm_main_api.h"
 #include "wlan_cm_public_struct.h"
 #include "utils_mlo.h"
+#include "wlan_utility.h"
 
 #define CM_PCL_RSSI_THRESHOLD -75
 
@@ -873,6 +874,48 @@ cm_calculate_11bi_ap_weightage(struct scan_cache_entry *entry,
 
 	return 0;
 }
+
+/**
+ * cm_get_tpc_report_tx_power() - Extract AP TX power from TPC Report IE
+ * @entry: scan cache entry
+ * @ap_tx_pwr_dbm: output - AP transmit power in dBm
+ *
+ * Searches the beacon/probe-response IEs for a TPC Report element (EID 35,
+ * 802.11-2020 S9.4.2.16).  The first byte of the element body is the
+ * Transmit Power field, which carries the power used to send the containing
+ * frame, which is the value needed for uplink path-loss estimation.
+ *
+ * Return: true if TPC Report IE is present and power was extracted
+ */
+static bool
+cm_get_tpc_report_tx_power(struct scan_cache_entry *entry,
+			   int8_t *ap_tx_pwr_dbm)
+{
+	const uint8_t *ie;
+	uint8_t *ie_data;
+	uint16_t ie_len;
+
+	if (!entry || !ap_tx_pwr_dbm)
+		return false;
+
+	ie_data = util_scan_entry_ie_data(entry);
+	ie_len = util_scan_entry_ie_len(entry);
+	if (!ie_data || !ie_len)
+		return false;
+
+	/*
+	 * TPC Report IE: EID = 35, length = 2
+	 * body[0] = Transmit Power
+	 * body[1] = Link Margin
+	 */
+	ie = wlan_get_ie_ptr_from_eid(WLAN_ELEMID_TPCREP, ie_data, ie_len);
+	if (!ie || ie[1] != 2)
+		return false;
+
+	*ap_tx_pwr_dbm = (int8_t)ie[2];
+	return true;
+}
+
 /**
  * cm_calculate_oce_ap_tx_pwr_weightage() - Calculate oce ap tx pwr weightage
  * @entry: bss entry
@@ -890,23 +933,34 @@ cm_calculate_oce_ap_tx_pwr_weightage(struct scan_cache_entry *entry,
 	struct rssi_config_score *rssi_score_param;
 	int32_t best_rssi_threshold, good_rssi_threshold, bad_rssi_threshold;
 	uint32_t good_rssi_pcnt, bad_rssi_pcnt, good_bucket_size;
-	uint32_t score, normalized_ap_tx_pwr, bad_bucket_size;
-	bool ap_tx_pwr_cap_present = true;
+	uint32_t score, bad_bucket_size;
+	int32_t normalized_ap_tx_pwr;
+	bool ap_tx_pwr_cap_present;
 
 	mbo_oce_ie = util_scan_entry_mbo_oce(entry);
-	if (!wlan_parse_oce_ap_tx_pwr_ie(mbo_oce_ie, ap_tx_pwr_dbm)) {
-		ap_tx_pwr_cap_present = false;
-		/* If no OCE AP TX pwr, consider Uplink RSSI = Downlink RSSI */
-		normalized_ap_tx_pwr = entry->rssi_raw;
+	if (wlan_parse_oce_ap_tx_pwr_ie(mbo_oce_ie, ap_tx_pwr_dbm)) {
+		ap_tx_pwr_cap_present = true;
+		mlme_debug("AP TX power %d dBm from OCE IE", *ap_tx_pwr_dbm);
+	} else if (cm_get_tpc_report_tx_power(entry, ap_tx_pwr_dbm)) {
+		ap_tx_pwr_cap_present = true;
+		mlme_debug("AP TX power %d dBm from TPC Report IE", *ap_tx_pwr_dbm);
 	} else {
+		ap_tx_pwr_cap_present = false;
+		mlme_debug("AP TX power unavailable, using RSSI %d",
+			   entry->rssi_raw);
+	}
+
+	if (ap_tx_pwr_cap_present) {
 		/*
-		 * Normalized ap_tx_pwr =
-		 * Uplink RSSI = (STA TX Power - * (AP TX power - RSSI)) in dBm.
-		 * Currently assuming STA Tx Power to be 20dBm, though later it
-		 * need to fetched from hal-phy API.
+		 * Estimated uplink RSSI:
+		 *   path loss   = AP TX power - downlink RSSI
+		 *   uplink RSSI = assumed STA TX power (20 dBm) - path loss
 		 */
 		normalized_ap_tx_pwr =
 			(20 - (*ap_tx_pwr_dbm - entry->rssi_raw));
+	} else {
+		/* AP's actual TX power is unavailable; assume symmetric link. */
+		normalized_ap_tx_pwr = entry->rssi_raw;
 	}
 
 	rssi_score_param = &score_params->rssi_score;
@@ -2817,6 +2871,7 @@ static int cm_calculate_bss_score(struct wlan_objmgr_psoc *psoc,
 	int32_t he_score = 0;
 	int32_t bandwidth_score = 0;
 	int32_t beamformee_score = 0;
+	int32_t beamformer_score = 0;
 	int32_t band_score = 0;
 	int32_t nss_score = 0;
 	int32_t security_score = 0;
@@ -2837,6 +2892,7 @@ static int cm_calculate_bss_score(struct wlan_objmgr_psoc *psoc,
 	int8_t rssi_pref_5g_rssi_thresh;
 	bool same_bucket = false;
 	bool ap_su_beam_former = false;
+	bool ap_su_beam_formee = false;
 	struct wlan_ie_vhtcaps *vht_cap;
 	struct wlan_ie_hecaps *he_cap;
 	struct scoring_cfg *score_config;
@@ -3002,6 +3058,23 @@ static int cm_calculate_bss_score(struct wlan_objmgr_psoc *psoc,
 				weight_config->beamforming_cap_weightage;
 	score += beamformee_score;
 
+	if (is_vht && phy_config->beamformer_cap &&
+	    vht_cap && vht_cap->su_beam_formee) {
+		ap_su_beam_formee = true;
+	} else if (is_he_intersect && phy_config->he_beamformer_cap &&
+		   he_cap && QDF_GET_BITS(*(he_cap->he_phy_cap.phy_cap_bytes +
+					 WLAN_HE_PHYCAP_SU_BFEE_OFFSET),
+					 WLAN_HE_PHYCAP_SU_BFEE_IDX,
+					 WLAN_HE_PHYCAP_SU_BFEE_BITS)) {
+		ap_su_beam_formee = true;
+	}
+
+	if (ap_su_beam_formee &&
+	    entry->rssi_raw > rssi_pref_5g_rssi_thresh && !same_bucket)
+		beamformer_score = CM_MAX_PCT_SCORE *
+				weight_config->beamforming_cap_weightage;
+	score += beamformer_score;
+
 	/*
 	 * Consider OCE WAN score score only if
 	 * congestion_pct is greater than CONGESTION_THRSHOLD_FOR_BAND_OCE_SCORE
@@ -3101,12 +3174,14 @@ static int cm_calculate_bss_score(struct wlan_objmgr_psoc *psoc,
 				bss_mlo_type, edp_11bi_cap_present, rsno,
 				util_scan_entry_rsnxo(entry) ? 1 : 0);
 
-	mlme_nofl_debug("%s score("QDF_MAC_ADDR_FMT" freq %d): rssi %d pcl %d ht %d vht %d he %d bfee %d bw %d band %d cong %d nss %d oce_wan %d oce_ap_pwr %d oce_subnet %d sae_pk %d eht %d uhr %d security %d ml %d 11bi %d TOTAL %d",
+	mlme_nofl_debug("%s score(" QDF_MAC_ADDR_FMT
+			" freq %d): rssi %d pcl %d ht %d vht %d he %d bfee %d bfer %d bw %d band %d cong %d nss %d oce_wan %d oce_ap_pwr %d oce_subnet %d sae_pk %d eht %d uhr %d security %d ml %d 11bi %d TOTAL %d",
 			IS_LINK_SCORE(ml_flag) ? "Link" : "Candidate",
 			QDF_MAC_ADDR_REF(entry->bssid.bytes),
 			entry->channel.chan_freq,
 			rssi_score, pcl_score, ht_score,
-			vht_score, he_score, beamformee_score, bandwidth_score,
+			vht_score, he_score, beamformee_score, beamformer_score,
+			bandwidth_score,
 			band_score, congestion_score, nss_score, oce_wan_score,
 			oce_ap_tx_pwr_score, oce_subnet_id_score, sae_pk_score,
 			eht_score, uhr_score, security_score, ml_score,
@@ -4080,10 +4155,12 @@ void wlan_cm_calculate_bss_score(struct wlan_objmgr_pdev *pdev,
 	score_config = &mlme_psoc_obj->psoc_cfg.score_config;
 	config = &mlme_psoc_obj->psoc_cfg.phy_config;
 	qdf_copy_macaddr(&bssid_hint, &filter->bssid_hint);
-	mlme_nofl_debug("Self caps: HT %d VHT %d HE %d EHT %d UHR %d VHT_24Ghz %d BF cap %d bw_above_20_24ghz %d bw_above_20_5ghz %d 2.4G NSS %d 5G NSS %d",
+	mlme_nofl_debug("Self caps: HT %d VHT %d HE %d EHT %d UHR %d VHT_24Ghz %d BF cap %d BFer cap %d HE BFer cap %d bw_above_20_24ghz %d bw_above_20_5ghz %d 2.4G NSS %d 5G NSS %d",
 			config->ht_cap, config->vht_cap, config->he_cap,
 			config->eht_cap, config->uhr_cap, config->vht_24G_cap,
-			config->beamformee_cap, config->bw_above_20_24ghz,
+			config->beamformee_cap, config->beamformer_cap,
+			config->he_beamformer_cap,
+			config->bw_above_20_24ghz,
 			config->bw_above_20_5ghz, config->vdev_nss_24g,
 			config->vdev_nss_5g);
 

@@ -57,6 +57,8 @@ struct wlan_6ghz_rnr_global_cache {
  * @uhr_cap: If dev is configured as UHR capable
  * @vht_24G_cap:If dev is configured as VHT capable for 2.4Ghz
  * @beamformee_cap:If dev is configured as BF capable
+ * @beamformer_cap: If dev is configured as VHT SU beamformer capable
+ * @he_beamformer_cap: If dev is configured as HE SU beamformer capable
  * @bw_above_20_5ghz: BW greater than 20Mhz supported for 5Ghz
  * @bw_above_20_24ghz: BW greater than 20Mhz supported for 2.4Ghz
  * @max_chan_switch_ie: If max channel switch IE is supported
@@ -72,6 +74,8 @@ struct psoc_phy_config {
 		 uhr_cap:1,
 		 vht_24G_cap:1,
 		 beamformee_cap:1,
+		 beamformer_cap:1,
+		 he_beamformer_cap:1,
 		 bw_above_20_5ghz:1,
 		 bw_above_20_24ghz:1,
 		 max_chan_switch_ie:1;
