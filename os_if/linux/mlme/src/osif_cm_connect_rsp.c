@@ -701,6 +701,9 @@ osif_populate_partner_links_mlo_params(struct wlan_objmgr_vdev *vdev,
 		rsp_partner_info = &rsp->ml_parnter_info.partner_link_info[i];
 		link_id = rsp_partner_info->link_id;
 
+		if (link_id >= IEEE80211_MLD_MAX_NUM_LINKS)
+			continue;
+
 		link_info = mlo_mgr_get_ap_link_by_link_id(vdev->mlo_dev_ctx,
 							   link_id);
 		if (!link_info)
@@ -731,6 +734,9 @@ osif_debug_mlo_duplicate_bss(struct wlan_cm_connect_resp *rsp,
 		partner_info = &rsp->ml_parnter_info.partner_link_info[i];
 		link_id = partner_info->link_id;
 
+		if (link_id >= IEEE80211_MLD_MAX_NUM_LINKS)
+			continue;
+
 		if (!conn_rsp->links[link_id].bss)
 			continue;
 
@@ -742,13 +748,10 @@ osif_debug_mlo_duplicate_bss(struct wlan_cm_connect_resp *rsp,
 				  assoc_link_id, rsp->freq,
 				  QDF_MAC_ADDR_REF(rsp->bssid.bytes));
 
-		for (j = 0; j < rsp->ml_parnter_info.num_partner_links; j++) {
-			if (j <= i)
-				continue;
+		for (j = i + 1; j < rsp->ml_parnter_info.num_partner_links; j++) {
 			info = &rsp->ml_parnter_info.partner_link_info[j];
 			link_id_cmp = info->link_id;
-
-			if (!conn_rsp->links[link_id].bss)
+			if (link_id_cmp >= IEEE80211_MLD_MAX_NUM_LINKS)
 				continue;
 
 			if (conn_rsp->links[link_id_cmp].bss ==
@@ -782,6 +785,9 @@ static void osif_fill_connect_resp_mlo_params(struct wlan_objmgr_vdev *vdev,
 	}
 
 	assoc_link_id = wlan_vdev_get_link_id(vdev);
+	if (assoc_link_id >= IEEE80211_MLD_MAX_NUM_LINKS)
+		return;
+
 	link_info = mlo_mgr_get_ap_link_by_link_id(vdev->mlo_dev_ctx,
 						   assoc_link_id);
 	if (!link_info) {
@@ -979,6 +985,9 @@ osif_populate_partner_links_mlo_params(
 		}
 
 		link_id = rsp_partner_info->link_id;
+		if (link_id >= IEEE80211_MLD_MAX_NUM_LINKS)
+			continue;
+
 		link_vdev =
 			mlo_get_vdev_by_link_id(vdev, link_id, WLAN_OSIF_CM_ID);
 		if (!link_vdev) {
@@ -1033,6 +1042,8 @@ static void osif_fill_connect_resp_mlo_params(
 	}
 
 	assoc_link_id = wlan_vdev_get_link_id(vdev);
+	if (assoc_link_id >= IEEE80211_MLD_MAX_NUM_LINKS)
+		return;
 
 	sta_ctx = vdev->mlo_dev_ctx->sta_ctx;
 	link_info = &sta_ctx->ml_partner_info.partner_link_info[assoc_link_id];
