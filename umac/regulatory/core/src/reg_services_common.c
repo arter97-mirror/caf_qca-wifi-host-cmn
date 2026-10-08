@@ -44,6 +44,7 @@
 #include "wlan_mlme_ucfg_api.h"
 #include "wlan_nan_api.h"
 #include "wlan_p2p_ucfg_api.h"
+#include "wlan_policy_mgr_api.h"
 #endif
 #ifndef CONFIG_REG_CLIENT
 #include <wlan_reg_channel_api.h>
@@ -3652,6 +3653,171 @@ reg_remove_freq(struct get_usable_chan_res_params *res_msg,
 }
 
 static void
+reg_remove_usable_freq(struct get_usable_chan_res_params *res_msg,
+		       uint32_t index, uint32_t iface_mode_mask)
+{
+	res_msg[index].iface_mode_mask &= ~iface_mode_mask;
+	if (!res_msg[index].iface_mode_mask)
+		reg_remove_freq(res_msg, index);
+}
+
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
+static inline void
+reg_filter_p2p_6ghz_usable_channels(
+		struct get_usable_chan_res_params *res_msg,
+		uint32_t count, uint32_t p2p_iface_mode_mask)
+{
+}
+#else
+static void
+reg_filter_p2p_6ghz_usable_channels(
+		struct get_usable_chan_res_params *res_msg,
+		uint32_t count, uint32_t p2p_iface_mode_mask)
+{
+	uint32_t i;
+
+	for (i = 0; i < count; i++) {
+		if (res_msg[i].freq &&
+		    wlan_reg_is_6ghz_chan_freq(res_msg[i].freq))
+			reg_remove_usable_freq(res_msg, i,
+					       p2p_iface_mode_mask);
+	}
+}
+#endif
+
+static void
+reg_filter_usable_channels_for_concurrency(
+		struct wlan_objmgr_pdev *pdev,
+		struct get_usable_chan_res_params *res_msg,
+		uint32_t count, uint32_t iface_mode_mask)
+{
+	uint32_t i;
+	uint32_t peer_iface_mode_mask;
+	qdf_freq_t freq;
+
+	if (!iface_mode_mask)
+		return;
+
+	peer_iface_mode_mask = iface_mode_mask &
+		(BIT(IFTYPE_AP) | BIT(IFTYPE_P2P_GO) | BIT(IFTYPE_NAN));
+	if (!peer_iface_mode_mask)
+		return;
+
+	for (i = 0; i < count; i++) {
+		freq = res_msg[i].freq;
+		if (!freq || !wlan_reg_is_5ghz_ch_freq(freq))
+			continue;
+
+		if (wlan_reg_is_dfs_for_freq(pdev, freq) ||
+		    wlan_reg_is_freq_indoor(pdev, freq))
+			reg_remove_usable_freq(res_msg, i,
+					       peer_iface_mode_mask);
+	}
+}
+
+static void
+reg_append_sta_usable_channels(
+		struct wlan_objmgr_pdev *pdev,
+		struct get_usable_chan_res_params *res_msg,
+		uint32_t *count, uint32_t iface_mode_mask,
+		uint32_t band_mask,
+		enum supported_6g_pwr_types in_6g_pwr_mode,
+		bool cfg_sta_dfs_ch_peer_scc,
+		uint8_t cfg_sta_indoor_ch_peer_scc)
+{
+	struct wlan_objmgr_psoc *psoc;
+	uint32_t sta_freq_list[MAX_NUMBER_OF_CONC_CONNECTIONS] = {0};
+	uint32_t num_sta_freq = 0;
+	uint32_t i, index;
+	uint32_t append_iface_mode_mask;
+	qdf_freq_t freq;
+	bool is_dfs, is_indoor, allowed;
+	uint32_t response_count;
+
+	append_iface_mode_mask = iface_mode_mask &
+		(BIT(IFTYPE_P2P_GO) | BIT(IFTYPE_NAN));
+	if (!append_iface_mode_mask)
+		return;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc)
+		return;
+
+	if (!policy_mgr_is_hw_dbs_capable(psoc) &&
+	    policy_mgr_is_mlo_sta_present(psoc)) {
+		policy_mgr_get_sta_connected_frequencies(psoc, sta_freq_list,
+							 &num_sta_freq);
+	} else {
+		num_sta_freq = policy_mgr_get_mode_specific_conn_info(
+				psoc, sta_freq_list, NULL, PM_STA_MODE);
+	}
+	for (i = 0; i < num_sta_freq; i++) {
+		freq = sta_freq_list[i];
+		if (!freq || !wlan_reg_is_5ghz_ch_freq(freq) ||
+		    !reg_is_freq_present_in_cur_chan_list(pdev, freq) ||
+		    !(band_mask & BIT(wlan_reg_freq_to_band(freq))))
+			continue;
+
+		is_dfs = wlan_reg_is_dfs_for_freq(pdev, freq);
+		is_indoor = wlan_reg_is_freq_indoor(pdev, freq);
+		if (!is_dfs && !is_indoor)
+			continue;
+
+		if (append_iface_mode_mask & BIT(IFTYPE_P2P_GO)) {
+			allowed = !is_dfs || cfg_sta_dfs_ch_peer_scc;
+			if (is_indoor)
+				allowed = allowed &&
+					  (cfg_sta_indoor_ch_peer_scc &
+					   PM_INDOOR_STA_P2P_SCC);
+			if (allowed) {
+				for (index = 0; index < *count; index++) {
+					if (res_msg[index].freq == freq)
+						break;
+				}
+				if (index < *count) {
+					res_msg[index].iface_mode_mask |=
+						BIT(IFTYPE_P2P_GO);
+				} else {
+					response_count = *count;
+					reg_update_usable_chan_resp(
+							pdev, res_msg, &freq, 1,
+							IFTYPE_P2P_GO,
+							band_mask,
+							&response_count,
+							in_6g_pwr_mode);
+					*count = response_count;
+				}
+			}
+		}
+
+		if (append_iface_mode_mask & BIT(IFTYPE_NAN)) {
+			allowed = !is_dfs || cfg_sta_dfs_ch_peer_scc;
+			if (is_indoor)
+				allowed = allowed &&
+					  (cfg_sta_indoor_ch_peer_scc &
+					   PM_INDOOR_STA_NAN_SCC);
+			if (allowed) {
+				for (index = 0; index < *count; index++) {
+					if (res_msg[index].freq == freq)
+						break;
+				}
+				if (index < *count) {
+					res_msg[index].iface_mode_mask |= BIT(IFTYPE_NAN);
+				} else {
+					response_count = *count;
+					reg_update_usable_chan_resp(
+							pdev, res_msg, &freq, 1,
+							IFTYPE_NAN, band_mask,
+							&response_count,
+							in_6g_pwr_mode);
+					*count = response_count;
+				}
+			}
+		}
+	}
+}
+
+static void
 reg_update_list_for_passive_channel(struct wlan_objmgr_pdev *pdev,
 				    struct get_usable_chan_res_params *res_msg,
 				    uint32_t chan_enum, uint32_t iface_mode)
@@ -4019,6 +4185,55 @@ reg_get_usable_channel_coex_filter(struct wlan_objmgr_pdev *pdev,
 	return status;
 }
 
+#ifdef FEATURE_WLAN_CH_AVOID_EXT
+static void
+reg_filter_usable_channels_for_sta_peer_scc(
+		struct wlan_objmgr_pdev *pdev,
+		struct get_usable_chan_res_params *res_msg,
+		struct regulatory_channel *chan_list, int count)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+	struct wlan_objmgr_psoc *psoc;
+	enum channel_enum chan_enum;
+	uint32_t i;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc)
+		return;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj))
+		return;
+
+	for (chan_enum = 0; chan_enum < count; chan_enum++) {
+		if (!res_msg[chan_enum].freq)
+			continue;
+
+		for (i = 0;
+		     i < psoc_priv_obj->avoid_freq_ext_list.ch_avoid_range_cnt;
+		     i++) {
+			if (psoc_priv_obj->avoid_freq_ext_list.avoid_freq_range[i].start_freq <=
+			    chan_list[chan_enum].center_freq &&
+			    psoc_priv_obj->avoid_freq_ext_list.avoid_freq_range[i].end_freq >=
+			    chan_list[chan_enum].center_freq) {
+				reg_debug("extended avoid freq %d",
+					  chan_list[chan_enum].center_freq);
+				reg_remove_freq(res_msg, chan_enum);
+				break;
+			}
+		}
+	}
+}
+#else
+static inline void
+reg_filter_usable_channels_for_sta_peer_scc(
+		struct wlan_objmgr_pdev *pdev,
+		struct get_usable_chan_res_params *res_msg,
+		struct regulatory_channel *chan_list, int count)
+{
+}
+#endif
+
 /**
  * reg_calculate_mode_mask() - calculate valid mode mask
  * @iface_mode_mask: interface mode mask
@@ -4103,6 +4318,9 @@ wlan_reg_get_usable_channel(struct wlan_objmgr_pdev *pdev,
 {
 	struct regulatory_channel *chan_list;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct wlan_objmgr_psoc *psoc;
+	bool cfg_sta_dfs_ch_peer_scc = false;
+	uint8_t cfg_sta_indoor_ch_peer_scc = 0;
 
 	chan_list = qdf_mem_malloc(NUM_CHANNELS *
 			sizeof(*chan_list));
@@ -4112,9 +4330,21 @@ wlan_reg_get_usable_channel(struct wlan_objmgr_pdev *pdev,
 		return QDF_STATUS_E_FAILURE;
 	}
 
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		qdf_mem_free(chan_list);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	policy_mgr_get_cfg_sta_dfs_ch_peer_scc(psoc, &cfg_sta_dfs_ch_peer_scc);
+
+	policy_mgr_get_cfg_sta_indoor_ch_peer_scc(psoc,
+						  &cfg_sta_indoor_ch_peer_scc);
+
 	if ((req_msg.filter_mask & 1 << FILTER_CELLULAR_COEX) ||
 	    (!(req_msg.filter_mask & 1 << FILTER_CELLULAR_COEX) &&
-	     !(req_msg.filter_mask & 1 << FILTER_WLAN_CONCURRENCY))) {
+	     !(req_msg.filter_mask & 1 << FILTER_WLAN_CONCURRENCY)) ||
+	     (cfg_sta_dfs_ch_peer_scc || cfg_sta_indoor_ch_peer_scc)) {
 		*usable_channels = reg_get_band_channel_list(pdev,
 							     req_msg.band_mask,
 							     chan_list);
@@ -4129,21 +4359,56 @@ wlan_reg_get_usable_channel(struct wlan_objmgr_pdev *pdev,
 		}
 	}
 
-	if (req_msg.filter_mask & 1 << FILTER_WLAN_CONCURRENCY)
+	if ((req_msg.filter_mask & 1 << FILTER_WLAN_CONCURRENCY) &&
+	    !(cfg_sta_dfs_ch_peer_scc || cfg_sta_indoor_ch_peer_scc))
 		status =
 		reg_get_usable_channel_con_filter(pdev, req_msg, res_msg,
 						  usable_channels,
 						  in_6g_pwr_mode);
 
-	if (req_msg.filter_mask & 1 << FILTER_CELLULAR_COEX)
+	if (req_msg.filter_mask & 1 << FILTER_CELLULAR_COEX) {
+		if (cfg_sta_dfs_ch_peer_scc || cfg_sta_indoor_ch_peer_scc)
+			reg_filter_usable_channels_for_sta_peer_scc(
+					pdev, res_msg, chan_list,
+					*usable_channels);
+
 		status =
 		reg_get_usable_channel_coex_filter(pdev, req_msg, res_msg,
 						   chan_list, usable_channels);
+	}
+
 	if (!(req_msg.filter_mask & 1 << FILTER_CELLULAR_COEX) &&
 	    !(req_msg.filter_mask & 1 << FILTER_WLAN_CONCURRENCY))
 		status =
 		reg_get_usable_channel_no_filter(pdev, req_msg, res_msg,
 						 chan_list, usable_channels);
+
+	if (cfg_sta_dfs_ch_peer_scc || cfg_sta_indoor_ch_peer_scc) {
+		reg_filter_usable_channels_for_concurrency(pdev, res_msg,
+							   *usable_channels,
+							   req_msg.iface_mode_mask);
+
+		if (req_msg.iface_mode_mask &
+		    (BIT(IFTYPE_P2P_GO) | BIT(IFTYPE_P2P_CLIENT)))
+			reg_filter_p2p_6ghz_usable_channels(res_msg,
+							    *usable_channels,
+							    req_msg.iface_mode_mask &
+							    (BIT(IFTYPE_P2P_GO) | BIT(IFTYPE_P2P_CLIENT)));
+
+		if (req_msg.filter_mask & BIT(FILTER_WLAN_CONCURRENCY)) {
+			reg_append_sta_usable_channels(pdev, res_msg,
+						       usable_channels,
+						       req_msg.iface_mode_mask,
+						       req_msg.band_mask,
+						       in_6g_pwr_mode,
+						       cfg_sta_dfs_ch_peer_scc,
+						       cfg_sta_indoor_ch_peer_scc);
+
+			if (req_msg.iface_mode_mask == BIT(IFTYPE_STATION))
+				*usable_channels = 0;
+		}
+	}
+
 	reg_debug("usable chan count is %d", *usable_channels);
 
 	qdf_mem_free(chan_list);
