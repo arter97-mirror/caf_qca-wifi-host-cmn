@@ -631,7 +631,8 @@ static inline void dp_update_wbm_rsm_stats(struct dp_soc *soc, uint8_t ring_id,
 static inline void dp_update_tqm_rsn_cnt(struct dp_soc *soc, uint8_t ring_id,
 					 uint8_t reason, uint8_t buffer_src)
 {
-	if (buffer_src == HAL_TX_COMP_RELEASE_SOURCE_TQM)
+	if (buffer_src == HAL_TX_COMP_RELEASE_SOURCE_TQM &&
+	    reason < HAL_TX_TQM_RR_MAX)
 		DP_STATS_INC(soc, tx.tqm_rr_cnt[ring_id][reason], 1);
 }
 #endif
