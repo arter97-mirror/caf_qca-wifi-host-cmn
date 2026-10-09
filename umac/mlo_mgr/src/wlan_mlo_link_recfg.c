@@ -49,11 +49,9 @@
  * @ie_buf: IE buffer
  * @ie_buf_len: IE buffer length
  * @smd_params: Output structure for element info
- * @out_aid: Output parameter for extracted AID
- *
  * Parse SMD BSS Transition Parameters element for ST Preparation Response
- * as defined in IEEE 802.11bn Section 9.4.2.357.
- * Format for ST Prep Response per IEEE 802.11bn Section 9.4.2.359.3:
+ * as defined in IEEE 802.11bn Draft 2.0 Section 9.4.2.364.
+ * Format for ST Prep Response:
  * Extension IE Header:
  * +-------------+--------+---------------+
  * | Element ID  | Length | Extension ID  |
@@ -68,18 +66,16 @@
  * | (1 octet)   | (variable)       |
  * +-------------+------------------+
  *
- * ST Control Field (2 octets):
- * - Bit 0: AID Present
- * - Bit 1: DL BA Info Present
- * - Bit 2: UL BA Info Present
- * - Bit 3: SCS List Present
- * - Bits 4-15: Reserved
+ * ST Control Field (1 octet):
+ * - Bit 0: DL BA Info Present
+ * - Bit 1: UL BA Info Present
+ * - Bit 2: SCS List Present
+ * - Bits 3-7: Reserved
  *
  * Optional Fields (based on ST Control bits):
- * - AID (2 octets) if bit 0 set - CRITICAL for Work Item 3
- * - DL BA Info (variable) if bit 1 set
- * - UL BA Info (variable) if bit 2 set
- * - SCS List (variable) if bit 3 set
+ * - DL BA Info (variable) if bit 0 set
+ * - UL BA Info (variable) if bit 1 set
+ * - SCS List (variable) if bit 2 set
  *
  * Return: QDF_STATUS_SUCCESS on success, error code otherwise
  */
@@ -87,14 +83,11 @@ static QDF_STATUS
 parse_smd_bss_transition_params(
 	uint8_t *ie_buf,
 	uint32_t ie_buf_len,
-	struct element_info *smd_params,
-	uint16_t *out_aid)
+	struct element_info *smd_params)
 {
 	uint8_t *ptr = ie_buf;
 	uint8_t elem_id, elem_len, ext_id;
 	uint8_t smd_info;
-	bool aid_present;
-	uint16_t aid = 0;
 	uint8_t tid_bitmap;
 	uint8_t tid;
 	uint8_t num_scs_ids;
@@ -139,41 +132,22 @@ parse_smd_bss_transition_params(
 		return QDF_STATUS_E_INVAL;
 	}
 
-	/* Bug 2 fix: SMD BSS Transition Info is 1 octet (D1.4 §9.4.2.359),
-	 * not 2.  Reading 2 bytes consumed an AID byte, leaving the bounds
-	 * check short and returning before AID was extracted.
+	/* SMD BSS Transition Info is one octet. The response element does not
+	 * carry an AID; the AID is carried in the Basic Multi-Link element.
 	 */
 	smd_info = *ptr++;
-	aid_present      = (smd_info >> 0) & 1;
-	dl_ba_present    = (smd_info >> 1) & 1;
-	ul_ba_present    = (smd_info >> 2) & 1;
-	scs_list_present = (smd_info >> 3) & 1;
+	dl_ba_present    = !!(smd_info & SMD_BSS_TRANS_PARAMS_DL_BA_INFO_PRESENT);
+	ul_ba_present    = !!(smd_info & SMD_BSS_TRANS_PARAMS_UL_BA_INFO_PRESENT);
+	scs_list_present = !!(smd_info & SMD_BSS_TRANS_PARAMS_SCS_LIST_PRESENT);
 
-	mlo_debug("SMD BSS Trans Info: 0x%02x (AID:%d DL:%d UL:%d SCS:%d)",
-		  smd_info, aid_present, dl_ba_present, ul_ba_present,
+	mlo_debug("SMD BSS Trans Info: 0x%02x (DL:%d UL:%d SCS:%d)",
+		  smd_info, dl_ba_present, ul_ba_present,
 		  scs_list_present);
 
 	/* ================================================================
 	 * Parse Optional Fields
 	 * ================================================================
 	 */
-
-	if (aid_present) {
-		if ((ptr - ie_buf) + SMD_BSS_TRANS_PARAMS_AID_LEN >
-		    ie_buf_len) {
-			mlo_err("Buffer overflow parsing AID");
-			return QDF_STATUS_E_FAILURE;
-		}
-		aid = (ptr[0] | (ptr[1] << 8)) & 0x3FFF;
-		ptr += SMD_BSS_TRANS_PARAMS_AID_LEN;
-		mlo_info("AID assigned by target AP MLD: %d", aid);
-		if (out_aid)
-			*out_aid = aid;
-	} else {
-		mlo_debug("AID not present in response");
-		if (out_aid)
-			*out_aid = 0;
-	}
 
 	if (dl_ba_present) {
 		if ((ptr - ie_buf) + 1 > ie_buf_len) {
@@ -251,8 +225,8 @@ parse_smd_bss_transition_params(
 		mlo_warn("Consumed %ld bytes, expected %d",
 			 (long)(ptr - ie_buf), elem_len + 2);
 
-	mlo_info("SMD BSS Transition Params parsed: smd_info=0x%02x aid=%d",
-		 smd_info, aid);
+	mlo_info("SMD BSS Transition Params parsed: smd_info=0x%02x",
+		 smd_info);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -7227,7 +7201,7 @@ mlo_link_recfg_parse_action_rsp(struct mlo_link_recfg_context *ctx,
 			mlo_err("ML IE not found %zu ie_offset %d", mlieseqlen,
 				*ie_offset);
 		} else {
-			*ie_offset = (uint16_t)(link_recfg_action_frm - frame);
+			*ie_offset = (uint16_t)(mlieseq - frame);
 			mlo_debug("ML IE found %zu, ie_offset %d", mlieseqlen,
 				  *ie_offset);
 		}
@@ -7777,6 +7751,82 @@ mlo_mgr_link_recfg_req_cmd_handler(
 }
 #endif
 #ifdef WLAN_FEATURE_11BN_SMD
+static void
+mlo_uhr_link_recfg_update_sta_profile_status(
+		struct mlo_link_recfg_context *ctx,
+		struct wlan_mlo_link_recfg_rsp *link_recfg_rsp,
+		uint8_t *mlo_ie,
+		qdf_size_t mlo_ie_len)
+{
+	struct wlan_mlo_link_recfg_req *link_recfg_req;
+	uint8_t *payload_copy;
+	uint8_t *sta_prof;
+	qdf_size_t sta_prof_len;
+	uint16_t status_code;
+	uint16_t aid;
+	QDF_STATUS status;
+	uint8_t i;
+
+	if (!ctx || !link_recfg_rsp || !mlo_ie || !mlo_ie_len)
+		return;
+
+	link_recfg_req = &ctx->curr_recfg_req;
+	for (i = 0; i < link_recfg_rsp->count; i++) {
+		payload_copy = NULL;
+		sta_prof = NULL;
+		sta_prof_len = 0;
+		status = util_get_bvmlie_persta_profile_buf(
+				mlo_ie, mlo_ie_len,
+				link_recfg_req->add_link_info.link[i].link_id,
+				&payload_copy, &sta_prof, &sta_prof_len);
+		if (QDF_IS_STATUS_ERROR(status) ||
+		    sta_prof_len < WLAN_CAPABILITYINFO_LEN +
+				    WLAN_STATUSCODE_LEN) {
+			mlo_warn("Per-STA profile missing or truncated for link %d",
+				 link_recfg_req->add_link_info.link[i].link_id);
+			link_recfg_rsp->recfg_status_list[i].status_code =
+				STATUS_UNSPECIFIED_FAILURE;
+			mlo_debug("UHR ST prep link %d rejected, status code %d",
+				  link_recfg_req->add_link_info.link[i].link_id,
+				  STATUS_UNSPECIFIED_FAILURE);
+		} else {
+			qdf_mem_copy(&status_code,
+				     sta_prof + WLAN_CAPABILITYINFO_LEN,
+				     WLAN_STATUSCODE_LEN);
+			link_recfg_rsp->recfg_status_list[i].status_code =
+				qdf_le16_to_cpu(status_code);
+			if (link_recfg_rsp->recfg_status_list[i].status_code ==
+			    STATUS_SUCCESS) {
+				/* The AID is part of the association-response fixed
+				 * fields in the per-STA profile, not the SMD BSS
+				 * Transition Parameters element. It is common to all
+				 * accepted links.
+				 */
+				if (sta_prof_len >= WLAN_CAPABILITYINFO_LEN +
+				    WLAN_STATUSCODE_LEN + WLAN_AID_LEN) {
+					qdf_mem_copy(&aid,
+						     sta_prof + WLAN_CAPABILITYINFO_LEN +
+						     WLAN_STATUSCODE_LEN,
+						     WLAN_AID_LEN);
+					link_recfg_rsp->assigned_aid =
+						qdf_le16_to_cpu(aid) & 0x3FFF;
+					mlo_debug("AID %d received in per-STA profile for link %d",
+						  link_recfg_rsp->assigned_aid,
+						  link_recfg_req->add_link_info.link[i].link_id);
+				}
+				mlo_debug("UHR ST prep link %d accepted, status code %d",
+					  link_recfg_req->add_link_info.link[i].link_id,
+					  link_recfg_rsp->recfg_status_list[i].status_code);
+			} else
+				mlo_debug("UHR ST prep link %d rejected, status code %d",
+					  link_recfg_req->add_link_info.link[i].link_id,
+					  link_recfg_rsp->recfg_status_list[i].status_code);
+		}
+
+		qdf_mem_free(payload_copy);
+	}
+}
+
 /**
  * mlo_uhr_link_recfg_parse_st_prep_rsp() - Parse UHR Link Reconfig ST prep response
  * @ctx: Link reconfiguration context
@@ -7790,29 +7840,29 @@ mlo_mgr_link_recfg_req_cmd_handler(
  *
  * Frame Format (UHR Link Reconfiguration Response frame Action field format):
  *
- * Order | Field Name                              | Size      | Notes
- * ------+-----------------------------------------+-----------+---------------------------
- *   1   | Category                                | 1 byte    | Protected UHR (43)
- *   2   | Protected UHR Action                    | 1 byte    | UHR Link Reconfig Rsp
- *   3   | Dialog Token                            | 1 byte    | Matches request
- *   4   | Type                                    | 1 byte    | 0=ST prep, 1=ST exec
- *   5   | Status Code                             | 2 bytes   | Overall status (#5998)
- *   6   | Count                                   | 1 byte    | Number of status entries
- *   7   | Reconfiguration Status List             | variable  | 3*Count bytes
- *   8   | Key Delivery element                    | variable  | Optional (#6363)
- *   9   | OCI element                             | variable  | Optional (9.4.2.235)
- *  10   | Basic Multi-Link element                | variable  | Optional (9.4.2.322.2)
- *  11   | SMD BSS Transition Parameters element   | variable  | Optional (9.4.2.359)
- *  12   | MSCS Descriptor element                 | variable  | Optional (9.4.2.242)
- *  13   | Diffie-Hellman Parameter element        | variable  | Optional (#7195, #6372)
- *  14   | Nonce element                           | variable  | Optional (9.4.2.188)
- *  15   | MIC element                             | variable  | Optional (#10409)
+ * IEEE 802.11bn Draft 2.0 Table 9-658bd — UHR Link Reconfiguration
+ * Response frame Action field format:
  *
- * Reconfiguration Status List format (per entry):
- * +----------+-------------+
- * | Link ID  | Status Code |
- * | (1 byte) | (2 bytes)   |
- * +----------+-------------+
+ *   Order  Meaning
+ *   -----  ---------------------------------------------------------------
+ *      1   Category
+ *      2   Protected UHR Action
+ *      3   Dialog Token
+ *      4   Message Type
+ *      5   Status Code
+ *      6   Key Delivery element (optional)
+ *      7   OCI element (9.4.2.235) (optional)
+ *      8   Basic Multi-Link element (9.4.2.322.2) (optional)
+ *      9   SMD BSS Transition Parameters element (9.4.2.364) (optional)
+ *     10   MSCS Descriptor element (9.4.2.242) (optional)
+ *     11   Diffie-Hellman Parameter element (9.4.2.312) (optional)
+ *     12   Nonce element (9.4.2.188) (optional)
+ *     13   MIC element (9.4.2.117) (optional)
+ *     14   EPCS Priority Access Multi-Link element (optional)
+ *
+ * The response action body has no count or reconfiguration-status-list field.
+ * This parser currently extracts the Key Delivery, OCI, Basic Multi-Link and
+ * SMD BSS Transition Parameters elements from the optional-element sequence.
  *
  * Return: QDF_STATUS_SUCCESS on success, error code otherwise
  */
@@ -7828,9 +7878,10 @@ mlo_uhr_link_recfg_parse_st_prep_rsp(
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	QDF_STATUS link_status;
 	uint16_t ie_len_parsed;
-	uint8_t i, type_field;
+	uint8_t i, type_field, ext_id;
 	struct element_info oci_ie = {0};
 	struct element_info smd_bss_trans_params = {0};
+	const uint8_t *ie_ptr;
 	uint8_t *mlieseq;
 	uint32_t total_frame_len = WMA_GET_RX_MPDU_LEN(rx_pkt_info);
 	uint32_t frame_len = WMA_GET_RX_PAYLOAD_LEN(rx_pkt_info);
@@ -7845,10 +7896,29 @@ mlo_uhr_link_recfg_parse_st_prep_rsp(
 		return QDF_STATUS_E_NULL_VALUE;
 	}
 
+	/* Clear response-owned IE buffers before parsing a new response. */
+	mlo_link_recfg_zero_and_free_memory(link_recfg_rsp->grp_key_data.ptr,
+					    link_recfg_rsp->grp_key_data.len);
+	link_recfg_rsp->grp_key_data.ptr = NULL;
+	link_recfg_rsp->grp_key_data.len = 0;
+
+	mlo_link_recfg_zero_and_free_memory(link_recfg_rsp->oci_ie.ptr,
+					    link_recfg_rsp->oci_ie.len);
+	link_recfg_rsp->oci_ie.ptr = NULL;
+	link_recfg_rsp->oci_ie.len = 0;
+
+	mlo_link_recfg_zero_and_free_memory(link_recfg_rsp->mlo_ie.ptr,
+					    link_recfg_rsp->mlo_ie.len);
+	link_recfg_rsp->mlo_ie.ptr = NULL;
+	link_recfg_rsp->mlo_ie.len = 0;
+
+	smd_link_recfg_free_bss_trans_params_ie(link_recfg_rsp);
+	smd_link_recfg_free_perptk_ies(link_recfg_rsp);
+
 	link_recfg_req = &ctx->curr_recfg_req;
 
 	ie_len_parsed = sizeof(*action_frm) + sizeof(uint8_t) +
-			sizeof(uint8_t) + sizeof(uint16_t) + sizeof(uint8_t);
+			sizeof(uint8_t) + sizeof(uint16_t);
 
 	mlo_debug("UHR Link Recfg ST Prep rsp frame len %d", frame_len);
 	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_MLO, QDF_TRACE_LEVEL_DEBUG,
@@ -7882,38 +7952,57 @@ mlo_uhr_link_recfg_parse_st_prep_rsp(
 	/* Extract Status Code */
 	link_recfg_rsp->status_code =
 		(enum wlan_status_code)qdf_le16_to_cpu(*(uint16_t *)link_recfg_action_frm);
+	link_recfg_rsp->assigned_aid = 0;
 	mlo_debug("Overall Status Code %d", link_recfg_rsp->status_code);
 	link_recfg_action_frm += 2;
 
-	/* Extract Count */
-	link_recfg_rsp->count = *link_recfg_action_frm;
-	mlo_debug("Count %d", link_recfg_rsp->count);
-	if (link_recfg_rsp->count > WLAN_MAX_ML_BSS_LINKS) {
-		mlo_err("Count %d exceeds max %d",
-			link_recfg_rsp->count, WLAN_MAX_ML_BSS_LINKS);
-		return QDF_STATUS_E_FAILURE;
-	}
-	link_recfg_action_frm++;
+	/* Parse the optional Key Delivery element, if present. */
+	ext_id = WLAN_EXTN_ELEMID_KEY_DELIVERY;
+	ie_ptr = wlan_get_ext_ie_ptr_from_ext_id(
+		&ext_id, 1, link_recfg_action_frm,
+		frame_len - (uint16_t)(link_recfg_action_frm - frame));
+	if (ie_ptr) {
+		uint8_t key_delivery_len;
 
-	/* Verify buffer has complete status list */
-	if ((link_recfg_action_frm - frame) +
-	    (link_recfg_rsp->count * 3) > frame_len) {
-		mlo_err("Buffer overflow parsing status list");
-		return QDF_STATUS_E_FAILURE;
+		if (ie_ptr[1] < 1) {
+			mlo_err("Invalid Key Delivery element length");
+			status = QDF_STATUS_E_PROTO;
+			goto end;
+		}
+
+		key_delivery_len = ie_ptr[1] - 1;
+		mlo_link_recfg_zero_and_free_memory(
+				link_recfg_rsp->key_delivery.ptr,
+				link_recfg_rsp->key_delivery.len);
+		link_recfg_rsp->key_delivery.ptr = NULL;
+		link_recfg_rsp->key_delivery.len = 0;
+		if (key_delivery_len) {
+			link_recfg_rsp->key_delivery.ptr =
+				qdf_mem_malloc(key_delivery_len);
+			if (!link_recfg_rsp->key_delivery.ptr) {
+				mlo_err("Failed to allocate Key Delivery element");
+				status = QDF_STATUS_E_NOMEM;
+				goto end;
+			}
+
+			qdf_mem_copy(link_recfg_rsp->key_delivery.ptr,
+				     ie_ptr + MIN_IE_LEN + 1, key_delivery_len);
+			link_recfg_rsp->key_delivery.len = key_delivery_len;
+			mlo_debug("Key Delivery element stored, len=%d",
+				  key_delivery_len);
+		}
 	}
+
+	/* Table 9-658bd has no wire-level status list. */
+	link_recfg_rsp->count = link_recfg_req->add_link_info.num_links;
+	if (link_recfg_rsp->count > WLAN_MAX_ML_RECFG_LINK_COUNT)
+		link_recfg_rsp->count = WLAN_MAX_ML_RECFG_LINK_COUNT;
 
 	for (i = 0; i < link_recfg_rsp->count; i++) {
 		link_recfg_rsp->recfg_status_list[i].link_id =
-			*link_recfg_action_frm;
+			link_recfg_req->add_link_info.link[i].link_id;
 		link_recfg_rsp->recfg_status_list[i].status_code =
-			qdf_le16_to_cpu(*(uint16_t *)(link_recfg_action_frm + 1));
-		mlo_info("Link %d: link_id=%d status_code=%d (%s)",
-			 i,
-			 link_recfg_rsp->recfg_status_list[i].link_id,
-			 link_recfg_rsp->recfg_status_list[i].status_code,
-			 (link_recfg_rsp->recfg_status_list[i].status_code ==
-			  STATUS_SUCCESS) ? "ACCEPTED" : "REJECTED");
-		link_recfg_action_frm += 3;
+			link_recfg_rsp->status_code;
 	}
 
 	mlo_link_recfg_update_result(ctx, link_recfg_rsp);
@@ -7923,34 +8012,20 @@ mlo_uhr_link_recfg_parse_st_prep_rsp(
 	    link_recfg_req->add_link_info.num_links) {
 		mlo_info("At least one link accepted, parsing IEs");
 
-		/*
-		 * Key Delivery element (EID=255 ExtID=7) MUST NOT be present
-		 * in a Type=0 (ST prep) response — only ST exec carries it.
-		 */
-		if ((link_recfg_action_frm - frame) + MIN_IE_LEN + 1 <=
-		    frame_len &&
-		    *link_recfg_action_frm == WLAN_ELEMID_EXTN_ELEM &&
-		    *(link_recfg_action_frm + 2) ==
-		    WLAN_EXTN_ELEMID_KEY_DELIVERY) {
-			mlo_err("Key Delivery IE unexpectedly present in ST prep");
-			status = QDF_STATUS_E_FAILURE;
-			goto end;
-		}
-
-		/* Parse OCI IE (optional) */
-		if ((link_recfg_action_frm - frame) + MIN_IE_LEN + 1 <=
-		    frame_len &&
-		    *link_recfg_action_frm == WLAN_ELEMID_EXTN_ELEM &&
-		    *(link_recfg_action_frm + 2) == WLAN_EXTN_ELEMID_OCI) {
-			oci_ie.len = *(link_recfg_action_frm + 1);
-			mlo_debug("OCI IE len %d", oci_ie.len);
-			if ((link_recfg_action_frm - frame) + 2 +
-			    oci_ie.len > frame_len) {
-				mlo_err("Buffer overflow parsing OCI IE");
-				status = QDF_STATUS_E_FAILURE;
+		/* Parse OCI wherever it occurs in the ordered optional IE list. */
+		ext_id = WLAN_EXTN_ELEMID_OCI;
+		ie_ptr = wlan_get_ext_ie_ptr_from_ext_id(
+			&ext_id, 1, link_recfg_action_frm,
+			frame_len - (uint16_t)(link_recfg_action_frm - frame));
+		if (ie_ptr) {
+			oci_ie.len = ie_ptr[1];
+			if (oci_ie.len < 1) {
+				mlo_err("Invalid OCI element length");
+				status = QDF_STATUS_E_PROTO;
 				goto end;
 			}
-			oci_ie.ptr = link_recfg_action_frm + MIN_IE_LEN + 1;
+			mlo_debug("OCI IE len %d", oci_ie.len);
+			oci_ie.ptr = (uint8_t *)ie_ptr + MIN_IE_LEN + 1;
 			if (link_recfg_rsp->oci_ie.ptr) {
 				qdf_mem_free(link_recfg_rsp->oci_ie.ptr);
 				link_recfg_rsp->oci_ie.ptr = NULL;
@@ -7966,8 +8041,6 @@ mlo_uhr_link_recfg_parse_st_prep_rsp(
 			link_recfg_rsp->oci_ie.len = oci_ie.len - 1;
 			qdf_mem_copy(link_recfg_rsp->oci_ie.ptr, oci_ie.ptr,
 				     link_recfg_rsp->oci_ie.len);
-			oci_ie.len += MIN_IE_LEN;
-			link_recfg_action_frm += oci_ie.len;
 		}
 
 		/* Parse Basic ML IE */
@@ -7983,7 +8056,7 @@ mlo_uhr_link_recfg_parse_st_prep_rsp(
 			*ie_offset = 0;
 			mlo_err("ML IE not found, ie_offset %d", *ie_offset);
 		} else {
-			*ie_offset = (uint16_t)(link_recfg_action_frm - frame);
+			*ie_offset = (uint16_t)(mlieseq - frame);
 			mlo_debug("ML IE found len=%zu, ie_offset=%d",
 				  mlieseqlen, *ie_offset);
 			if (mlieseqlen > 0) {
@@ -8003,20 +8076,39 @@ mlo_uhr_link_recfg_parse_st_prep_rsp(
 					     mlieseq, mlieseqlen);
 				mlo_debug("ML IE stored, len %d",
 					  link_recfg_rsp->mlo_ie.len);
+				mlo_uhr_link_recfg_update_sta_profile_status(
+					ctx, link_recfg_rsp,
+					link_recfg_rsp->mlo_ie.ptr,
+					link_recfg_rsp->mlo_ie.len);
+				mlo_link_recfg_update_result(ctx, link_recfg_rsp);
 			}
 			link_recfg_action_frm += mlieseqlen;
+		} /* end if (mlieseq) */
 
-			/* Parse SMD BSS Transition Parameters element */
+		/* SMD BSS Transition Parameters is independent of Basic ML. */
+		ext_id = WLAN_ELEMID_EXTN_ELEM_SMD_BSS_TRANSITION;
+		ie_ptr = wlan_get_ext_ie_ptr_from_ext_id(
+			&ext_id, 1,
+			(uint8_t *)action_frm + sizeof(*action_frm) +
+			sizeof(uint8_t) + sizeof(uint8_t) + sizeof(uint16_t),
+			frame_len - sizeof(*action_frm) - sizeof(uint8_t) -
+			sizeof(uint8_t) - sizeof(uint16_t));
+		if (ie_ptr) {
 			status = parse_smd_bss_transition_params(
-				link_recfg_action_frm,
-				(frame_len - (uint16_t)(link_recfg_action_frm - frame)),
-				&smd_bss_trans_params,
-				&link_recfg_rsp->assigned_aid);
-			if (QDF_IS_STATUS_SUCCESS(status) &&
-			    smd_bss_trans_params.len > 0) {
-				mlo_info("SMD BSS Transition Params found, len %d AID %d",
-					 smd_bss_trans_params.len,
-					 link_recfg_rsp->assigned_aid);
+				(uint8_t *)ie_ptr, ie_ptr[1] + MIN_IE_LEN,
+				&smd_bss_trans_params);
+			if (QDF_IS_STATUS_ERROR(status))
+				goto end;
+
+			if (smd_bss_trans_params.len > 0) {
+				mlo_info("SMD BSS Transition Params found, len %d",
+					 smd_bss_trans_params.len);
+				mlo_link_recfg_zero_and_free_memory(
+					link_recfg_rsp->smd_bss_trans_params.ptr,
+					link_recfg_rsp->smd_bss_trans_params.len);
+				link_recfg_rsp->smd_bss_trans_params.ptr =
+					NULL;
+				link_recfg_rsp->smd_bss_trans_params.len = 0;
 				link_recfg_rsp->smd_bss_trans_params.ptr =
 					qdf_mem_malloc(smd_bss_trans_params.len);
 				if (!link_recfg_rsp->smd_bss_trans_params.ptr) {
@@ -8029,11 +8121,9 @@ mlo_uhr_link_recfg_parse_st_prep_rsp(
 					     smd_bss_trans_params.len);
 				link_recfg_rsp->smd_bss_trans_params.len =
 					smd_bss_trans_params.len;
-			} else if (QDF_IS_STATUS_ERROR(status)) {
-				mlo_warn("SMD BSS Transition Params not present");
-				status = QDF_STATUS_SUCCESS;
 			}
-		} /* end if (mlieseq) */
+		}
+		status = QDF_STATUS_SUCCESS;
 	} else {
 		mlo_info("No links accepted or all links rejected");
 	}
@@ -8206,7 +8296,8 @@ extract_target_ap_capabilities(uint8_t *mlo_ie,
 				mlo_debug("No per-STA profile for link_id=%d in ST Prep response, using scan cache only",
 					  link_cap->link_id);
 			} else if (sta_prof_len <= (WLAN_CAPABILITYINFO_LEN +
-						 WLAN_STATUSCODE_LEN)) {
+						 WLAN_STATUSCODE_LEN +
+						 WLAN_AID_LEN)) {
 				mlo_debug("No IE section in per-STA profile for link_id=%d, using scan cache only",
 					  link_cap->link_id);
 				sta_prof = NULL;
@@ -8214,13 +8305,15 @@ extract_target_ap_capabilities(uint8_t *mlo_ie,
 			} else {
 				/*
 				 * An association-response STA Profile starts with the
-				 * link-specific Capability Information and Status Code.
+				 * link-specific Capability Information,Status Code and AID.
 				 * Skip these fixed fields before searching the IE section.
 				 */
 				sta_prof += WLAN_CAPABILITYINFO_LEN +
-					    WLAN_STATUSCODE_LEN;
+					    WLAN_STATUSCODE_LEN +
+					    WLAN_AID_LEN;
 				sta_prof_len -= WLAN_CAPABILITYINFO_LEN +
-						WLAN_STATUSCODE_LEN;
+						WLAN_STATUSCODE_LEN +
+						WLAN_AID_LEN;
 			}
 		}
 

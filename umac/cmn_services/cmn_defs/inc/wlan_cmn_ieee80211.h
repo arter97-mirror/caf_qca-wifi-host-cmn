@@ -5493,14 +5493,13 @@ enum uhr_link_reconfig_type {
 /* SMD BSS Transition Parameters Element ID */
 #define WLAN_ELEMID_EXTN_ELEM_SMD_BSS_TRANSITION  0x9b
 
-/* SMD BSS Transition Parameters Presence Bitmap */
-#define SMD_BSS_TRANS_PARAMS_AID_PRESENT        BIT(0)
-#define SMD_BSS_TRANS_PARAMS_DL_BA_INFO_PRESENT BIT(1)
-#define SMD_BSS_TRANS_PARAMS_UL_BA_INFO_PRESENT BIT(2)
-#define SMD_BSS_TRANS_PARAMS_SCS_LIST_PRESENT   BIT(3)
+/* SMD BSS Transition Parameters Presence Bitmap (ST prep response) */
+#define SMD_BSS_TRANS_PARAMS_DL_BA_INFO_PRESENT BIT(0)
+#define SMD_BSS_TRANS_PARAMS_UL_BA_INFO_PRESENT BIT(1)
+#define SMD_BSS_TRANS_PARAMS_SCS_LIST_PRESENT   BIT(2)
 
 /* SMD BSS Transition Parameters Presence Bitmap - Response (Type=0) */
-#define SMD_BSS_TRANS_PARAMS_SCS_LIST_PRESENT_RSP   BIT(3)
+#define SMD_BSS_TRANS_PARAMS_SCS_LIST_PRESENT_RSP   BIT(2)
 
 /* Status codes for ST Preparation */
 #define STATUS_SUCCESS_ST_PREP                      0
@@ -5520,7 +5519,6 @@ enum uhr_link_reconfig_type {
 
 /* SMD BSS Transition Parameters minimum lengths */
 #define SMD_BSS_TRANS_PARAMS_MIN_LEN                2  /* Ext ID + ST Control */
-#define SMD_BSS_TRANS_PARAMS_AID_LEN                2
 /* Param Set + Timeout + SSC */
 #define SMD_BSS_TRANS_PARAMS_BA_PARAM_LEN           6
 
