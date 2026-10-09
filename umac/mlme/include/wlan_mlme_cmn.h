@@ -102,6 +102,8 @@ struct vdev_cqm_rssi_breach_event;
  * @roam_stats_event: roam_stats_event pointer
  * @idx: TLV idx for roam_stats_event
  *
+ * @mlme_cm_roam_auth_status_cb: Roam auth-status cb
+ *
  * @mlme_cm_roam_connect_complete_cb: Roam complete cb
  * @vdev: vdev object
  *
@@ -177,6 +179,8 @@ struct mlme_cm_ops {
 				enum dot11_mode_filter *dot11mode_filter);
 	void (*mlme_cm_roam_rt_stats_cb)(struct roam_stats_event *roam_stats,
 					 uint8_t idx);
+	void (*mlme_cm_roam_auth_status_cb)(struct wlan_objmgr_vdev *vdev,
+					    struct roam_auth_status_info *info);
 	QDF_STATUS (*mlme_cm_roam_connect_complete_cb)
 					(struct wlan_objmgr_vdev *vdev);
 	QDF_STATUS (*mlme_cm_reset_scan_reject_params_cb)(struct wlan_objmgr_vdev *vdev);
@@ -1080,6 +1084,16 @@ QDF_STATUS mlme_cm_osif_roam_complete(struct wlan_objmgr_vdev *vdev);
  * Return: void
  */
 void mlme_cm_osif_roam_rt_stats(struct roam_stats_event *roam_stats, uint8_t idx);
+
+/**
+ * mlme_cm_osif_roam_auth_status() - osif roam auth-status callback
+ * @vdev: vdev pointer
+ * @info: roam auth-status info (notif + candidate AP BSSID/MLD)
+ *
+ * Return: void
+ */
+void mlme_cm_osif_roam_auth_status(struct wlan_objmgr_vdev *vdev,
+				   struct roam_auth_status_info *info);
 /**
  * mlme_cm_osif_roam_get_scan_params() - osif Roam get scan params callback
  * @vdev: vdev pointer
@@ -1115,6 +1129,12 @@ static inline QDF_STATUS
 mlme_cm_osif_roam_connect_complete(struct wlan_objmgr_vdev *vdev)
 {
 	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+void mlme_cm_osif_roam_auth_status(struct wlan_objmgr_vdev *vdev,
+				   struct roam_auth_status_info *info)
+{
 }
 #endif
 

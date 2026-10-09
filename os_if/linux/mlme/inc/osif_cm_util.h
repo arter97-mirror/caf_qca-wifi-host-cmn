@@ -324,6 +324,23 @@ void osif_cm_unlink_bss(struct wlan_objmgr_vdev *vdev,
 typedef void
 	(*osif_cm_roam_rt_stats_cb)(struct roam_stats_event *roam_stats,
 				    uint8_t idx);
+
+/**
+ * typedef osif_cm_roam_auth_status_cb: Callback to send roam auth-status
+ * event to userspace
+ * @vdev: vdev pointer
+ * @info: roam auth-status info (notif + candidate AP BSSID/MLD from the
+ *	  firmware roam event)
+ *
+ * This callback indicates the legacy module to send the roam auth-status
+ * vendor event to userspace. The candidate AP BSSID/MLD are supplied by
+ * firmware in the roam event and carried in @info.
+ *
+ * Return: void
+ */
+typedef void
+	(*osif_cm_roam_auth_status_cb)(struct wlan_objmgr_vdev *vdev,
+				       struct roam_auth_status_info *info);
 #endif
 
 #ifdef WLAN_FEATURE_PREAUTH_ENABLE
@@ -409,6 +426,8 @@ typedef struct net_device *
  * @get_scan_ie_params_cb: callback to get scan ie params
  * @set_hlp_data_cb: callback to legacy module to save hlp data
  * @roam_rt_stats_event_cb: callback to send roam stats to userspace
+ * @roam_auth_status_event_cb: callback to send roam auth-status event to
+ * userspace
  * @roam_complete_notify_cb: callback to cleanup roaming context
  * @reset_scan_reject_params_cb: callback to reset scan reject params
  * @ft_preauth_complete_cb: callback to legacy module to send fast
@@ -436,6 +455,7 @@ struct osif_cm_ops {
 #endif
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 	osif_cm_roam_rt_stats_cb roam_rt_stats_event_cb;
+	osif_cm_roam_auth_status_cb roam_auth_status_event_cb;
 	osif_cm_roam_connect_complete_cb roam_complete_notify_cb;
 	osif_cm_reset_scan_reject_params_cb reset_scan_reject_params_cb;
 #endif

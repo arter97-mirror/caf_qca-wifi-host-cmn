@@ -218,6 +218,7 @@
  * operation event.
  * @QCA_NL80211_VENDOR_SUBCMD_WOW_INDEX: WoW suspend/resume IPA pipe control
  * vendor event index.
+ * @QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS_INDEX: Roam auth status event index
  */
 
 enum qca_nl80211_vendor_subcmds_index {
@@ -382,6 +383,9 @@ enum qca_nl80211_vendor_subcmds_index {
 	/* WoW suspend/resume prepare vendor event index */
 	QCA_NL80211_VENDOR_SUBCMD_WOW_INDEX,
 #endif /* IPA_OFFLOAD */
+#ifdef WLAN_FEATURE_ROAM_OFFLOAD
+	QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS_INDEX,
+#endif
 };
 
 #if !defined(SUPPORT_WDEV_CFG80211_VENDOR_EVENT_ALLOC) && \
