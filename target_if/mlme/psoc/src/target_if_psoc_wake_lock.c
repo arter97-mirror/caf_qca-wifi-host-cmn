@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022,2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -50,12 +50,16 @@ void target_if_wake_lock_init(struct wlan_objmgr_psoc *psoc)
 	qdf_wake_lock_create(&psoc_wakelock->start_wakelock, "vdev_start");
 	qdf_wake_lock_create(&psoc_wakelock->stop_wakelock, "vdev_stop");
 	qdf_wake_lock_create(&psoc_wakelock->delete_wakelock, "vdev_delete");
+	qdf_wake_lock_create(&psoc_wakelock->roam_auth_status_wakelock,
+			     "roam_auth_status");
 
 	qdf_runtime_lock_init(&psoc_wakelock->prevent_runtime_lock);
 	qdf_runtime_lock_init(&psoc_wakelock->roam_sync_runtime_lock);
+	qdf_runtime_lock_init(&psoc_wakelock->roam_auth_status_runtime_lock);
 
 	psoc_wakelock->is_link_up = false;
 	psoc_wakelock->is_roam_lock_acquired = false;
+	psoc_wakelock->is_auth_status_lock_acquired = false;
 }
 
 void target_if_wake_lock_deinit(struct wlan_objmgr_psoc *psoc)
@@ -75,9 +79,11 @@ void target_if_wake_lock_deinit(struct wlan_objmgr_psoc *psoc)
 	qdf_wake_lock_destroy(&psoc_wakelock->start_wakelock);
 	qdf_wake_lock_destroy(&psoc_wakelock->stop_wakelock);
 	qdf_wake_lock_destroy(&psoc_wakelock->delete_wakelock);
+	qdf_wake_lock_destroy(&psoc_wakelock->roam_auth_status_wakelock);
 
 	qdf_runtime_lock_deinit(&psoc_wakelock->prevent_runtime_lock);
 	qdf_runtime_lock_deinit(&psoc_wakelock->roam_sync_runtime_lock);
+	qdf_runtime_lock_deinit(&psoc_wakelock->roam_auth_status_runtime_lock);
 }
 
 QDF_STATUS target_if_wake_lock_timeout_acquire(
@@ -348,4 +354,51 @@ void target_if_allow_pm_after_roam(struct wlan_objmgr_psoc *psoc)
 
 	qdf_runtime_pm_allow_suspend(&psoc_wakelock->roam_sync_runtime_lock);
 	psoc_wakelock->is_roam_lock_acquired = false;
+}
+
+void target_if_prevent_pm_during_auth_status(struct wlan_objmgr_psoc *psoc)
+{
+	struct psoc_mlme_wakelock *psoc_wakelock;
+	struct wlan_lmac_if_mlme_rx_ops *rx_ops;
+
+	rx_ops = target_if_vdev_mgr_get_rx_ops(psoc);
+	if (!rx_ops || !rx_ops->psoc_get_wakelock_info) {
+		target_if_err("psoc_id:%d No Rx Ops",
+			      wlan_psoc_get_id(psoc));
+		return;
+	}
+
+	psoc_wakelock = rx_ops->psoc_get_wakelock_info(psoc);
+	if (psoc_wakelock->is_auth_status_lock_acquired)
+		return;
+
+	qdf_wake_lock_acquire(&psoc_wakelock->roam_auth_status_wakelock,
+			      WIFI_POWER_EVENT_WAKELOCK_WMI_CMD_RSP,
+			      QDF_WAKE_TIME_UNDEFINED);
+	qdf_runtime_pm_prevent_suspend(
+			&psoc_wakelock->roam_auth_status_runtime_lock);
+	psoc_wakelock->is_auth_status_lock_acquired = true;
+}
+
+void target_if_allow_pm_after_auth_status(struct wlan_objmgr_psoc *psoc)
+{
+	struct psoc_mlme_wakelock *psoc_wakelock;
+	struct wlan_lmac_if_mlme_rx_ops *rx_ops;
+
+	rx_ops = target_if_vdev_mgr_get_rx_ops(psoc);
+	if (!rx_ops || !rx_ops->psoc_get_wakelock_info) {
+		target_if_err("psoc_id:%d No Rx Ops",
+			      wlan_psoc_get_id(psoc));
+		return;
+	}
+
+	psoc_wakelock = rx_ops->psoc_get_wakelock_info(psoc);
+	if (!psoc_wakelock->is_auth_status_lock_acquired)
+		return;
+
+	qdf_runtime_pm_allow_suspend(
+			&psoc_wakelock->roam_auth_status_runtime_lock);
+	qdf_wake_lock_release(&psoc_wakelock->roam_auth_status_wakelock,
+			      WIFI_POWER_EVENT_WAKELOCK_WMI_CMD_RSP);
+	psoc_wakelock->is_auth_status_lock_acquired = false;
 }
