@@ -1791,6 +1791,9 @@ int hif_napi_cpu_init(struct hif_opaque_softc *hif)
 
 	/* build CPU topology table */
 	for_each_possible_cpu(i) {
+		if (i >= QDF_MAX_AVAILABLE_CPU)
+			break;
+
 		cpus[i].state       = ((cpumask_test_cpu(i, cpu_online_mask)
 					? QCA_NAPI_CPU_UP
 					: QCA_NAPI_CPU_DOWN));
