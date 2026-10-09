@@ -1698,11 +1698,70 @@ void dp_vdev_set_intra_bss(struct dp_soc *soc, uint16_t vdev_id, bool enable)
 }
 #endif
 
+#ifdef DRIVER_PASSTHRU_MODE
+static QDF_STATUS
+dp_vdev_passthru_aux_tx_bank_config(struct dp_soc *soc, struct dp_vdev *vdev)
+{
+	struct dp_soc_be *be_soc = dp_get_be_soc_from_dp_soc(soc);
+	struct dp_vdev_be *be_vdev = dp_get_be_vdev_from_dp_vdev(vdev);
+
+	if (!dp_get_passthru_amsdu_support(soc)) {
+		vdev->aux_bank_id = DP_BE_INVALID_BANK_ID;
+		return QDF_STATUS_SUCCESS;
+	}
+
+	vdev->tx_encap_type = htt_cmn_pkt_type_native_wifi;
+	be_vdev->aux_bank_id = dp_tx_get_bank_profile(be_soc, be_vdev);
+	vdev->tx_encap_type = htt_cmn_pkt_type_raw;
+
+	if (be_vdev->aux_bank_id == DP_BE_INVALID_BANK_ID) {
+		QDF_BUG(0);
+		return QDF_STATUS_E_FAULT;
+	}
+
+	vdev->aux_bank_id = be_vdev->aux_bank_id;
+
+	dp_info("Passthru vdev prim bank id %d aux bank id %d",
+		vdev->bank_id, vdev->aux_bank_id);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static void
+dp_vdev_put_passthru_aux_tx_bank_profile(struct dp_soc *soc,
+					 struct dp_vdev *vdev)
+{
+	struct dp_soc_be *be_soc = dp_get_be_soc_from_dp_soc(soc);
+	struct dp_vdev_be *be_vdev = dp_get_be_vdev_from_dp_vdev(vdev);
+
+	if (!dp_get_passthru_amsdu_support(soc) ||
+	    be_vdev->aux_bank_id == DP_BE_INVALID_BANK_ID)
+		return;
+
+	dp_tx_put_bank_profile(be_soc, be_vdev->aux_bank_id);
+	be_vdev->aux_bank_id = DP_BE_INVALID_BANK_ID;
+	vdev->aux_bank_id = DP_BE_INVALID_BANK_ID;
+}
+#else
+static inline QDF_STATUS
+dp_vdev_passthru_aux_tx_bank_config(struct dp_soc *soc, struct dp_vdev *vdev)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline void
+dp_vdev_put_passthru_aux_tx_bank_profile(struct dp_soc *soc,
+					 struct dp_vdev *vdev)
+{
+}
+#endif
+
 static QDF_STATUS dp_vdev_attach_be(struct dp_soc *soc, struct dp_vdev *vdev)
 {
 	struct dp_soc_be *be_soc = dp_get_be_soc_from_dp_soc(soc);
 	struct dp_vdev_be *be_vdev = dp_get_be_vdev_from_dp_vdev(vdev);
 	struct dp_pdev *pdev = vdev->pdev;
+	QDF_STATUS status;
 
 	if (vdev->opmode == wlan_op_mode_monitor)
 		return QDF_STATUS_SUCCESS;
@@ -1715,6 +1774,14 @@ static QDF_STATUS dp_vdev_attach_be(struct dp_soc *soc, struct dp_vdev *vdev)
 	if (be_vdev->bank_id == DP_BE_INVALID_BANK_ID) {
 		QDF_BUG(0);
 		return QDF_STATUS_E_FAULT;
+	}
+
+	if (vdev->opmode == wlan_op_mode_passthru) {
+		status = dp_vdev_passthru_aux_tx_bank_config(soc, vdev);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			dp_tx_put_bank_profile(be_soc, be_vdev->bank_id);
+			return status;
+		}
 	}
 
 	if (vdev->opmode == wlan_op_mode_sta) {
@@ -1750,7 +1817,11 @@ static QDF_STATUS dp_vdev_detach_be(struct dp_soc *soc, struct dp_vdev *vdev)
 	if (vdev->opmode == wlan_op_mode_ap)
 		dp_mlo_mcast_deinit(soc, vdev);
 
-	dp_tx_put_bank_profile(be_soc, be_vdev);
+	dp_tx_put_bank_profile(be_soc, be_vdev->bank_id);
+
+	if (vdev->opmode == wlan_op_mode_passthru)
+		dp_vdev_put_passthru_aux_tx_bank_profile(soc, vdev);
+
 	dp_vdev_detach_vp_profiles(be_soc, be_vdev);
 
 	return QDF_STATUS_SUCCESS;

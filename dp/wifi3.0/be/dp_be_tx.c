@@ -2146,18 +2146,17 @@ inc_ref_and_return:
 	return bank_id;
 }
 
-void dp_tx_put_bank_profile(struct dp_soc_be *be_soc,
-			    struct dp_vdev_be *be_vdev)
+void dp_tx_put_bank_profile(struct dp_soc_be *be_soc, int8_t bank_id)
 {
 	DP_TX_BANK_LOCK_ACQUIRE(&be_soc->tx_bank_lock);
-	qdf_atomic_dec(&be_soc->bank_profiles[be_vdev->bank_id].ref_count);
+	qdf_atomic_dec(&be_soc->bank_profiles[bank_id].ref_count);
 	DP_TX_BANK_LOCK_RELEASE(&be_soc->tx_bank_lock);
 }
 
 void dp_tx_update_bank_profile(struct dp_soc_be *be_soc,
 			       struct dp_vdev_be *be_vdev)
 {
-	dp_tx_put_bank_profile(be_soc, be_vdev);
+	dp_tx_put_bank_profile(be_soc, be_vdev->bank_id);
 	be_vdev->bank_id = dp_tx_get_bank_profile(be_soc, be_vdev);
 	be_vdev->vdev.bank_id = be_vdev->bank_id;
 }

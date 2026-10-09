@@ -429,11 +429,11 @@ int dp_tx_get_bank_profile(struct dp_soc_be *soc,
 /**
  * dp_tx_put_bank_profile() - release TX bank profile for vdev
  * @soc: DP soc handle
- * @be_vdev: pointer to be_vdev structure
+ * @bank_id: Tx bank id
  *
  * Return: None
  */
-void dp_tx_put_bank_profile(struct dp_soc_be *soc, struct dp_vdev_be *be_vdev);
+void dp_tx_put_bank_profile(struct dp_soc_be *soc, int8_t bank_id);
 
 /**
  * dp_tx_update_bank_profile() - release existing and allocate new bank profile
