@@ -1351,6 +1351,22 @@ static QDF_STATUS target_if_dbr_replenish_ring(struct wlan_objmgr_pdev *pdev,
 		return QDF_STATUS_E_INVAL;
 	}
 
+	/*
+	 * Drop a replenish for a buffer that is already sitting in the source
+	 * ring. Target reports the DBR buffer address back to host in the RX
+	 * TLV, and on a ucode DMA abort several PPDUs carry the same address,
+	 * so host can be asked to release the same cookie more than once.
+	 * Posting it twice advances the source ring head pointer with no
+	 * matching target consume, and once hp catches up with cached_tp
+	 * hal_srng_src_get_next() has no entry left to hand out.
+	 */
+	if (dbr_buf_pool[cookie].in_ring) {
+		direct_buf_rx_err("cookie %d already in ring, mod_id %d srng_id %d",
+				  cookie, mod_param->mod_id,
+				  mod_param->srng_id);
+		return QDF_STATUS_E_ALREADY;
+	}
+
 	dbr_psoc_obj = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 				WLAN_TARGET_IF_COMP_DIRECT_BUF_RX);
 
@@ -1387,9 +1403,13 @@ static QDF_STATUS target_if_dbr_replenish_ring(struct wlan_objmgr_pdev *pdev,
 	ring_entry = hal_srng_src_get_next(hal_soc, srng);
 
 	if (!ring_entry) {
+		direct_buf_rx_err("srng src ring full, mod_id %d srng_id %d cookie %d",
+				  mod_param->mod_id, mod_param->srng_id, cookie);
 		target_if_dbr_qdf_show_ring_debug(pdev, mod_param->mod_id,
 						  mod_param->srng_id);
 		QDF_BUG(0);
+
+		return QDF_STATUS_E_FAILURE;
 	}
 
 	dw_lo = (uint64_t)paddr & 0xFFFFFFFF;
@@ -1398,6 +1418,7 @@ static QDF_STATUS target_if_dbr_replenish_ring(struct wlan_objmgr_pdev *pdev,
 	*ring_entry = qdf_cpu_to_le32(dw_lo);
 	ring_entry++;
 	*ring_entry = qdf_cpu_to_le32(dw_hi);
+	dbr_buf_pool[cookie].in_ring = true;
 	hal_le_srng_access_end_in_cpu_order(hal_soc, srng);
 
 	return QDF_STATUS_SUCCESS;
@@ -2002,6 +2023,19 @@ static QDF_STATUS target_if_get_dbr_data(struct wlan_objmgr_pdev *pdev,
 		return QDF_STATUS_E_FAILURE;
 	}
 
+	/*
+	 * Target can only release a buffer that host has posted, so a release
+	 * for a cookie host already owns is bogus. Reject it here, before the
+	 * unmap, otherwise the buffer is handed to the module a second time
+	 * and the replenish that follows queues it into the ring twice.
+	 */
+	if (!mod_param->dbr_buf_pool[*cookie].in_ring) {
+		direct_buf_rx_err("cookie %d released but not in ring, mod_id %d srng_id %d",
+				  *cookie, mod_param->mod_id,
+				  mod_param->srng_id);
+		return QDF_STATUS_E_ALREADY;
+	}
+
 	dbr_data->cookie = *cookie;
 	dbr_data->paddr = paddr;
 	direct_buf_rx_debug("Cookie = %d Vaddr look up = %pK",
@@ -2010,6 +2044,8 @@ static QDF_STATUS target_if_get_dbr_data(struct wlan_objmgr_pdev *pdev,
 	qdf_mem_unmap_nbytes_single(dbr_psoc_obj->osdev, (qdf_dma_addr_t)paddr,
 				    QDF_DMA_FROM_DEVICE,
 				    dbr_ring_cap->min_buf_size);
+	/* Target consumed this entry, buffer is owned by host until replenish */
+	mod_param->dbr_buf_pool[*cookie].in_ring = false;
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -2186,6 +2222,18 @@ static int target_if_direct_buf_rx_rsp_event_handler(ol_scn_t scn,
 	direct_buf_rx_debug("Num buf release entry = %d",
 			    dbr_rsp.num_buf_release_entry);
 
+	/*
+	 * The WMI extract helpers address entries with a uint8_t index, so
+	 * anything past DBR_MAX_BUF_RELEASE_ENTRY cannot be read out at all
+	 * and would only wrap the loop counter below. Treat such an event as
+	 * malformed rather than walking it.
+	 */
+	if (dbr_rsp.num_buf_release_entry > DBR_MAX_BUF_RELEASE_ENTRY) {
+		direct_buf_rx_err("too many buf release entries %d",
+				  dbr_rsp.num_buf_release_entry);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	pdev = dbr_get_pdev_and_srng_id(psoc, (uint8_t)dbr_rsp.pdev_id,
 					&srng_id);
 	if (!pdev || (srng_id >= DBR_SRNG_NUM)) {
@@ -2275,8 +2323,16 @@ static int target_if_direct_buf_rx_rsp_event_handler(ol_scn_t scn,
 					  i+1);
 			goto out;
 		}
+
 		status = target_if_get_dbr_data(pdev, mod_param, &dbr_rsp,
 						&dbr_data, i, &cookie);
+
+		/*
+		 * Duplicate release for a cookie host already owns. Skip just
+		 * this entry, the rest of the batch is still valid.
+		 */
+		if (status == QDF_STATUS_E_ALREADY)
+			continue;
 
 		if (QDF_IS_STATUS_ERROR(status)) {
 			direct_buf_rx_err("DBR data get failed");
