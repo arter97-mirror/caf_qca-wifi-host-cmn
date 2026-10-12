@@ -183,6 +183,12 @@ osif_fill_link_reconfig_added_links_params(
 				IEEE80211_MLD_MAX_NUM_LINKS) &&
 	     i < WLAN_MAX_ML_BSS_LINKS && !cfg_rsp->driver_initiated; i++) {
 		link_id = req_param->add_link[i].link_id;
+		if (link_id >= IEEE80211_MLD_MAX_NUM_LINKS) {
+			osif_err_rl("link_id %d out of bounds (max %d)",
+				    link_id, IEEE80211_MLD_MAX_NUM_LINKS);
+			cfg80211_put_bss(wiphy, req_param->add_link[i].bss);
+			continue;
+		}
 		cfg_rsp->links[link_id].bss = req_param->add_link[i].bss;
 	}
 
@@ -195,6 +201,12 @@ osif_fill_link_reconfig_added_links_params(
 			continue;
 		}
 		link_id = add_link_info.link[i].link_id;
+		if (link_id >= IEEE80211_MLD_MAX_NUM_LINKS) {
+			osif_err_rl("link_id %d out of bounds (max %d)",
+				    link_id, IEEE80211_MLD_MAX_NUM_LINKS);
+			status_code = STATUS_INVALID_PARAMETERS;
+			continue;
+		}
 		cfg_rsp->links[link_id].addr =
 			qdf_mem_malloc(sizeof(struct qdf_mac_addr));
 		if (!cfg_rsp->links[link_id].addr) {
