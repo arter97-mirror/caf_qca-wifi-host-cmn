@@ -971,6 +971,9 @@ QDF_STATUS (*send_smd_roam_start_status_cmd)(wmi_unified_t wmi_handle,
 QDF_STATUS (*send_roam_preauth_status)(wmi_unified_t wmi_handle,
 				struct wmi_roam_auth_status_params *params);
 
+QDF_STATUS (*send_roam_update_auth_status)(wmi_unified_t wmi_handle,
+			struct wmi_roam_update_auth_status_params *params);
+
 QDF_STATUS (*send_btm_config)(wmi_unified_t wmi_handle,
 			      struct wlan_roam_btm_config *params);
 
