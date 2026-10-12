@@ -8905,21 +8905,41 @@ dp_peer_ctrl_frames_stats_get(struct dp_soc *soc,
 	qdf_atomic_set(&pdev->stats_cmd_complete, 0);
 }
 
-#else
 /**
- * dp_peer_ctrl_frames_stats_get() - function to agreegate peer stats
- * Current scope is bar received count
+ * dp_pdev_ctrl_frames_stats_get() - aggregate control frame stats of all
+ *				     peers in a pdev
+ * @pdev: Datapath pdev handle
  *
- * @soc : Datapath SOC handle
- * @peer: Datapath peer handle
- * @arg : argument to iterate function
+ * The per-peer RX TID stats request is asynchronous while its response is
+ * awaited by dp_peer_ctrl_frames_stats_get(). Hold an RTPM reference across
+ * the complete peer iteration so runtime suspend (WoW) cannot be entered
+ * between the request and the response. A non-blocking get is used since
+ * this is called from the bus bandwidth work, which the runtime suspend
+ * path cancels synchronously; if the device is not active, skip the query.
  *
  * Return: void
  */
-static void
-dp_peer_ctrl_frames_stats_get(struct dp_soc *soc,
-			      struct dp_peer *peer,
-			      void *arg)
+static void dp_pdev_ctrl_frames_stats_get(struct dp_pdev *pdev)
+{
+	if (hif_rtpm_get(HIF_RTPM_GET_ASYNC, HIF_RTPM_ID_DP_RING_STATS)) {
+		dp_err_rl("RTPM get failed, skip peer RX TID stats");
+		return;
+	}
+
+	dp_pdev_iterate_peer_lock_safe(pdev, dp_peer_ctrl_frames_stats_get,
+				       NULL, DP_MOD_ID_GENERIC_STATS);
+	hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_DP_RING_STATS);
+}
+
+#else
+/**
+ * dp_pdev_ctrl_frames_stats_get() - aggregate control frame stats of all
+ *				     peers in a pdev
+ * @pdev: Datapath pdev handle
+ *
+ * Return: void
+ */
+static inline void dp_pdev_ctrl_frames_stats_get(struct dp_pdev *pdev)
 {
 }
 #endif /* WLAN_SOFTUMAC_SUPPORT */
@@ -9391,8 +9411,7 @@ dp_print_pdev_rx_stats(struct dp_pdev *pdev)
 	DP_PRINT_STATS("	Failed frag alloc = %u",
 		       pdev->stats.replenish.frag_alloc_fail);
 
-	dp_pdev_iterate_peer_lock_safe(pdev, dp_peer_ctrl_frames_stats_get,
-				       NULL, DP_MOD_ID_GENERIC_STATS);
+	dp_pdev_ctrl_frames_stats_get(pdev);
 
 	/* Get bar_recv_cnt */
 	DP_PRINT_STATS("BAR Received Count: = %u",
