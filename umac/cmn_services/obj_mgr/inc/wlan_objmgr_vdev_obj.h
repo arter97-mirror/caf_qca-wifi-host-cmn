@@ -408,6 +408,9 @@ struct vdev_op_info {
  * @wfd_mode: WFD mode
  * @is_eppke_allowed: flag indicating userspace has requested EPPKE
  *                    authentication for this connection
+ * @is_roam_status_supported: supplicant supports the roam auth-status
+ *                            vendor cmd/event handshake
+ *                            (QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS)
  */
 struct wlan_objmgr_vdev_mlme {
 	enum QDF_OPMODE vdev_opmode;
@@ -452,6 +455,9 @@ struct wlan_objmgr_vdev_mlme {
 #endif
 #ifdef WLAN_FEATURE_SECURITY_PROFILE
 	bool security_profile_enabled;
+#endif
+#ifdef WLAN_FEATURE_ROAM_OFFLOAD
+	bool is_roam_status_supported;
 #endif
 };
 
@@ -3350,4 +3356,44 @@ wlan_vdev_get_security_profile_enabled(struct wlan_objmgr_vdev *vdev)
 	return false;
 }
 #endif /* WLAN_FEATURE_SECURITY_PROFILE */
+
+#ifdef WLAN_FEATURE_ROAM_OFFLOAD
+/**
+ * wlan_vdev_set_roam_status_supported() - set whether the supplicant
+ * supports the roam auth-status vendor cmd/event handshake
+ * @vdev: VDEV object
+ * @val: true if the supplicant advertised QCA_CONNECT_EXT_FEATURE_ROAM_STATUS
+ *
+ * Return: void
+ */
+static inline void
+wlan_vdev_set_roam_status_supported(struct wlan_objmgr_vdev *vdev, bool val)
+{
+	vdev->vdev_mlme.is_roam_status_supported = val;
+}
+
+/**
+ * wlan_vdev_get_roam_status_supported() - get whether the supplicant
+ * supports the roam auth-status vendor cmd/event handshake
+ * @vdev: VDEV object
+ *
+ * Return: true if the supplicant advertised QCA_CONNECT_EXT_FEATURE_ROAM_STATUS
+ */
+static inline bool
+wlan_vdev_get_roam_status_supported(struct wlan_objmgr_vdev *vdev)
+{
+	return vdev->vdev_mlme.is_roam_status_supported;
+}
+#else
+static inline void
+wlan_vdev_set_roam_status_supported(struct wlan_objmgr_vdev *vdev, bool val)
+{
+}
+
+static inline bool
+wlan_vdev_get_roam_status_supported(struct wlan_objmgr_vdev *vdev)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_ROAM_OFFLOAD */
 #endif /* _WLAN_OBJMGR_VDEV_OBJ_H_*/
