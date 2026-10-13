@@ -442,6 +442,11 @@ next_msdu:
 					     buf_info.paddr,
 					     buf_info.sw_cookie, buf_info.rbm);
 
+		/* Guard dup-return WAR when msdu_cnt/num_msdus is 0 and the
+		 * for-loop never updates mon_last_linkdesc_paddr.
+		 */
+		mon_mac->mon_last_linkdesc_paddr = buf_info.paddr;
+
 		hal_rx_mon_next_link_desc_get(soc->hal_soc, rx_msdu_link_desc,
 					      &buf_info);
 		if (dp_rx_monitor_link_desc_return(dp_pdev,
