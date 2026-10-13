@@ -6477,6 +6477,19 @@ uint16_t qdf_nbuf_get_radiotap_len(qdf_nbuf_t nbuf);
 uint8_t *qdf_nbuf_ieee80211_get_dest_mac(qdf_nbuf_t nbuf);
 
 /**
+ * qdf_nbuf_ieee80211_rem_qos_ctl() - Remove QoS control bytes
+ *  for a unicast QoS data IEEE80211 frame.
+ * @nbuf: Pointer to nbuf
+ *
+ * The API expects a linear skb.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_ALREADY if the frame
+ * is an A-MSDU, QDF_STATUS_E_INVAL for an invalid frame or
+ * QDF_STATUS_E_NULL_VALUE if nbuf is NULL.
+ */
+QDF_STATUS qdf_nbuf_ieee80211_rem_qos_ctl(qdf_nbuf_t nbuf);
+
+/**
  * qdf_nbuf_mark_wakeup_frame() - mark wakeup frame.
  * @buf: Pointer to nbuf
  *
