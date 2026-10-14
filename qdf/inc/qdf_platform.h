@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -431,6 +431,14 @@ void qdf_register_get_bus_reg_dump(qdf_bus_reg_dump callback);
  * Return: none
  */
 void qdf_get_bus_reg_dump(struct device *dev, uint8_t *buf, uint32_t len);
+
+/**
+ * qdf_log_abnormal_wakeup_reason() - log an abnormal wakeup reason
+ * @irq: wake IRQ number
+ *
+ * Logs the wake IRQ when supported by the underlying kernel.
+ */
+void qdf_log_abnormal_wakeup_reason(int irq);
 
 #ifdef WLAN_SUPPORT_DPDK
 /**
