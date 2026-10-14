@@ -1357,6 +1357,17 @@ int dp_rx_deliver_raw_passthru(struct dp_soc *soc, struct dp_vdev *vdev,
 	struct mon_rx_status rx_status = {0};
 	struct cdp_tid_rx_stats tid_stats;
 
+	/*
+	 * Once vdev detach has started, the osif context registered with
+	 * osif_rx may already be freed by the control path. Drop the frame,
+	 * as dp_rx_validate_rx_callbacks() does for the non-passthru path.
+	 * The caller owns the nbuf and must free it on failure.
+	 */
+	if (qdf_unlikely(!vdev || vdev->delete.pending || !vdev->osif_rx)) {
+		DP_STATS_INC(soc, rx.err.invalid_vdev, 1);
+		return -EINVAL;
+	}
+
 	rx_status.tsft = hal_rx_tlv_get_ppdu_start_ts(soc->hal_soc,
 						      rx_pkt_tlvs);
 	rx_status.tsft = (rx_status.tsft << DP_PPDU_START_TS_LSHIFT_VAL) /
@@ -1388,8 +1399,7 @@ int dp_rx_deliver_raw_passthru(struct dp_soc *soc, struct dp_vdev *vdev,
 		dp_rx_msdu_stats_update(soc, nbuf, rx_pkt_tlvs, txrx_peer, 0,
 					&tid_stats, 0);
 
-	if (vdev->osif_rx)
-		vdev->osif_rx(vdev->osif_vdev, nbuf);
+	vdev->osif_rx(vdev->osif_vdev, nbuf);
 
 	return 0;
 }
@@ -1412,9 +1422,10 @@ dp_rx_deliver_raw(struct dp_vdev *vdev, qdf_nbuf_t nbuf_list,
 			if (next)
 				qdf_nbuf_set_next(nbuf, NULL);
 
-			dp_rx_deliver_raw_passthru(vdev->pdev->soc, vdev,
-						   txrx_peer, nbuf,
-						   rx_pkt_tlvs);
+			if (dp_rx_deliver_raw_passthru(vdev->pdev->soc, vdev,
+						       txrx_peer, nbuf,
+						       rx_pkt_tlvs))
+				dp_rx_nbuf_free(nbuf);
 
 			if (next)
 				goto next_nbuf;
