@@ -1935,6 +1935,11 @@ void scm_update_last_scan_time_per_channel(struct wlan_objmgr_vdev *vdev,
 	}
 
 	if (!chan_found) {
+		if (chan_info->num_chan >= NUM_CHANNELS) {
+			scm_err("ch_scan_info full (%u), drop freq %u",
+				chan_info->num_chan, chan_freq);
+			return;
+		}
 		chan_info->ch_scan_info[chan_info->num_chan].freq = chan_freq;
 		chan_info->ch_scan_info[chan_info->num_chan].last_scan_time =
 									time;
