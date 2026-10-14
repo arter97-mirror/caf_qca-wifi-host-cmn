@@ -738,6 +738,7 @@ bool cm_subst_smd_roam_sync_event(void *ctx, uint16_t event,
 					wlan_vdev_get_psoc(cm_ctx->vdev),
 					wlan_vdev_get_id(cm_ctx->vdev));
 		cm_sm_transition_to(cm_ctx, WLAN_CM_SS_IDLE);
+		cm_sm_transition_to(cm_ctx, WLAN_CM_S_CONNECTED);
 		break;
 
 	default:
