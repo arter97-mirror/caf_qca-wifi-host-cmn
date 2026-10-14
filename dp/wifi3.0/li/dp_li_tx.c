@@ -358,7 +358,8 @@ static inline uint8_t dp_tx_get_rbm_id_li(struct dp_soc *soc,
 static inline uint8_t dp_tx_get_rbm_id_li(struct dp_soc *soc,
 					  uint8_t ring_id)
 {
-	if (soc->wlan_cfg_ctx->ipa_enabled)
+	if (soc->wlan_cfg_ctx->ipa_enabled &&
+	    !wlan_ipa_config_is_opt_wifi_dp_enabled())
 		return (ring_id + soc->wbm_sw0_bm_id);
 
 	return soc->wlan_cfg_ctx->tcl_wbm_map_array[ring_id].wbm_rbm_id;
