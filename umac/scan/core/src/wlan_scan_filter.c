@@ -373,6 +373,20 @@ scm_check_security_profile(struct scan_filter *filter,
 		    sec_profile_akm_map[profile_num])
 			continue;
 
+		/*
+		 * SP 0 is EPPKE without mutual authentication.  EPPKE may have
+		 * been synthetically added to effective_key_mgmt via the
+		 * eppke_allowed expansion when userspace sent only SAE-EXT-KEY
+		 * or FT-SAE-EXT-KEY.  In that case the caller wants mutual auth
+		 * and SP 0 must not be selected; SP 1 / SP 2 and SP 9 / SP 10
+		 * are the appropriate choices.  If EPPKE was explicitly present
+		 * in filter->key_mgmt, the caller accepts non-mutual-auth and
+		 * SP 0 is permitted.
+		 */
+		if (profile_num == 0 &&
+		    !QDF_HAS_PARAM(filter->key_mgmt, WLAN_CRYPTO_KEY_MGMT_EPPKE))
+			continue;
+
 		if (QDF_HAS_PARAM(sec_profile_akm_map[profile_num],
 				  WLAN_CRYPTO_KEY_MGMT_EPPKE) &&
 		    !scm_sp_eppke_rsnxe_valid(ie, db_entry, profile_num))
