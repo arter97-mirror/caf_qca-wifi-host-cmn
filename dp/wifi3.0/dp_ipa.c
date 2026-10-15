@@ -4599,6 +4599,7 @@ QDF_STATUS dp_ipa_tx_opt_dp_ctrl_pkt(struct cdp_soc_t *soc_hdl,
 	struct rx_desc_pool *rx_desc_pool;
 	uint32_t paddr_lo, paddr_hi;
 	static int ctrl_pkt;
+	uint32_t buf_addr_info[2] = {0};
 
 	vdev = dp_vdev_get_ref_by_id(soc, vdev_id, DP_MOD_ID_IPA);
 	if (!vdev)
@@ -4635,13 +4636,11 @@ QDF_STATUS dp_ipa_tx_opt_dp_ctrl_pkt(struct cdp_soc_t *soc_hdl,
 	dp_info("opt_dp_ctrl: paddr_lo: 0x%x, paddr_hi: 0x%x, cookie: 0x%x, pool_id: 0x%x, manager: 0x%x",
 		paddr_lo, paddr_hi, cookie, pool_id, manager);
 	qdf_mem_zero(&msdu_info, sizeof(msdu_info));
-	HTT_RX_BUFFER_ADDR_INFO_ADDR_31_0_SET(msdu_info.meta_data[7], paddr_lo);
-	HTT_RX_BUFFER_ADDR_INFO_ADDR_39_32_SET(msdu_info.meta_data[8],
-					       paddr_hi);
-	HTT_RX_BUFFER_ADDR_INFO_RETURN_BUFFER_MANAGER_SET(msdu_info.meta_data[8],
-							  manager);
-	HTT_RX_BUFFER_ADDR_INFO_SW_BUFFER_COOKIE_SET(msdu_info.meta_data[8],
-						     cookie);
+	hal_rxdma_buff_addr_info_set(soc->hal_soc, buf_addr_info,
+				     paddr, cookie, manager);
+	msdu_info.meta_data[7] = buf_addr_info[0];
+	msdu_info.meta_data[8] = buf_addr_info[1];
+
 	ctrl_pkt += 1;
 	dp_ipa_debug("opt_dp_ctrl: metadata[7]: 0x%x, metadata[8]: 0x%x, ctrl_pkt cnt: %d",
 		     msdu_info.meta_data[7], msdu_info.meta_data[8], ctrl_pkt);
