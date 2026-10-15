@@ -1872,6 +1872,8 @@ void (*peer_send_wds_disconnect)(struct cdp_ctrl_objmgr_psoc *psoc,
  * @display_txrx_hw_info: Dump the DP rings info
  * @get_tx_rings_grp_bitmap:
  * @get_rx_rings_grp_bitmap:
+ * @get_int_tx_ring_mask_for_grp: Get WBM ring bitmask for a TX interrupt group
+ * @get_wbm_ring_num_for_tcl_index: Get WBM ring number for a TCL ring index
  * @set_peer_txq_flush_config: Configures the ac/tid to be flushed and policy
  *			       to flush.
  * @set_bus_vote_lvl_high: The bus lvl is set to high or low based on tput
@@ -1974,6 +1976,10 @@ struct cdp_misc_ops {
 	bool (*display_txrx_hw_info)(struct cdp_soc_t *soc_hdl);
 	uint32_t (*get_tx_rings_grp_bitmap)(struct cdp_soc_t *soc_hdl);
 	uint32_t (*get_rx_rings_grp_bitmap)(struct cdp_soc_t *soc_hdl);
+	uint8_t (*get_int_tx_ring_mask_for_grp)(struct cdp_soc_t *soc_hdl,
+						int grp);
+	int (*get_wbm_ring_num_for_tcl_index)(struct cdp_soc_t *soc_hdl,
+					      int tcl_idx);
 #ifdef WLAN_FEATURE_PEER_TXQ_FLUSH_CONF
 	int (*set_peer_txq_flush_config)(struct cdp_soc_t *soc_hdl,
 					 uint8_t vdev_id, uint8_t *addr,

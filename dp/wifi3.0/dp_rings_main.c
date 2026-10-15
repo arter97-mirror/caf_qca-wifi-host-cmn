@@ -3553,6 +3553,27 @@ uint32_t dp_get_rx_rings_grp_bitmap(struct cdp_soc_t *soc_hdl)
 	return soc->wlan_cfg_ctx->rx_rings_grp_bitmap;
 }
 
+uint8_t dp_get_int_tx_ring_mask_for_grp(struct cdp_soc_t *soc_hdl, int grp)
+{
+	struct dp_soc *soc = (struct dp_soc *)soc_hdl;
+
+	if (grp < 0 || grp >= WLAN_CFG_INT_NUM_CONTEXTS)
+		return 0;
+
+	return soc->wlan_cfg_ctx->int_tx_ring_mask[grp];
+}
+
+int dp_get_wbm_ring_num_for_tcl_index(struct cdp_soc_t *soc_hdl, int tcl_idx)
+{
+	struct dp_soc *soc = (struct dp_soc *)soc_hdl;
+
+	if (tcl_idx < 0 ||
+	    tcl_idx >= soc->wlan_cfg_ctx->num_tcl_data_rings)
+		return -1;
+
+	return wlan_cfg_get_wbm_ring_num_for_index(soc->wlan_cfg_ctx, tcl_idx);
+}
+
 void dp_soc_set_txrx_ring_map(struct dp_soc *soc)
 {
 	uint32_t i;
