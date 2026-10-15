@@ -3706,6 +3706,8 @@ enum wmi_thermal_monitor_id {
  * @num_thermal_conf: Number of thermal configurations to be sent
  * @client_id: Thermal client id
  * @priority: Priority of apps/wpps
+ * @algo_type: Thermal throttling algorithm type to be used by FW. Refer
+ *             enum thermal_algo_type. Valid only when @enable is set.
  * @levelconf: TT level config params
  */
 struct thermal_mitigation_params {
@@ -3716,6 +3718,9 @@ struct thermal_mitigation_params {
 	uint8_t num_thermal_conf;
 	enum wmi_thermal_monitor_id client_id;
 	uint8_t priority;
+#ifdef THERMAL_UTIL_THROTTLE_SUPPORT
+	uint32_t algo_type;
+#endif
 	tt_level_config levelconf[MAX_THERMAL_LEVELS];
 };
 
@@ -7157,6 +7162,9 @@ typedef enum {
 #endif
 #ifdef THERMAL_STATS_SUPPORT
 	wmi_service_thermal_stats_temp_range_supported,
+#endif
+#ifdef THERMAL_UTIL_THROTTLE_SUPPORT
+	wmi_service_util_based_throttling_supported,
 #endif
 	wmi_service_hw_mode_policy_offload_support,
 	wmi_service_mgmt_rx_reo_supported,
