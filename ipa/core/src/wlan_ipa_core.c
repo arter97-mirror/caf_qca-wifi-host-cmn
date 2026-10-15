@@ -7308,12 +7308,6 @@ int wlan_ipa_wdi_opt_dpath_flt_rsrv_cb(
 		return QDF_STATUS_FILT_REQ_ERROR;
 	}
 
-	error = wlan_ipa_tx_buff_alloc_smmu_map(ipa_ctx);
-	if (error) {
-		ipa_log_info("opt_dp: TX buffer alloc or smmu map failed");
-		return QDF_STATUS_FILT_REQ_ERROR;
-	}
-
 	ipa_obj->opt_dp_active = true;
 	ipa_obj->opt_dp_flt_rel_state = WLAN_IPA_OPT_DP_FLT_REL_INIT;
 	/* Hold wakelock */
@@ -7345,6 +7339,12 @@ int wlan_ipa_wdi_opt_dpath_flt_rsrv_cb(
 
 	if (qdf_atomic_read(&wmi_handle->is_target_suspended)) {
 		ipa_log_err("Wifi is suspended. Reject request");
+		goto error;
+	}
+
+	error = wlan_ipa_tx_buff_alloc_smmu_map(ipa_ctx);
+	if (error) {
+		ipa_log_info("opt_dp: TX buffer alloc or smmu map failed");
 		goto error;
 	}
 
