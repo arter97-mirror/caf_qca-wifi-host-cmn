@@ -4592,9 +4592,11 @@ dp_rx_err_deliver_passthru_sg_buf(struct dp_pdev *pdev,
  * @nbuf: network buffer
  * @rx_pkt_tlvs: rx packet tlvs containing valid msdu end tlvs
  *
- * This function processes passthru msdu buffers and delivers them to stack
+ * This function processes passthru msdu buffers and delivers them to stack.
+ * The frame is not delivered if the vdev is being deleted.
  *
- * Return: 0 on success else non-zero value on failure
+ * Return: 0 on success else non-zero value on failure. On failure the nbuf
+ *	   is not consumed and the caller must free it.
  */
 int dp_rx_deliver_raw_passthru(struct dp_soc *soc, struct dp_vdev *vdev,
 			       struct dp_txrx_peer *txrx_peer, qdf_nbuf_t nbuf,

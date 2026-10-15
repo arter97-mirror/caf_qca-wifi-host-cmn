@@ -2256,8 +2256,9 @@ dp_rx_err_deliver_passthru_sg_buf(struct dp_pdev *pdev,
 	dp_rx_skip_tlvs(soc, nbuf, l3_hdr_pad);
 
 	if (txrx_peer) {
-		dp_rx_deliver_raw_passthru(soc, txrx_peer->vdev, NULL, nbuf,
-					   rx_tlv_hdr);
+		if (dp_rx_deliver_raw_passthru(soc, txrx_peer->vdev, NULL,
+					       nbuf, rx_tlv_hdr))
+			dp_rx_nbuf_free(nbuf);
 		return;
 	}
 
@@ -2270,8 +2271,9 @@ dp_rx_err_deliver_passthru_sg_buf(struct dp_pdev *pdev,
 	DP_PDEV_ITERATE_VDEV_LIST(pdev, vdev) {
 		if (vdev->opmode == wlan_op_mode_passthru) {
 			qdf_spin_unlock_bh(&pdev->vdev_list_lock);
-			dp_rx_deliver_raw_passthru(soc, vdev, NULL, nbuf,
-						   rx_tlv_hdr);
+			if (dp_rx_deliver_raw_passthru(soc, vdev, NULL, nbuf,
+						       rx_tlv_hdr))
+				dp_rx_nbuf_free(nbuf);
 			return;
 		}
 	}

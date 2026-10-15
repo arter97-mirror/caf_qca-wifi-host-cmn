@@ -868,8 +868,9 @@ refill_opt_dp_ctrl:
 		if (vdev->opmode == wlan_op_mode_passthru) {
 			if (next)
 				qdf_nbuf_set_next(nbuf, NULL);
-			dp_rx_deliver_raw_passthru(soc, vdev, txrx_peer, nbuf,
-						   rx_tlv_hdr);
+			if (dp_rx_deliver_raw_passthru(soc, vdev, txrx_peer,
+						       nbuf, rx_tlv_hdr))
+				dp_rx_nbuf_free(nbuf);
 			nbuf = next;
 			continue;
 		}
@@ -2133,8 +2134,9 @@ dp_dal_rx_process_nbuf_list_bn(struct dp_soc *soc, qdf_nbuf_t nbuf_list,
 		if (vdev->opmode == wlan_op_mode_passthru) {
 			if (next)
 				qdf_nbuf_set_next(nbuf, NULL);
-			dp_rx_deliver_raw_passthru(soc, vdev, txrx_peer, nbuf,
-						   rx_tlv_hdr);
+			if (dp_rx_deliver_raw_passthru(soc, vdev, txrx_peer,
+						       nbuf, rx_tlv_hdr))
+				dp_rx_nbuf_free(nbuf);
 			nbuf = next;
 			continue;
 		}
