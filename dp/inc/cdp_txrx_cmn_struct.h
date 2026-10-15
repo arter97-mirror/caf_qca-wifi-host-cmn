@@ -1598,6 +1598,7 @@ enum cdp_pdev_param_type {
  * @cdp_replenish_ring_size: Replenish ring size (accounts for direct refill
  *			     ring feature enabled)
  * @cdp_passthru_ampdu_support: passthru ampdu support
+ * @cdp_passthru_amsdu_support: passthru amsdu support
  */
 typedef union cdp_config_param_t {
 	/* peer params */
@@ -1731,6 +1732,7 @@ typedef union cdp_config_param_t {
 	bool cdp_dyn_resource_mgr_support;
 	int cdp_replenish_ring_size;
 	bool cdp_passthru_ampdu_support;
+	bool cdp_passthru_amsdu_support;
 } cdp_config_param_type;
 
 /**
@@ -1925,6 +1927,7 @@ enum cdp_vdev_param_type {
  * @CDP_DYN_RESOURCE_MGR_SUPPORT: Dynamic RX buffer allocation support
  * @CDP_CFG_REPLENISH_RING_SIZE: Replenish ring size
  * @CDP_CFG_PASSTHRU_AMPDU_SUPPORT: Passthru ampdu support
+ * @CDP_CFG_PASSTHRU_AMSDU_SUPPORT: Passthru amsdu support
  */
 enum cdp_psoc_param_type {
 	CDP_ENABLE_RATE_STATS,
@@ -1966,6 +1969,7 @@ enum cdp_psoc_param_type {
 	CDP_DYN_RESOURCE_MGR_SUPPORT,
 	CDP_CFG_REPLENISH_RING_SIZE,
 	CDP_CFG_PASSTHRU_AMPDU_SUPPORT,
+	CDP_CFG_PASSTHRU_AMSDU_SUPPORT,
 };
 
 #ifdef CONFIG_AP_PLATFORM
