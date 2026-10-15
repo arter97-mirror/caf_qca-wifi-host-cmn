@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
  * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -35,6 +36,18 @@
 #include "cds_api.h"
 #include "wlan_ps_wow_diag.h"
 #include "qdf_str.h"
+#include <linux/ratelimit.h>
+
+/*
+ * Rate-limit HOLD_RX wakelock DIAG events to 5 per second.
+ * Without this, every unicast RX packet fires a PTT socket send, causing
+ * GFP_ATOMIC allocation failures and logspam from dp_rx_thread at data rates.
+ */
+#define WLOCK_DIAG_RATELIMIT_INTERVAL  HZ        /* 1 second window */
+#define WLOCK_DIAG_RATELIMIT_BURST     5         /* max 5 per window */
+static DEFINE_RATELIMIT_STATE(wlock_diag_ratelimit,
+                              WLOCK_DIAG_RATELIMIT_INTERVAL,
+                              WLOCK_DIAG_RATELIMIT_BURST);
 
 #define PTT_MSG_DIAG_CMDS_TYPE   (0x5050)
 
@@ -164,6 +177,10 @@ void host_diag_log_wlock(uint32_t reason, const char *wake_lock_name,
 
 	if ((nl_srv_is_initialized() != 0) ||
 	    (cds_is_wakelock_enabled() == false))
+		return;
+
+	if (reason == WIFI_POWER_EVENT_WAKELOCK_HOLD_RX &&
+	    !__ratelimit(&wlock_diag_ratelimit))
 		return;
 
 	wlan_diag_event.status = status;
