@@ -128,6 +128,9 @@ QDF_STATUS if_mgr_deliver_event(struct wlan_objmgr_vdev *vdev,
 	struct wlan_objmgr_psoc *psoc;
 	QDF_STATUS status;
 
+	if (!vdev)
+		return QDF_STATUS_E_FAILURE;
+
 	psoc = wlan_vdev_get_psoc(vdev);
 	if (!psoc)
 		return QDF_STATUS_E_FAILURE;
