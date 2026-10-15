@@ -1434,12 +1434,9 @@ dp_get_soc_by_chip_id_be(struct dp_soc *soc, uint8_t chip_id)
 /**
  * dp_rx_can_reap_all_frags() - Peek the REO dest ring to check whether
  *                               every fragment of the in-progress MSDU is
- *                               already visible to the host, and fits
- *                               within the current reap budget
+ *                               already visible to the host
  * @soc: datapath soc handle
  * @hal_ring_hdl: REO destination ring handle
- * @num_pending: number of entries left to reap in this pass (includes the
- *               fragment that was just reaped and triggered this check)
  * @num_valid: number of valid entries currently available from the ring's
  *             tp, e.g. as returned by hal_srng_dst_num_valid(). tp/hp are
  *             not touched by this function, so the caller must have
@@ -1449,21 +1446,22 @@ dp_get_soc_by_chip_id_be(struct dp_soc *soc, uint8_t chip_id)
  * scattered MSDU has been reaped, i.e. tp already points past it. Walks
  * the ring purely by peeking -- starting at the current tp -- without
  * moving tp/hp, counting fragments (num_frags) until either a
- * non-continuation entry (last fragment) is found, @num_valid entries are
- * exhausted, or num_pending budget (minus the already-reaped triggering
- * fragment) runs out -- checked before each peek so a peek is never
- * wasted on an offset the caller couldn't afford to use anyway.
+ * non-continuation entry (last fragment) is found or @num_valid entries
+ * are exhausted. Unlike a budget-bounded search, this only stops when the
+ * ring itself runs dry, so it correctly finds the terminator even when
+ * the caller's current reap budget (num_pending) is smaller than the
+ * chain -- the caller is expected to grow num_pending/quota by the
+ * reported deficit rather than have this function give up early.
  *
- * Return: true if the entry terminating this MSDU (continuation bit
- *         clear) was found within budget before running out of visible
- *         entries, i.e. all fragments are present and can be reaped now;
- *         false if the ring ran dry mid-MSDU, or num_pending is not
- *         enough to dequeue all of it, and the caller should wait/retry
+ * Return: total fragment count for this MSDU (including the already-
+ *         reaped triggering fragment) if the terminating entry
+ *         (continuation bit clear) was found within @num_valid entries;
+ *         0 if the ring ran dry mid-MSDU (HW still DMA'ing the rest) and
+ *         the caller should wait/retry
  */
-static inline bool
+static inline uint32_t
 dp_rx_can_reap_all_frags(struct dp_soc *soc,
 			 hal_ring_handle_t hal_ring_hdl,
-			 uint32_t num_pending,
 			 uint32_t num_valid)
 {
 	hal_soc_handle_t hal_soc = soc->hal_soc;
@@ -1471,21 +1469,18 @@ dp_rx_can_reap_all_frags(struct dp_soc *soc,
 	struct hal_rx_msdu_desc_info msdu_desc_info;
 	uint32_t num_frags = 0;
 
-	/* --num_pending accounts for the triggering fragment already
-	 * reaped; short-circuits before peeking once budget runs out.
-	 */
-	while (--num_pending &&
-	       (desc = hal_srng_dst_peek_n(hal_soc, hal_ring_hdl, num_frags,
+	while ((desc = hal_srng_dst_peek_n(hal_soc, hal_ring_hdl, num_frags,
 					   num_valid))) {
 		num_frags++;
 
 		hal_rx_msdu_desc_info_get_be(desc, &msdu_desc_info);
 
 		if (!(msdu_desc_info.msdu_flags & HAL_MSDU_F_MSDU_CONTINUATION))
-			return true;
+			/* +1 for the triggering fragment already reaped */
+			return num_frags + 1;
 	}
 
-	return false;
+	return 0; /* ring dry */
 }
 
 #ifdef FEATURE_DAL_DP_SUPPORT
