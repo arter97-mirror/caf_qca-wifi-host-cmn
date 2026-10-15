@@ -10804,15 +10804,24 @@ wmi_copy_nan_offload_resource_config(wmi_resource_config *resource_cfg,
 
 #ifdef DRIVER_PASSTHRU_MODE
 static void
-wmi_set_passthru_rx_reorder_support(wmi_resource_config *resource_cfg)
+wmi_set_passthru_features_support(wmi_resource_config *resource_cfg,
+				  target_resource_config *tgt_res_cfg)
 {
 	WMI_RSRC_CFG_HOST_SERVICE_FLAG_PASSTHRU_RX_REORDER_SET(
 		resource_cfg->host_service_flags, 1);
-	wmi_info("Passthru re-order supported");
+
+	WMI_RSRC_CFG_HOST_SERVICE_FLAG_PASSTHRU_AMSDU_SET(
+		resource_cfg->host_service_flags,
+		tgt_res_cfg->passthru_amsdu_support);
+
+	wmi_info("Passthru re-order supported and AMSDU %s",
+		 tgt_res_cfg->passthru_amsdu_support ? "supported" :
+		 "not supported");
 }
 #else
 static inline void
-wmi_set_passthru_rx_reorder_support(wmi_resource_config *resource_cfg)
+wmi_set_passthru_features_support(wmi_resource_config *resource_cfg,
+				  target_resource_config *tgt_res_cfg)
 {
 }
 #endif
@@ -11093,7 +11102,7 @@ void wmi_copy_resource_config(wmi_unified_t wmi_handle,
 		resource_cfg->host_service_flags,
 		tgt_res_cfg->is_host_dfs_320mhz_bangradar_supported);
 
-	wmi_set_passthru_rx_reorder_support(resource_cfg);
+	wmi_set_passthru_features_support(resource_cfg, tgt_res_cfg);
 
 	WMI_RSRC_CFG_HOST_SERVICE_FLAG_LPI_SP_MODE_SUPPORT_SET(
 		resource_cfg->host_service_flags,
@@ -27616,6 +27625,8 @@ static void populate_tlv_service(uint32_t *wmi_service)
 				WMI_SERVICE_CTRL_PATH_STA_DAR_STATS_SUPPORT;
 	wmi_service[wmi_service_security_profile] =
 			WMI_SERVICE_SECURITY_PROFILE_SUPPORT;
+	wmi_service[wmi_service_passthru_vdev_amsdu_support] =
+			WMI_SERVICE_PASSTHRU_VDEV_AMSDU_SUPPORT;
 }
 
 /**

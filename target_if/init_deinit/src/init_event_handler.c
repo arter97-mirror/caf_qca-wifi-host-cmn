@@ -539,6 +539,26 @@ exit:
 
 #define WLAN_OPTIMIZE_POWER 0x2
 
+#ifdef DRIVER_PASSTHRU_MODE
+static inline
+bool init_deinit_populate_passthru_amsdu_cap(struct wmi_unified *wmi_handle,
+					     struct tgt_info *info)
+{
+	info->wlan_res_cfg.passthru_amsdu_support =
+		wmi_service_enabled(wmi_handle,
+				    wmi_service_passthru_vdev_amsdu_support);
+
+	return info->wlan_res_cfg.passthru_amsdu_support;
+}
+#else
+static inline
+bool init_deinit_populate_passthru_amsdu_cap(struct wmi_unified *wmi_handle,
+					     struct tgt_info *info)
+{
+	return false;
+}
+#endif
+
 static int init_deinit_service_ext2_ready_event_handler(ol_scn_t scn_handle,
 							uint8_t *event,
 							uint32_t data_len)
@@ -750,6 +770,13 @@ static int init_deinit_service_ext2_ready_event_handler(ol_scn_t scn_handle,
 					 CDP_CFG_PASSTHRU_AMPDU_SUPPORT, val);
 	if (QDF_IS_STATUS_ERROR(status))
 		target_if_err("Failed to set passthru ampdu support");
+
+	val.cdp_passthru_amsdu_support =
+		init_deinit_populate_passthru_amsdu_cap(wmi_handle, info);
+	status = cdp_txrx_set_psoc_param(wlan_psoc_get_dp_handle(psoc),
+					 CDP_CFG_PASSTHRU_AMSDU_SUPPORT, val);
+	if (QDF_IS_STATUS_ERROR(status))
+		target_if_err("Failed to set passthru amsdu support");
 
 	wlan_ipa_set_fw_cap_opt_dp_ctrl(
 			psoc, info->service_ext2_param.fw_support_opt_dp_ctrl);
