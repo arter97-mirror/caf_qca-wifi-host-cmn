@@ -2533,7 +2533,6 @@ dp_tx_comp_proto_stats_update(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 #endif
 
 #if defined(QCA_LL_TX_FLOW_CONTROL_V2) && \
-defined(WLAN_FEATURE_MULTI_LINK_SAP) && \
 defined(WLAN_DP_MLO_DEV_CTX) && defined(WLAN_DP_TXPOOL_SHARE)
 /**
  * dp_tx_init_inc_pool_ref_be() - initialize and increment pool ref count
