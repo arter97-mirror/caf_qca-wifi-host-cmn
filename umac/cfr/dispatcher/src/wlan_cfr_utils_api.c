@@ -23,6 +23,68 @@
 #include <cfr_defs_i.h>
 #include <wlan_objmgr_global_obj.h>
 #include <wlan_objmgr_pdev_obj.h>
+#include <qca_vendor.h>
+#include <wlan_pmo_obj_mgmt_api.h>
+
+#ifdef WLAN_POWER_MANAGEMENT_OFFLOAD
+/**
+ * wlan_cfr_suspend_handler() - Stop CFR capture on system suspend
+ * @psoc: psoc being suspended
+ * @arg: unused registration argument
+ *
+ * Return: QDF_STATUS_SUCCESS always, see comment below
+ */
+static QDF_STATUS
+wlan_cfr_suspend_handler(struct wlan_objmgr_psoc *psoc, void *arg)
+{
+	struct wlan_objmgr_pdev *pdev;
+	struct pdev_cfr *pcfr;
+	uint8_t pdev_id;
+
+	for (pdev_id = 0; pdev_id < WLAN_UMAC_MAX_PDEVS; pdev_id++) {
+		pdev = wlan_objmgr_get_pdev_by_id(psoc, pdev_id, WLAN_CFR_ID);
+		if (!pdev)
+			continue;
+
+		pcfr = wlan_objmgr_pdev_get_comp_private_obj(
+				pdev, WLAN_UMAC_COMP_CFR);
+
+		/* Nothing capturing: nothing to stop and nothing to report. */
+		if (pcfr && pcfr->cfr_stop_cb &&
+		    (pcfr->is_cfr_rx || pcfr->is_cfr_tx)) {
+			cfr_debug("suspend: stopping CFR on vdev %d",
+				  pcfr->vdev_id);
+			pcfr->cfr_stop_cb(
+				pcfr->vdev_id,
+				QCA_WLAN_VENDOR_CFR_STOP_REASON_SYSTEM_SUSPEND);
+		}
+
+		wlan_objmgr_pdev_release_ref(pdev, WLAN_CFR_ID);
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static void wlan_cfr_register_pmo_handler(void)
+{
+	pmo_register_suspend_handler(WLAN_UMAC_COMP_CFR,
+				     wlan_cfr_suspend_handler, NULL);
+}
+
+static inline void wlan_cfr_unregister_pmo_handler(void)
+{
+	pmo_unregister_suspend_handler(WLAN_UMAC_COMP_CFR,
+				       wlan_cfr_suspend_handler);
+}
+#else
+static void wlan_cfr_register_pmo_handler(void)
+{
+}
+
+static inline void wlan_cfr_unregister_pmo_handler(void)
+{
+}
+#endif /* WLAN_POWER_MANAGEMENT_OFFLOAD */
 
 QDF_STATUS wlan_cfr_init(void)
 {
@@ -92,6 +154,7 @@ QDF_STATUS wlan_cfr_deinit(void)
 				!= QDF_STATUS_SUCCESS) {
 		return QDF_STATUS_E_FAILURE;
 	}
+
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -103,6 +166,9 @@ QDF_STATUS wlan_cfr_pdev_open(struct wlan_objmgr_pdev *pdev)
 		cfr_err("cfr is disabled");
 		return QDF_STATUS_COMP_DISABLED;
 	}
+
+	wlan_cfr_register_pmo_handler();
+
 	/* chip specific init */
 	status = tgt_cfr_init_pdev(pdev);
 
@@ -130,6 +196,9 @@ QDF_STATUS wlan_cfr_pdev_close(struct wlan_objmgr_pdev *pdev)
 		cfr_err("cfr is disabled");
 		return QDF_STATUS_COMP_DISABLED;
 	}
+
+	wlan_cfr_unregister_pmo_handler();
+
 	/*
 	 * DBR does not have close as of now;
 	 * but this is getting added as part for new gerrit
