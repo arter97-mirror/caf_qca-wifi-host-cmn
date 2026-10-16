@@ -2688,6 +2688,99 @@ bool dp_mlo_tx_pool_map_be(struct dp_soc *soc,
 	return remap;
 }
 
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+/**
+ * dp_mlo_tx_pool_find_alt_owner_be() - Find another vdev sharing a pool
+ * @soc: DP SOC handle
+ * @mlo_dev_ctxt: MLO device context
+ * @pool: flow pool being shared
+ * @vdev_id: vdev ID to exclude, the departing owner
+ *
+ * Return: the first vdev of the MLO device context, other than vdev_id, that
+ *	   uses the pool, with its reference held. The caller releases it.
+ *	   NULL if there is none.
+ */
+static struct dp_vdev *
+dp_mlo_tx_pool_find_alt_owner_be(struct dp_soc *soc,
+				 struct dp_mlo_dev_ctxt *mlo_dev_ctxt,
+				 struct dp_tx_desc_pool_s *pool,
+				 uint8_t vdev_id)
+{
+	struct dp_vdev *vdev;
+	int j;
+
+	/* since WLAN_MAX_MLO_CHIPS is 1, the chip index is always 0 */
+	for (j = 0; j < WLAN_MAX_MLO_LINKS_PER_SOC; j++) {
+		vdev = dp_vdev_get_ref_by_id(soc,
+					     mlo_dev_ctxt->vdev_list[0][j],
+					     DP_MOD_ID_CDP);
+		if (!vdev)
+			continue;
+		if (vdev->vdev_id != vdev_id && vdev->pool == pool)
+			return vdev;
+		dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
+	}
+	return NULL;
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
+/**
+ * dp_mlo_tx_pool_transfer_owner_be() - Hand the pool over to another link
+ * @soc: DP SOC handle
+ * @be_vdev: BE vdev handle of the departing owner
+ * @vdev: DP vdev of the departing owner
+ *
+ * The owner of a pool detaches while another link still uses the pool. Make
+ * that link the owner, so that the pause and unpause callbacks use its vdev
+ * ID, and clear vdev->pool of the departing owner.
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static void dp_mlo_tx_pool_transfer_owner_be(struct dp_soc *soc,
+					     struct dp_vdev_be *be_vdev,
+					     struct dp_vdev *vdev)
+{
+	struct dp_tx_desc_pool_s *pool = vdev->pool;
+	struct dp_vdev *new_owner;
+
+	new_owner = dp_mlo_tx_pool_find_alt_owner_be(soc,
+						     be_vdev->mlo_dev_ctxt,
+						     pool, vdev->vdev_id);
+	if (new_owner) {
+		pool->owner_vdev_id = new_owner->vdev_id;
+		dp_vdev_unref_delete(soc, new_owner, DP_MOD_ID_CDP);
+	}
+
+	vdev->pool = NULL;
+}
+#else
+static void dp_mlo_tx_pool_transfer_owner_be(struct dp_soc *soc,
+					     struct dp_vdev_be *be_vdev,
+					     struct dp_vdev *vdev)
+{
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
+/**
+ * dp_tx_pool_is_owner() - Check whether a vdev is the pool owner
+ * @pool: flow pool
+ * @vdev_id: vdev to check
+ *
+ * Return: true if vdev_id is the pool owner
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static inline bool
+dp_tx_pool_is_owner(struct dp_tx_desc_pool_s *pool, uint8_t vdev_id)
+{
+	return pool->owner_vdev_id == vdev_id;
+}
+#else
+static inline bool
+dp_tx_pool_is_owner(struct dp_tx_desc_pool_s *pool, uint8_t vdev_id)
+{
+	return pool->flow_pool_id == vdev_id;
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
 bool dp_mlo_tx_pool_unmap_be(struct dp_soc *soc,
 			     uint8_t vdev_id,
 			     uint8_t *new_id,
@@ -2698,6 +2791,7 @@ bool dp_mlo_tx_pool_unmap_be(struct dp_soc *soc,
 						     mod_id);
 
 	int refcnt = 0;
+	bool is_owner;
 
 	if (!vdev)
 		return true;
@@ -2721,7 +2815,8 @@ bool dp_mlo_tx_pool_unmap_be(struct dp_soc *soc,
 		*new_id = vdev->pool->flow_pool_id;
 		refcnt = qdf_atomic_read(&vdev->pool->ref_cnt);
 		/* pool owner, do nothing free later, otherwise, set to null */
-		if (vdev->pool->flow_pool_id != vdev_id)
+		is_owner = dp_tx_pool_is_owner(vdev->pool, vdev_id);
+		if (!is_owner)
 			vdev->pool = NULL;
 
 		/* last user ? */
@@ -2732,6 +2827,8 @@ bool dp_mlo_tx_pool_unmap_be(struct dp_soc *soc,
 		}
 
 		/* not last user, still in use */
+		if (is_owner)
+			dp_mlo_tx_pool_transfer_owner_be(soc, be_vdev, vdev);
 		dp_vdev_unref_delete(soc, vdev, mod_id);
 		return true;
 	}
