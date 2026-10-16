@@ -42,6 +42,27 @@
 #define DP_MON_DECAP_FORMAT_INVALID 0xff
 #define DP_MON_MIN_FRAGS_FOR_RESTITCH 2
 
+/* Delay before the tx_mon_buf_ring buffers are freed after the last use case
+ * is disabled
+ */
+#define TX_MON_BUF_RING_FREE_DELAY_MS 60000
+
+/**
+ * enum dp_tx_mon_uc - tx_mon_buf_ring use case bit numbers
+ * @DP_TX_MON_UC_LPC: local packet capture
+ * @DP_TX_MON_UC_HYBRID: hybrid pktlog TX monitor
+ * @DP_TX_MON_UC_ENH_TX_CAPTURE: enhanced TX capture, all its configs share
+ *				 this bit
+ *
+ * The bit numbers index the use case bitmap of struct dp_mon_soc_be.
+ * Add new use cases here.
+ */
+enum dp_tx_mon_uc {
+	DP_TX_MON_UC_LPC,
+	DP_TX_MON_UC_HYBRID,
+	DP_TX_MON_UC_ENH_TX_CAPTURE,
+};
+
 #ifdef MONITOR_TLV_RECORDING_ENABLE
 #define MONITOR_TLV_RECORDING_RX 1
 #define MONITOR_TLV_RECORDING_TX 2
@@ -295,6 +316,9 @@ struct dp_mon_pdev_be {
  * @tx_low_thresh_intrs: number of tx mon low threshold interrupts received
  * @rx_low_thresh_intrs: number of rx mon low threshold interrupts received
  * @is_dp_mon_soc_initialized: flag to indicate soc is initialized
+ * @tx_mon_uc_bmap: bitmap of the enabled tx_mon_buf_ring use cases, indexed
+ *		   by enum dp_tx_mon_uc
+ * @tx_mon_buf_free_timer: timer that frees the tx_mon_buf_ring buffers late
  */
 struct dp_mon_soc_be {
 	struct dp_mon_soc mon_soc;
@@ -313,6 +337,10 @@ struct dp_mon_soc_be {
 	uint32_t rx_low_thresh_intrs;
 
 	bool is_dp_mon_soc_initialized;
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+	unsigned long tx_mon_uc_bmap;
+	qdf_timer_t tx_mon_buf_free_timer;
+#endif
 };
 #endif
 
