@@ -318,6 +318,8 @@
 #else
 #define WLAN_CFG_NUM_TCL_DATA_RINGS 3
 #endif
+#elif defined(CONFIG_LITHIUM) && defined(IPA_OFFLOAD)
+#define WLAN_CFG_NUM_TCL_DATA_RINGS 2
 #else
 #define WLAN_CFG_NUM_TCL_DATA_RINGS 3
 #endif

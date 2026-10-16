@@ -1662,7 +1662,6 @@ bool dp_reo_remap_config(struct dp_soc *soc, uint32_t *remap0,
 					remap2);
 		}
 
-		hal_compute_reo_remap_ix0(soc->hal_soc, remap0);
 		break;
 	default:
 		dp_err("unknown arch_id 0x%x", soc->arch_id);
