@@ -22,6 +22,7 @@
 #include <dp_rx_mon.h>
 #include <dp_mon_filter.h>
 #include <dp_mon.h>
+#include <dp_mon_filter_1.0.h>
 #ifdef WLAN_LOCAL_PKT_CAPTURE_SUBFILTER
 #include "dp_peer.h"
 #endif
@@ -1143,10 +1144,13 @@ QDF_STATUS dp_mon_start_local_pkt_capture(struct cdp_soc_t *cdp_soc,
 		return status;
 	}
 
+	dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_PKTCAPTURE, true);
 	dp_mon_set_local_pkt_capture_rx_filter(pdev, filter);
 	status = dp_mon_filter_update(pdev);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		dp_mon_clear_local_pkt_capture_rx_filter(pdev);
+		dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_PKTCAPTURE,
+					     false);
 		qdf_spin_unlock_bh(&mon_mac->mon_lock);
 		dp_mon_filter_err("local pkt capture set rx filter failed");
 		return status;
@@ -1194,6 +1198,7 @@ QDF_STATUS dp_mon_stop_local_pkt_capture(struct cdp_soc_t *cdp_soc,
 		qdf_spin_unlock_bh(&mon_mac->mon_lock);
 		return status;
 	}
+	dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_PKTCAPTURE, false);
 	qdf_spin_unlock_bh(&mon_mac->mon_lock);
 
 	qdf_spin_lock_bh(&mon_mac->mon_lock);
