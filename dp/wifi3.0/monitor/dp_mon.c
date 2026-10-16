@@ -317,6 +317,14 @@ QDF_STATUS dp_reset_monitor_mode_unlock(struct cdp_soc_t *soc_hdl,
 				   soc);
 	}
 
+	/*
+	 * Clear the PKTCAPTURE use-case bit for every disable branch above
+	 * except the undecoded-metadata one, which already cleared it inside
+	 * dp_reset_undecoded_metadata_capture(). Clearing an already-clear
+	 * bit is a safe no-op by construction.
+	 */
+	dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_PKTCAPTURE, false);
+
 	for (mac_id = 0; mac_id < num_dst_rings; mac_id++) {
 		mon_mac = dp_get_mon_mac(pdev, mac_id);
 		mon_mac->mvdev = NULL;
@@ -579,6 +587,8 @@ QDF_STATUS dp_vdev_set_monitor_mode(struct cdp_soc_t *dp_soc,
 	if (!dp_mon_mode_local_pkt_capture(soc)) {
 		/* Setup the monitor destination ring */
 		dp_mon_dest_ring_enable(pdev, true);
+		dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_PKTCAPTURE,
+					     true);
 		dp_mon_filter_setup_mon_mode(pdev);
 		status = dp_mon_filter_update(pdev);
 	}
@@ -586,6 +596,8 @@ QDF_STATUS dp_vdev_set_monitor_mode(struct cdp_soc_t *dp_soc,
 	if (status != QDF_STATUS_SUCCESS) {
 		dp_cdp_err("%pK: Failed to reset monitor filters", soc);
 		dp_mon_filter_reset_mon_mode(pdev);
+		dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_PKTCAPTURE,
+					     false);
 		mon_pdev->monitor_configured = false;
 		mon_mac->mvdev = NULL;
 		mon_mac->vdev_id = DP_INVALID_VDEV_ID;
