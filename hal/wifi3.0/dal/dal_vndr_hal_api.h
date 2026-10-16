@@ -10,7 +10,9 @@
 #include <linux/io.h>
 #include "dal_vndr_hal_internal.h"
 #include "dal_vndr_hal_defines_be.h"
+#ifdef CONFIG_BORON
 #include "dal_vndr_hal_defines_bn.h"
+#endif
 
 #define DAL_VNDR_HAL_WBM2SW_RELEASE_SRC_GET(wbm_desc) (((*(((uint32_t *)wbm_desc) + \
 		(WBM_RELEASE_RING_TX_RELEASE_SOURCE_MODULE_OFFSET >> 2))) & \
