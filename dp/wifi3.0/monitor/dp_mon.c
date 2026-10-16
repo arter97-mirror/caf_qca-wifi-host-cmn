@@ -1248,6 +1248,8 @@ int dp_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 
 			mon_pdev->rx_pktlog_cbf = true;
 			mon_pdev->monitor_configured = true;
+			dp_mon_status_ring_uc_handle(
+				pdev, DP_MON_STATUS_UC_CFR, true);
 			if (mon_ops->mon_vdev_set_monitor_mode_buf_rings)
 				mon_ops->mon_vdev_set_monitor_mode_buf_rings(
 					pdev);
@@ -1261,6 +1263,8 @@ int dp_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 			if (dp_mon_filter_update(pdev) != QDF_STATUS_SUCCESS) {
 				dp_mon_err("Pktlog set CBF filters failed");
 				dp_mon_filter_reset_rx_pktlog_cbf(pdev);
+				dp_mon_status_ring_uc_handle(
+					pdev, DP_MON_STATUS_UC_CFR, false);
 				mon_pdev->rx_pktlog_mode =
 					DP_RX_PKTLOG_DISABLED;
 				mon_pdev->monitor_configured = false;
@@ -1344,6 +1348,14 @@ int dp_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 			break;
 		case WDI_EVENT_RX_CBF:
 			mon_pdev->rx_pktlog_cbf = false;
+			dp_mon_filter_reset_rx_pktlog_cbf(pdev);
+			if (dp_mon_filter_update(pdev) != QDF_STATUS_SUCCESS) {
+				dp_mon_err("Pktlog CBF filters reset failed");
+				return 0;
+			}
+
+			dp_mon_status_ring_uc_handle(
+				pdev, DP_MON_STATUS_UC_CFR, false);
 			break;
 
 		case WDI_EVENT_HYBRID_TX:

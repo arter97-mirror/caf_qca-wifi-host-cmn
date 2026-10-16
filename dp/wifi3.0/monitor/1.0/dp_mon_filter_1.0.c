@@ -1160,6 +1160,12 @@ static void dp_cfr_filter_1_0(struct cdp_soc_t *soc_hdl,
 		htt_tlv_filter.mo_mgmt_filter = filter_val->mo_mgmt;
 		htt_tlv_filter.mo_ctrl_filter = filter_val->mo_ctrl;
 		htt_tlv_filter.mo_data_filter = filter_val->mo_data;
+
+		/*
+		 * Attach the status-ring buffers (if this is the first use
+		 * case) before programming the HW below.
+		 */
+		dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_CFR, true);
 	}
 
 	for (mac_id = 0;
@@ -1175,6 +1181,15 @@ static void dp_cfr_filter_1_0(struct cdp_soc_t *soc_hdl,
 				    RX_MON_STATUS_BUF_SIZE,
 				    &htt_tlv_filter);
 	}
+
+	/*
+	 * The HW filter is already quiesced above (zeroed htt_tlv_filter);
+	 * clear the use-case bit only now, arming the deferred-free timer if
+	 * this was the last use case.
+	 */
+	if (!enable)
+		dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_CFR,
+					     false);
 }
 
 void dp_cfr_filter_register_1_0(struct cdp_ops *ops)
