@@ -926,15 +926,15 @@ static inline uintptr_t dp_cc_desc_find_validate(struct dp_soc *soc,
 				&spt_va_id);
 
 	if (ppt_page_id >= DP_CC_PPT_MAX_ENTRIES) {
-		dp_err("invalid primary page id, ppt_page_id %u, desc_id - %u",
-		       ppt_page_id, desc_id);
+		dp_err_rl("invalid primary page id, ppt_page_id %u desc_id %u",
+			  ppt_page_id, desc_id);
 		return 0;
 	}
 
 	spt_page_va = be_soc->page_desc_base[ppt_page_id].page_v_addr;
 	if (!spt_page_va) {
-		dp_err("invalid secondary page vadd, ppt_page_id - %u, desc_id - %u",
-		       ppt_page_id, desc_id);
+		dp_err_rl("invalid secondary page va ppt_page_id %u desc_id %u",
+			  ppt_page_id, desc_id);
 		return 0;
 	}
 
