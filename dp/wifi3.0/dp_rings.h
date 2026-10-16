@@ -911,7 +911,8 @@ QDF_STATUS dp_init_ipa_rx_refill_buf_ring(struct dp_soc *soc);
  */
 void dp_deinit_ipa_rx_refill_buf_ring(struct dp_soc *soc);
 
-#ifdef WLAN_DP_LOAD_BALANCE_SUPPORT
+#if defined(WLAN_DP_LOAD_BALANCE_SUPPORT) || \
+	defined(WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY)
 /**
  * dp_soc_get_ext_grp_id_from_reo_num() - Get ext group id from reo number
  * @soc_handle: cdp soc handle
