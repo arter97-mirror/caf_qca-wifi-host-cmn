@@ -3786,6 +3786,14 @@ struct dp_soc {
 	/* lock to control access to soc TX descriptors */
 	qdf_spinlock_t flow_pool_array_lock;
 
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+	/*
+	 * Flow pool slots picked for a vdev, until the pool is created.
+	 * Protected by flow_pool_array_lock.
+	 */
+	unsigned long flow_pool_reserved;
+#endif
+
 	/* pause callback to pause TX queues as per flow control */
 	tx_pause_callback pause_cb;
 
