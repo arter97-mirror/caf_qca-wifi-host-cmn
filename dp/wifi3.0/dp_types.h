@@ -93,7 +93,15 @@ struct dp_tx_queue;
 
 #if defined(WLAN_MAX_PDEVS) && (WLAN_MAX_PDEVS == 1)
 #define WLAN_DP_RESET_MON_BUF_RING_FILTER
-#if defined(QCA_WIFI_QCA6750) || defined(QCA_WIFI_WCN6450)
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+/*
+ * Number of TX flow pools needed for the concurrent interfaces supported
+ * today.
+ * TODO: Increase this value if a platform supports more concurrent
+ * interfaces.
+ */
+#define MAX_TXDESC_POOLS 3
+#elif defined(QCA_WIFI_QCA6750) || defined(QCA_WIFI_WCN6450)
 #define MAX_TXDESC_POOLS 4
 #else
 #define MAX_TXDESC_POOLS 6
