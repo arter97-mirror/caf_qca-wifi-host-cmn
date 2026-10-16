@@ -583,6 +583,17 @@ void dp_tx_flow_pool_unmap_handler(struct dp_pdev *pdev, uint8_t flow_id,
 	uint8_t flow_type, uint8_t flow_pool_id);
 
 /**
+ * dp_tx_flow_pool_unmap_on_vdev_delete() - Unmap the flow pool of a vdev
+ *	that is being deleted
+ * @pdev: DP pdev handle
+ * @vdev: DP vdev being deleted
+ * @vdev_id: vdev ID
+ */
+void dp_tx_flow_pool_unmap_on_vdev_delete(struct dp_pdev *pdev,
+					  struct dp_vdev *vdev,
+					  uint8_t vdev_id);
+
+/**
  * dp_tx_get_desc_flow_pool() - get descriptor from flow pool
  * @pool: flow pool
  *
@@ -1300,6 +1311,12 @@ static inline QDF_STATUS dp_tx_flow_pool_map_handler(struct dp_pdev *pdev,
 
 static inline void dp_tx_flow_pool_unmap_handler(struct dp_pdev *pdev,
 	uint8_t flow_id, uint8_t flow_type, uint8_t flow_pool_id)
+{
+}
+
+static inline void
+dp_tx_flow_pool_unmap_on_vdev_delete(struct dp_pdev *pdev,
+				     struct dp_vdev *vdev, uint8_t vdev_id)
 {
 }
 

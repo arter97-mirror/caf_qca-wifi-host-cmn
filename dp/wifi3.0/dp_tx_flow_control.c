@@ -1841,6 +1841,28 @@ QDF_STATUS dp_txrx_register_pause_cb(struct cdp_soc_t *handle,
 	return QDF_STATUS_SUCCESS;
 }
 
+/**
+ * dp_tx_flow_pool_unmap_on_vdev_delete() - Unmap the flow pool of a vdev
+ *	that is being deleted
+ * @pdev: DP PDEV
+ * @vdev: DP vdev being deleted
+ * @vdev_id: vdev ID
+ *
+ * Unmap the flow pool recorded in the vdev. A vdev that never mapped a
+ * flow pool, such as a NAN discovery or monitor vdev, is skipped so that
+ * the pool of another vdev is not unmapped.
+ */
+void dp_tx_flow_pool_unmap_on_vdev_delete(struct dp_pdev *pdev,
+					  struct dp_vdev *vdev,
+					  uint8_t vdev_id)
+{
+	if (!vdev->pool)
+		return;
+
+	dp_tx_flow_pool_unmap_handler(pdev, vdev_id, FLOW_TYPE_VDEV,
+				      vdev->pool->flow_pool_id);
+}
+
 QDF_STATUS dp_tx_flow_pool_map(struct cdp_soc_t *handle, uint8_t pdev_id,
 			       uint8_t vdev_id)
 {
