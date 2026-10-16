@@ -10400,6 +10400,10 @@ dp_rx_peer_metadata_ver_update(struct dp_soc *soc, uint8_t peer_md_ver)
 		soc->htt_peer_id_m = HTT_RX_PEER_META_DATA_V0_PEER_ID_M;
 		soc->htt_vdev_id_s = HTT_RX_PEER_META_DATA_V0_VDEV_ID_S;
 		soc->htt_vdev_id_m = HTT_RX_PEER_META_DATA_V0_VDEV_ID_M;
+		soc->htt_opt_dp_ctrl_refill_s =
+				HTT_RX_PEER_META_DATA_V1A_QDATA_REFILL_S;
+		soc->htt_opt_dp_ctrl_refill_m =
+				HTT_RX_PEER_META_DATA_V1A_QDATA_REFILL_M;
 		break;
 	case 1: /* htt_rx_peer_metadata_v1 */
 		soc->htt_peer_id_s = HTT_RX_PEER_META_DATA_V1_PEER_ID_S;
