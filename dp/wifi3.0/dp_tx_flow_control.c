@@ -1539,8 +1539,13 @@ QDF_STATUS dp_tx_flow_pool_map_handler(struct dp_pdev *pdev, uint8_t flow_id,
 	 * check if need reuse other's tx desc pool ?
 	 * return true if reuse, otherwise create new.
 	 */
-	if (soc->arch_ops.dp_mlo_tx_pool_map(soc, flow_id, DP_MOD_ID_MLO_DEV))
+	if (soc->arch_ops.dp_mlo_tx_pool_map(soc, flow_id, DP_MOD_ID_MLO_DEV)) {
+		/* MLO pool sharing: also share TX page pool */
+		if (type == FLOW_TYPE_VDEV)
+			dp_tx_page_pool_vdev_attach(pdev, flow_id,
+						    flow_pool_size);
 		return QDF_STATUS_SUCCESS;
+	}
 
 	pool = dp_tx_create_flow_pool(soc, flow_pool_id,
 			flow_pool_size);
@@ -1599,13 +1604,15 @@ void dp_tx_flow_pool_unmap_handler(struct dp_pdev *pdev, uint8_t flow_id,
 
 	if (soc->arch_ops.dp_mlo_tx_pool_unmap(soc, flow_id,
 					       &new_flow_id,
-					       DP_MOD_ID_MLO_DEV))
+					       DP_MOD_ID_MLO_DEV)) {
+		/* The pool is still in use, release only the page pool */
+		if (type == FLOW_TYPE_VDEV)
+			dp_tx_page_pool_vdev_detach(pdev, flow_id);
 		return;
-
-	if (new_flow_id < MAX_TXDESC_POOLS) {
-		flow_pool_id = new_flow_id;
-		flow_id = new_flow_id;
 	}
+
+	if (new_flow_id < MAX_TXDESC_POOLS)
+		flow_pool_id = new_flow_id;
 
 	pool = &soc->tx_desc[flow_pool_id];
 	dp_info("pool status: %d", pool->status);
