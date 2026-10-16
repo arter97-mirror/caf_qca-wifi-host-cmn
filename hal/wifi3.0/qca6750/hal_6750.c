@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -1907,6 +1907,21 @@ static inline uint8_t hal_get_first_wow_wakeup_packet_6750(uint8_t *buf)
 }
 #endif
 
+/**
+ * hal_srng_dst_get_num_avail_words_6750() - Get num available words
+ * @hal_ring_hdl: HAL ring handle
+ *
+ * Return: num available words
+ */
+static inline uint16_t
+hal_srng_dst_get_num_avail_words_6750(hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint32_t ring_status = SRNG_DST_REG_READ(srng, STATUS);
+
+	return SRNG_MS(SRNG_DST_HW_FLD(STATUS, NUM_AVAIL_WORDS), ring_status);
+}
+
 static void hal_hw_txrx_ops_attach_qca6750(struct hal_soc *hal_soc)
 {
 	/* init and setup */
@@ -1916,6 +1931,8 @@ static void hal_hw_txrx_ops_attach_qca6750(struct hal_soc *hal_soc)
 	hal_soc->ops->hal_reo_setup = hal_reo_setup_generic_li;
 	hal_soc->ops->hal_get_window_address = hal_get_window_address_6750;
 	hal_soc->ops->hal_reo_set_err_dst_remap = hal_reo_set_err_dst_remap_6750;
+	hal_soc->ops->hal_srng_dst_get_num_avail_words =
+					hal_srng_dst_get_num_avail_words_6750;
 
 	/* tx */
 	hal_soc->ops->hal_tx_desc_set_dscp_tid_table_id =
