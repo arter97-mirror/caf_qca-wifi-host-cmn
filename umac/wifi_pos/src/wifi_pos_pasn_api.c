@@ -714,6 +714,9 @@ QDF_STATUS wifi_pos_handle_ranging_peer_delete(struct wlan_objmgr_psoc *psoc,
 			wifi_pos_clear_peer_from_secure_list(
 					vdev, &req[i].peer_mac);
 
+			if (QDF_IS_STATUS_SUCCESS(status))
+				wifi_pos_update_pasn_peer_count(vdev, false);
+
 			wlan_objmgr_peer_release_ref(peer,
 						     WLAN_WIFI_POS_CORE_ID);
 			continue;
