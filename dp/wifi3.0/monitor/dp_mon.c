@@ -5929,6 +5929,37 @@ dp_init_mon_chan_band(struct dp_mon_pdev *mon_pdev)
 }
 #endif
 
+/**
+ * dp_mon_rx_buffers_alloc_at_init() - Attach status ring buffers at pdev init
+ * @pdev: DP pdev handle
+ * @mon_ops: monitor ops table
+ *
+ * Where the buffer attach is deferred, nothing is done here and the use case
+ * handler attaches the buffers when the first use case is enabled.
+ * Otherwise the buffers are attached now.
+ *
+ * Return: QDF_STATUS
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static QDF_STATUS
+dp_mon_rx_buffers_alloc_at_init(struct dp_pdev *pdev,
+				struct dp_mon_ops *mon_ops)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS
+dp_mon_rx_buffers_alloc_at_init(struct dp_pdev *pdev,
+				struct dp_mon_ops *mon_ops)
+{
+	if (mon_ops->rx_mon_buffers_alloc)
+		return mon_ops->rx_mon_buffers_alloc(pdev) ?
+			QDF_STATUS_E_FAILURE : QDF_STATUS_SUCCESS;
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
 QDF_STATUS dp_mon_pdev_init(struct dp_pdev *pdev)
 {
 	struct dp_mon_pdev *mon_pdev;
@@ -6005,11 +6036,9 @@ QDF_STATUS dp_mon_pdev_init(struct dp_pdev *pdev)
 		mon_ops->rx_mon_desc_pool_init(pdev);
 
 	/* allocate buffers and replenish the monitor RxDMA ring */
-	if (mon_ops->rx_mon_buffers_alloc) {
-		if (mon_ops->rx_mon_buffers_alloc(pdev)) {
-			dp_mon_err("%pK: rx mon buffers alloc failed", pdev);
-			goto fail5;
-		}
+	if (dp_mon_rx_buffers_alloc_at_init(pdev, mon_ops)) {
+		dp_mon_err("%pK: rx mon buffers alloc failed", pdev);
+		goto fail5;
 	}
 
 	/* attach monitor function */
