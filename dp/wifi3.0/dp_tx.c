@@ -11385,6 +11385,47 @@ static QDF_STATUS dp_tx_tso_cmn_desc_pool_init(struct dp_soc *soc,
 	return QDF_STATUS_SUCCESS;
 }
 
+#if defined(WLAN_FEATURE_DP_MEM_OPT) && defined(DP_FEATURE_TX_PAGE_POOL)
+/* Max number of descriptors in a tx_ext_desc pool when TX page pool is on */
+#define DP_TX_EXT_DESC_POOL_MAX_NUM 1024U
+
+/**
+ * dp_tx_ext_desc_pool_size_capped() - Return tx_ext_desc pool size, capped at
+ *                                     DP_TX_EXT_DESC_POOL_MAX_NUM when TX
+ *                                     page pool is enabled.
+ * @soc: DP SOC handle
+ * @num_ext_desc: uncapped descriptor count from wlan_cfg
+ *
+ * Cap the extension/TSO descriptor pools when TX page pool is enabled.
+ * Otherwise return the configured value.
+ *
+ * Return: tx_ext_desc pool size
+ */
+static uint32_t
+dp_tx_ext_desc_pool_size_capped(struct dp_soc *soc, uint32_t num_ext_desc)
+{
+	if (wlan_cfg_get_dp_tx_page_pool_enabled(soc->wlan_cfg_ctx))
+		return qdf_min(num_ext_desc, DP_TX_EXT_DESC_POOL_MAX_NUM);
+
+	return num_ext_desc;
+}
+#else
+static uint32_t
+dp_tx_ext_desc_pool_size_capped(struct dp_soc *soc, uint32_t num_ext_desc)
+{
+	return num_ext_desc;
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT && DP_FEATURE_TX_PAGE_POOL */
+
+static uint32_t dp_tx_get_num_ext_desc_capped(struct dp_soc *soc)
+{
+	uint32_t num_ext_desc;
+
+	num_ext_desc = wlan_cfg_get_num_tx_ext_desc(soc->wlan_cfg_ctx);
+
+	return dp_tx_ext_desc_pool_size_capped(soc, num_ext_desc);
+}
+
 #ifndef WLAN_SOFTUMAC_SUPPORT
 QDF_STATUS dp_soc_tx_desc_sw_pools_alloc(struct dp_soc *soc)
 {
@@ -11398,7 +11439,7 @@ QDF_STATUS dp_soc_tx_desc_sw_pools_alloc(struct dp_soc *soc)
 	num_pool = wlan_cfg_get_num_tx_desc_pool(soc->wlan_cfg_ctx);
 	num_ext_pool = dp_get_ext_tx_desc_pool_num(soc);
 	num_spcl_desc = wlan_cfg_get_num_tx_spl_desc(soc->wlan_cfg_ctx);
-	num_ext_desc = wlan_cfg_get_num_tx_ext_desc(soc->wlan_cfg_ctx);
+	num_ext_desc = dp_tx_get_num_ext_desc_capped(soc);
 
 	dp_info("Tx Desc Alloc num_pool: %d ", num_pool);
 
@@ -11447,7 +11488,7 @@ QDF_STATUS dp_soc_tx_desc_sw_pools_init(struct dp_soc *soc)
 	num_pool = wlan_cfg_get_num_tx_desc_pool(soc->wlan_cfg_ctx);
 	num_ext_pool = dp_get_ext_tx_desc_pool_num(soc);
 	num_spcl_desc = wlan_cfg_get_num_tx_spl_desc(soc->wlan_cfg_ctx);
-	num_ext_desc = wlan_cfg_get_num_tx_ext_desc(soc->wlan_cfg_ctx);
+	num_ext_desc = dp_tx_get_num_ext_desc_capped(soc);
 
 	if (dp_tx_init_static_pools(soc, num_pool))
 		goto fail1;
@@ -11544,7 +11585,7 @@ QDF_STATUS dp_tso_soc_attach(struct cdp_soc_t *txrx_soc)
 	uint32_t num_ext_desc;
 
 	num_ext_desc_pool = dp_get_ext_tx_desc_pool_num(soc);
-	num_ext_desc = wlan_cfg_get_num_tx_ext_desc(soc->wlan_cfg_ctx);
+	num_ext_desc = dp_tx_get_num_ext_desc_capped(soc);
 
 	if (dp_tx_tso_cmn_desc_pool_alloc(soc, num_ext_desc_pool, num_ext_desc))
 		return QDF_STATUS_E_FAILURE;
