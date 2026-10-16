@@ -1008,6 +1008,85 @@ void dp_mon_status_ring_uc_handle(struct dp_pdev *pdev,
 }
 #endif /* WLAN_FEATURE_DP_MEM_OPT */
 
+/**
+ * dp_rx_pdev_mon_status_buffers_free_deferred() - Deferred-free timer
+ *                                                 callback for
+ *                                                 MONITOR_STATUS_RING
+ * @arg: struct dp_pdev pointer
+ *
+ * Fires MON_STATUS_RING_FREE_DELAY_MS after the last use case disabled
+ * (and was not re-enabled before the timer fired). For every mac_id on this
+ * pdev, sets the ring HP to TP so the ring reads as empty, frees all
+ * remaining buffers and returns their descriptors to the pool freelist, so a
+ * later re-enable can attach a full fresh set.
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static void dp_rx_pdev_mon_status_buffers_free_deferred(void *arg)
+{
+	struct dp_pdev *pdev = (struct dp_pdev *)arg;
+	struct dp_soc *soc = pdev->soc;
+	int mac_id, mac_for_pdev;
+
+	/* Stop the reap/drop loops from using the ring before it is emptied */
+	pdev->monitor_pdev->status_bufs_attached = false;
+
+	for (mac_id = 0;
+	     mac_id < soc->wlan_cfg_ctx->num_rxdma_status_rings_per_pdev;
+	     mac_id++) {
+		struct dp_mon_mac *mon_mac;
+		void *srng;
+
+		mac_for_pdev = dp_get_lmac_id_for_pdev_id(soc, mac_id,
+							  pdev->pdev_id);
+		mon_mac = dp_get_mon_mac(pdev, mac_for_pdev);
+		srng = soc->rxdma_mon_status_ring[mac_for_pdev].hal_srng;
+
+		qdf_spin_lock_bh(&mon_mac->mon_lock);
+		hal_srng_access_start(soc->hal_soc, srng);
+		hal_srng_src_set_hp_to_tp(soc->hal_soc, srng);
+		hal_srng_access_end(soc->hal_soc, srng);
+		dp_rx_pdev_mon_status_buffers_free(pdev, mac_for_pdev);
+		dp_rx_pdev_mon_status_descs_release(pdev, mac_for_pdev);
+		qdf_spin_unlock_bh(&mon_mac->mon_lock);
+	}
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
+/**
+ * dp_mon_status_ring_timer_init_1_0() - Create the status ring deferred-free
+ *					 timer
+ * @pdev: DP pdev handle
+ *
+ * Called when the monitor pdev is initialized, so that the timer lives as
+ * long as the status ring buffers.
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+void dp_mon_status_ring_timer_init_1_0(struct dp_pdev *pdev)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+
+	qdf_timer_init(pdev->soc->osdev, &mon_pdev->status_ring_free_timer,
+		       dp_rx_pdev_mon_status_buffers_free_deferred,
+		       (void *)pdev, QDF_TIMER_TYPE_WAKE_APPS);
+}
+
+void dp_mon_status_ring_timer_deinit_1_0(struct dp_pdev *pdev)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+
+	qdf_timer_sync_cancel(&mon_pdev->status_ring_free_timer);
+	qdf_timer_free(&mon_pdev->status_ring_free_timer);
+}
+#else
+void dp_mon_status_ring_timer_init_1_0(struct dp_pdev *pdev)
+{
+}
+
+void dp_mon_status_ring_timer_deinit_1_0(struct dp_pdev *pdev)
+{
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
 #if defined(WLAN_CFR_ENABLE) && defined(WLAN_ENH_CFR_ENABLE)
 /*
  * dp_cfr_filter_1_0() -  Configure HOST RX monitor status ring for CFR

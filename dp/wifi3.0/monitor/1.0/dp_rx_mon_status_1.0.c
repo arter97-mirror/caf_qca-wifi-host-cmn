@@ -660,6 +660,8 @@ dp_rx_mon_status_srng_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 
 	qdf_assert(hal_soc);
 
+	/* Same lock order as the status ring deferred free: mon_lock, srng */
+	qdf_spin_lock_bh(&mon_mac->mon_lock);
 	if (qdf_unlikely(dp_srng_access_start(int_ctx, soc, mon_status_srng)))
 		goto done;
 
@@ -839,6 +841,7 @@ buf_replenish:
 done:
 
 	dp_srng_access_end(int_ctx, soc, mon_status_srng);
+	qdf_spin_unlock_bh(&mon_mac->mon_lock);
 
 	return work_done;
 

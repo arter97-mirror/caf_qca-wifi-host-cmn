@@ -202,6 +202,20 @@ void dp_mon_status_ring_uc_handle(struct dp_pdev *pdev,
 				  enum dp_mon_status_uc uc_id,
 				  bool is_enable);
 
+/**
+ * dp_mon_status_ring_timer_init_1_0() - Create the MONITOR_STATUS_RING
+ *                                       deferred-free timer
+ * @pdev: DP pdev handle
+ */
+void dp_mon_status_ring_timer_init_1_0(struct dp_pdev *pdev);
+
+/**
+ * dp_mon_status_ring_timer_deinit_1_0() - Destroy the MONITOR_STATUS_RING
+ *                                         deferred-free timer
+ * @pdev: DP pdev handle
+ */
+void dp_mon_status_ring_timer_deinit_1_0(struct dp_pdev *pdev);
+
 #ifdef QCA_MAC_FILTER_FW_SUPPORT
 /**
  * dp_mon_mac_filter_set() - Setup rx monitor mac filter feature

@@ -38,6 +38,7 @@
 #include "dp_ratetable.h"
 #endif
 #include "dp_mon_1.0.h"
+#include "dp_mon_filter_1.0.h"
 #ifdef WLAN_FEATURE_LOCAL_PKT_CAPTURE
 #include "dp_mon_2.0.h"
 #include "dp_mon_filter_2.0.h"
@@ -5981,6 +5982,8 @@ QDF_STATUS dp_mon_pdev_init(struct dp_pdev *pdev)
 	if (mon_ops->mon_rx_pdev_tlv_logger_init)
 		mon_ops->mon_rx_pdev_tlv_logger_init(pdev);
 
+	dp_mon_status_ring_timer_init_1_0(pdev);
+
 	mon_pdev->is_dp_mon_pdev_initialized = true;
 	dp_mon_set_local_pkt_capture_running(mon_pdev, false);
 	dp_ch_band_lmac_id_mapping_init(pdev);
@@ -6031,6 +6034,8 @@ QDF_STATUS dp_mon_pdev_deinit(struct dp_pdev *pdev)
 
 	/* detach monitor function */
 	dp_monitor_tx_ppdu_stats_detach(pdev);
+
+	dp_mon_status_ring_timer_deinit_1_0(pdev);
 
 	if (mon_ops->rx_mon_buffers_free)
 		mon_ops->rx_mon_buffers_free(pdev);
