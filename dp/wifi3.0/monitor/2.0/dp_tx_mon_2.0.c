@@ -892,11 +892,14 @@ dp_config_enh_tx_monitor_2_0(struct dp_pdev *pdev, uint8_t val, uint8_t mac_id)
 	struct dp_mon_soc *mon_soc = soc->monitor_soc;
 	struct dp_mon_soc_be *mon_soc_be =
 		dp_get_be_mon_soc_from_dp_mon_soc(mon_soc);
+	struct dp_mon_mac *mon_mac = dp_get_mon_mac(pdev, mac_id);
 	uint16_t num_of_buffers;
 	QDF_STATUS status;
 
 	soc_cfg_ctx = soc->wlan_cfg_ctx;
 	num_of_buffers = wlan_cfg_get_dp_soc_tx_mon_buf_ring_size(soc_cfg_ctx);
+
+	qdf_spin_lock_bh(&mon_mac->mon_lock);
 
 	switch (val) {
 	case TX_MON_BE_DISABLE:
@@ -904,6 +907,9 @@ dp_config_enh_tx_monitor_2_0(struct dp_pdev *pdev, uint8_t val, uint8_t mac_id)
 		tx_mon_be->mode = TX_MON_BE_DISABLE;
 		mon_pdev_be->tx_mon_mode = 0;
 		mon_pdev_be->tx_mon_filter_length = DMA_LENGTH_64B;
+		dp_tx_mon_buf_ring_uc_handle(soc, mon_soc_be,
+					     DP_TX_MON_UC_ENH_TX_CAPTURE,
+					     false);
 		break;
 	}
 	case TX_MON_BE_PKT_CAP_CUSTOM:
@@ -911,10 +917,14 @@ dp_config_enh_tx_monitor_2_0(struct dp_pdev *pdev, uint8_t val, uint8_t mac_id)
 	{
 		mon_soc_be->tx_mon_ring_fill_level = 0;
 
+		dp_tx_mon_buf_ring_uc_handle(soc, mon_soc_be,
+					     DP_TX_MON_UC_ENH_TX_CAPTURE,
+					     true);
 		status = dp_vdev_set_monitor_mode_buf_rings_tx_2_0(pdev,
 								   num_of_buffers);
 		if (status != QDF_STATUS_SUCCESS) {
 			dp_mon_err("Tx monitor buffer allocation failed");
+			qdf_spin_unlock_bh(&mon_mac->mon_lock);
 			return status;
 		}
 		qdf_mem_zero(&tx_mon_be->stats,
@@ -929,10 +939,14 @@ dp_config_enh_tx_monitor_2_0(struct dp_pdev *pdev, uint8_t val, uint8_t mac_id)
 	case TX_MON_BE_PEER_FILTER:
 	{
 		mon_soc_be->tx_mon_ring_fill_level = 0;
+		dp_tx_mon_buf_ring_uc_handle(soc, mon_soc_be,
+					     DP_TX_MON_UC_ENH_TX_CAPTURE,
+					     true);
 		status =
 		dp_vdev_set_monitor_mode_buf_rings_tx_2_0(pdev, num_of_buffers);
 		if (status != QDF_STATUS_SUCCESS) {
 			dp_mon_err("Tx monitor buffer allocation failed");
+			qdf_spin_unlock_bh(&mon_mac->mon_lock);
 			return status;
 		}
 		tx_mon_be->mode = TX_MON_BE_PEER_FILTER;
@@ -942,6 +956,7 @@ dp_config_enh_tx_monitor_2_0(struct dp_pdev *pdev, uint8_t val, uint8_t mac_id)
 	}
 	default:
 	{
+		qdf_spin_unlock_bh(&mon_mac->mon_lock);
 		return QDF_STATUS_E_INVAL;
 	}
 	}
@@ -957,6 +972,7 @@ dp_config_enh_tx_monitor_2_0(struct dp_pdev *pdev, uint8_t val, uint8_t mac_id)
 
 	dp_mon_filter_setup_tx_mon_mode(pdev);
 	dp_tx_mon_filter_update(pdev);
+	qdf_spin_unlock_bh(&mon_mac->mon_lock);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -1805,26 +1821,40 @@ dp_config_enh_tx_core_monitor_2_0(struct dp_pdev *pdev,
 	struct dp_pdev_tx_monitor_be *tx_mon_be =
 			dp_mon_pdev_get_tx_mon(mon_pdev_be, mac_id);
 	struct dp_soc *soc = pdev->soc;
+	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+	struct dp_mon_soc_be *mon_soc_be =
+		dp_get_be_mon_soc_from_dp_mon_soc(mon_soc);
+	struct dp_mon_mac *mon_mac = dp_get_mon_mac(pdev, mac_id);
 	uint16_t num_of_buffers;
 	QDF_STATUS status;
 
 	soc_cfg_ctx = soc->wlan_cfg_ctx;
+
+	qdf_spin_lock_bh(&mon_mac->mon_lock);
+
 	switch (val) {
 	case TX_MON_BE_FRM_WRK_DISABLE:
 	{
 		tx_mon_be->mode = val;
 		mon_pdev_be->tx_mon_mode = 0;
 		mon_pdev_be->tx_mon_filter_length = DMA_LENGTH_64B;
+		dp_tx_mon_buf_ring_uc_handle(soc, mon_soc_be,
+					     DP_TX_MON_UC_ENH_TX_CAPTURE,
+					     false);
 		break;
 	}
 	case TX_MON_BE_FRM_WRK_FULL_CAPTURE:
 	{
 		mon_soc_be->tx_mon_ring_fill_level = 0;
 		num_of_buffers = wlan_cfg_get_dp_soc_tx_mon_buf_ring_size(soc_cfg_ctx);
+		dp_tx_mon_buf_ring_uc_handle(soc, mon_soc_be,
+					     DP_TX_MON_UC_ENH_TX_CAPTURE,
+					     true);
 		status = dp_vdev_set_monitor_mode_buf_rings_tx_2_0(pdev,
 								   num_of_buffers);
 		if (status != QDF_STATUS_SUCCESS) {
 			dp_mon_err("Tx monitor buffer allocation failed");
+			qdf_spin_unlock_bh(&mon_mac->mon_lock);
 			return status;
 		}
 		tx_mon_be->mode = val;
@@ -1839,10 +1869,14 @@ dp_config_enh_tx_core_monitor_2_0(struct dp_pdev *pdev,
 	{
 		mon_soc_be->tx_mon_ring_fill_level =
 						DP_MON_RING_FILL_LEVEL_DEFAULT;
+		dp_tx_mon_buf_ring_uc_handle(soc, mon_soc_be,
+					     DP_TX_MON_UC_ENH_TX_CAPTURE,
+					     true);
 		status = dp_vdev_set_monitor_mode_buf_rings_tx_2_0(pdev,
 								   DP_MON_RING_FILL_LEVEL_DEFAULT);
 		if (status != QDF_STATUS_SUCCESS) {
 			dp_mon_err("Tx monitor buffer allocation failed");
+			qdf_spin_unlock_bh(&mon_mac->mon_lock);
 			return status;
 		}
 		tx_mon_be->mode = val;
@@ -1852,6 +1886,7 @@ dp_config_enh_tx_core_monitor_2_0(struct dp_pdev *pdev,
 	}
 	default:
 	{
+		qdf_spin_unlock_bh(&mon_mac->mon_lock);
 		return QDF_STATUS_E_INVAL;
 	}
 	}
@@ -1863,6 +1898,7 @@ dp_config_enh_tx_core_monitor_2_0(struct dp_pdev *pdev,
 	/* send HTT msg to configure TLV based on mode */
 	dp_mon_filter_setup_tx_mon_mode(pdev);
 	dp_tx_mon_filter_update(pdev);
+	qdf_spin_unlock_bh(&mon_mac->mon_lock);
 
 	return QDF_STATUS_SUCCESS;
 }
