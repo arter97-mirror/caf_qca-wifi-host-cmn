@@ -1887,12 +1887,24 @@ void dp_tx_flow_pool_unmap(struct cdp_soc_t *handle, uint8_t pdev_id,
 	struct dp_soc *soc = cdp_soc_t_to_dp_soc(handle);
 	struct dp_pdev *pdev =
 		dp_get_pdev_from_soc_pdev_id_wifi3(soc, pdev_id);
+	struct dp_vdev *vdev;
 
 	if (!pdev) {
 		dp_err("pdev is NULL");
 		return;
 	}
 
-	return dp_tx_flow_pool_unmap_handler(pdev, vdev_id,
-					     FLOW_TYPE_VDEV, vdev_id);
+	vdev = dp_vdev_get_ref_by_id(soc, vdev_id, DP_MOD_ID_CDP);
+	if (!vdev)
+		return;
+
+	if (vdev->pool)
+		dp_tx_flow_pool_unmap_handler(pdev, vdev_id, FLOW_TYPE_VDEV,
+					      vdev->pool->flow_pool_id);
+
+	/*
+	 * Release the vdev reference last. The unmap handler clears
+	 * vdev->pool, so the vdev delete path does not unmap the pool again.
+	 */
+	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
 }
