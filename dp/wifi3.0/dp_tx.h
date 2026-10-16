@@ -256,6 +256,8 @@ struct dp_tx_queue {
  * @custom_flow_sel: custom flow selection
  * @orig_nbuf: Original nbuf
  * @is_intrabss: true if packet is an intrabss forwarded page-pool buffer
+ * @is_bank_id_override_valid: is bank_id_override valid or not
+ * @bank_id_override: bank id override
  *
  * This structure holds the complete MSDU information needed to program the
  * Hardware TCL and MSDU extension descriptors for different frame types
@@ -314,6 +316,10 @@ struct dp_tx_msdu_info_s {
 #ifdef DP_FEATURE_TX_PAGE_POOL
 	qdf_nbuf_t orig_nbuf;
 	bool is_intrabss;
+#endif
+#ifdef DRIVER_PASSTHRU_MODE
+	bool is_bank_id_override_valid;
+	uint8_t bank_id_override;
 #endif
 };
 
