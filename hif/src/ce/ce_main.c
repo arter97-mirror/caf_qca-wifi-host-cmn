@@ -6470,4 +6470,35 @@ QDF_STATUS hif_wt_rx_requeue(struct hif_opaque_softc *hif_ctx,
 	return ce_recv_buf_enqueue(scn->wt_rx_ce, transfer_ctx, dma_addr);
 }
 
+void hif_wifi_transport_print_ring_stats(struct hif_opaque_softc *hif_ctx)
+{
+	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
+	struct CE_state *tx_ce, *rx_ce;
+	uint32_t hp, tp;
+
+	tx_ce = (struct CE_state *)scn->wt_tx_ce;
+	rx_ce = (struct CE_state *)scn->wt_rx_ce;
+
+	if (tx_ce && tx_ce->src_ring && tx_ce->src_ring->srng_ctx) {
+		hal_get_sw_hptp(scn->hal_soc, tx_ce->src_ring->srng_ctx,
+				&tp, &hp);
+		hif_info("CE%u TX src ring: hp=0x%x tp=0x%x",
+			 tx_ce->id, hp, tp);
+	}
+
+	if (rx_ce && rx_ce->dest_ring && rx_ce->dest_ring->srng_ctx) {
+		hal_get_sw_hptp(scn->hal_soc, rx_ce->dest_ring->srng_ctx,
+				&tp, &hp);
+		hif_info("CE%u RX dest ring: hp=0x%x tp=0x%x",
+			 rx_ce->id, hp, tp);
+	}
+
+	if (rx_ce && rx_ce->status_ring && rx_ce->status_ring->srng_ctx) {
+		hal_get_sw_hptp(scn->hal_soc, rx_ce->status_ring->srng_ctx,
+				&tp, &hp);
+		hif_info("CE%u RX status ring: hp=0x%x tp=0x%x",
+			 rx_ce->id, hp, tp);
+	}
+}
+
 #endif
