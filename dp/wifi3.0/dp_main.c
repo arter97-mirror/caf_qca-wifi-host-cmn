@@ -17213,6 +17213,19 @@ void dp_destroy_direct_link_refill_ring(struct cdp_soc_t *soc_hdl,
 #endif
 
 #if defined(FEATURE_WIFI_TRANSPORT)
+void dp_direct_link_refill_ring_print_stats(struct cdp_soc_t *soc_hdl,
+					    struct dp_srng *srng)
+{
+	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
+	uint32_t hp, tp;
+
+	if (!soc || !srng || !srng->hal_srng)
+		return;
+
+	hal_get_sw_hptp(soc->hal_soc, srng->hal_srng, &tp, &hp);
+	dp_info("Refill ring: hp=0x%x tp=0x%x", hp, tp);
+}
+
 QDF_STATUS dp_replenish_direct_link_refill_ring(struct cdp_soc_t *soc_hdl,
 						struct dp_srng *srng,
 						qdf_dma_addr_t paddr,
