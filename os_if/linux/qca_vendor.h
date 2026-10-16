@@ -458,6 +458,15 @@
  *      information indicating the reason that triggered this detection. The
  *      attributes for this command are defined in
  *      enum qca_wlan_vendor_attr_hang.
+ *
+ *      When invoked as a command, this subcommand allows userspace to trigger a
+ *      Wi-Fi subsystem restart (SSR). When the restart begins, the driver sends
+ *      %QCA_NL80211_VENDOR_SUBCMD_HANG as an event with
+ *      %QCA_WLAN_HANG_USERSPACE_TRIGGERED_SSR through
+ *      %QCA_WLAN_VENDOR_ATTR_HANG_REASON to indicate that the restart was
+ *      initiated by userspace. Also, when the restart completes, the driver
+ *      shall send %QCA_NL80211_VENDOR_SUBCMD_DRIVER_READY.
+ *
  * @QCA_NL80211_VENDOR_SUBCMD_SPECTRAL_SCAN_GET_CONFIG: Get the current values
  *     of spectral parameters used. The spectral scan parameters are specified
  *     by enum qca_wlan_vendor_attr_spectral_scan.
@@ -1812,6 +1821,8 @@ enum qca_wlan_vendor_hang_reason {
 	QCA_WLAN_HANG_FLUSH_LOGS = 35,
 	/* Host wakeup because of page fault */
 	QCA_WLAN_HANG_HOST_WAKEUP_REASON_PAGE_FAULT = 36,
+	/* Wi-Fi subsystem restart triggered by userspace */
+	QCA_WLAN_HANG_USERSPACE_TRIGGERED_SSR = 39,
 };
 
 /**
