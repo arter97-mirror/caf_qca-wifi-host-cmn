@@ -191,6 +191,17 @@ static inline void dp_mon_filter_reset_rx_pktlog_cbf_1_0(struct dp_pdev *pdev)
 
 QDF_STATUS dp_mon_filter_update_1_0(struct dp_pdev *pdev);
 
+/**
+ * dp_mon_status_ring_uc_handle() - Manage MONITOR_STATUS_RING use-case
+ *                                  bitmap transitions
+ * @pdev: DP pdev handle
+ * @uc_id: use-case bit number (enum dp_mon_status_uc)
+ * @is_enable: true to set uc_id, false to clear it
+ */
+void dp_mon_status_ring_uc_handle(struct dp_pdev *pdev,
+				  enum dp_mon_status_uc uc_id,
+				  bool is_enable);
+
 #ifdef QCA_MAC_FILTER_FW_SUPPORT
 /**
  * dp_mon_mac_filter_set() - Setup rx monitor mac filter feature

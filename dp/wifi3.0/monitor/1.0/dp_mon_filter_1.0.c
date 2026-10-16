@@ -953,6 +953,61 @@ void dp_mon_mac_filter_set(uint32_t *msg_word,
 }
 #endif
 
+/**
+ * dp_mon_status_ring_uc_handle() - Manage MONITOR_STATUS_RING use-case
+ *                                  bitmap transitions
+ * @pdev: DP pdev handle
+ * @uc_id: use-case bit number (enum dp_mon_status_uc)
+ * @is_enable: true to set uc_id, false to clear it
+ *
+ * Sets or clears bit uc_id in mon_status_uc_bmap. For the first use case,
+ * cancels any pending deferred-free timer and attaches buffers before the bit
+ * is set; if the attach fails the bit is not set, so that the next enable
+ * tries again. On the non-zero->0 transition (last use case), arms the
+ * bounded deferred-free timer instead of freeing immediately. Setting an
+ * already-set bit or clearing an already-clear bit is a safe no-op by
+ * construction.
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+void dp_mon_status_ring_uc_handle(struct dp_pdev *pdev,
+				  enum dp_mon_status_uc uc_id,
+				  bool is_enable)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+
+	if (!mon_pdev)
+		return;
+
+	if (is_enable) {
+		if (!mon_pdev->mon_status_uc_bmap) {
+			qdf_timer_sync_cancel(
+				&mon_pdev->status_ring_free_timer);
+			if (QDF_IS_STATUS_ERROR(
+					dp_rx_pdev_mon_buffers_alloc(pdev))) {
+				dp_mon_err("status ring buffers alloc failed");
+				return;
+			}
+			mon_pdev->status_bufs_attached = true;
+		}
+
+		qdf_atomic_set_bit(uc_id, &mon_pdev->mon_status_uc_bmap);
+	} else {
+		bool was_nonzero = (mon_pdev->mon_status_uc_bmap != 0);
+
+		qdf_atomic_clear_bit(uc_id, &mon_pdev->mon_status_uc_bmap);
+		if (was_nonzero && mon_pdev->mon_status_uc_bmap == 0)
+			qdf_timer_mod(&mon_pdev->status_ring_free_timer,
+				      MON_STATUS_RING_FREE_DELAY_MS);
+	}
+}
+#else
+void dp_mon_status_ring_uc_handle(struct dp_pdev *pdev,
+				  enum dp_mon_status_uc uc_id,
+				  bool is_enable)
+{
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
 #if defined(WLAN_CFR_ENABLE) && defined(WLAN_ENH_CFR_ENABLE)
 /*
  * dp_cfr_filter_1_0() -  Configure HOST RX monitor status ring for CFR
