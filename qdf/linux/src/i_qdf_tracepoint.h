@@ -803,14 +803,16 @@ bool __qdf_trace_wifi_transport_tx_submit_enabled(void)
  * @skb_len: Length of the skb payload copied into the TX buffer
  * @ttp: Time-to-play TSF from TX metadata
  * @flush: Non-zero if the caller requested an immediate CE0 flush
+ * @ip_id: IPv4 identification field; 0 for non-IPv4 packets
  *
  * Return: None
  */
 static inline
 void __qdf_trace_wifi_transport_tx_submit(uint16_t cookie, uint32_t skb_len,
-					  uint64_t ttp, uint32_t flush)
+					  uint64_t ttp, uint32_t flush,
+					  uint16_t ip_id)
 {
-	trace_wifi_transport_tx_submit(cookie, skb_len, ttp, flush);
+	trace_wifi_transport_tx_submit(cookie, skb_len, ttp, flush, ip_id);
 }
 
 /**
@@ -893,6 +895,31 @@ void __qdf_trace_wifi_transport_rx_indication(uint32_t num_bufs,
 					      uint32_t buf_len)
 {
 	trace_wifi_transport_rx_indication(num_bufs, buf_len);
+}
+
+/**
+ * __qdf_trace_wifi_transport_rx_pkt_enabled() - Check if
+ *  wifi_transport_rx_pkt tracepoint is enabled
+ *
+ * Return: True if the tracepoint is enabled else false
+ */
+static inline
+bool __qdf_trace_wifi_transport_rx_pkt_enabled(void)
+{
+	return trace_wifi_transport_rx_pkt_enabled();
+}
+
+/**
+ * __qdf_trace_wifi_transport_rx_pkt() - Trace per-packet WiFi transport RX
+ * @ip_id: IPv4 identification field; 0 for non-IPv4 packets
+ * @buf_len: Length of the received buffer
+ *
+ * Return: None
+ */
+static inline
+void __qdf_trace_wifi_transport_rx_pkt(uint16_t ip_id, uint32_t buf_len)
+{
+	trace_wifi_transport_rx_pkt(ip_id, buf_len);
 }
 #endif /* FEATURE_WIFI_TRANSPORT */
 #endif /* _I_QDF_TRACEPOINT_H */
