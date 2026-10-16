@@ -120,6 +120,30 @@ dp_tx_flow_pool_dump_threshold(struct dp_tx_desc_pool_s *pool)
 }
 
 /**
+ * dp_tx_pool_get_vdev_id() - Return the vdev ID to pass to pause_cb.
+ * @pool: flow pool
+ *
+ * The pool index (flow_pool_id) is not always the ID of the vdev that owns
+ * the pool, so the callbacks get the owner vdev ID where it is tracked
+ * separately.
+ *
+ * Return: vdev ID for pause/unpause callbacks
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static inline uint8_t
+dp_tx_pool_get_vdev_id(struct dp_tx_desc_pool_s *pool)
+{
+	return pool->owner_vdev_id;
+}
+#else
+static inline uint8_t
+dp_tx_pool_get_vdev_id(struct dp_tx_desc_pool_s *pool)
+{
+	return pool->flow_pool_id;
+}
+#endif
+
+/**
  * dp_tx_flow_ctrl_reset_subqueues() - Reset subqueues to original state
  * @soc: dp soc
  * @pool: flow pool
@@ -134,25 +158,25 @@ dp_tx_flow_ctrl_reset_subqueues(struct dp_soc *soc,
 {
 	switch (pool_status) {
 	case FLOW_POOL_ACTIVE_PAUSED:
-		soc->pause_cb(pool->flow_pool_id,
+		soc->pause_cb(dp_tx_pool_get_vdev_id(pool),
 			      WLAN_NETIF_PRIORITY_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_PRI);
 		fallthrough;
 
 	case FLOW_POOL_VO_PAUSED:
-		soc->pause_cb(pool->flow_pool_id,
+		soc->pause_cb(dp_tx_pool_get_vdev_id(pool),
 			      WLAN_NETIF_VO_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_VO);
 		fallthrough;
 
 	case FLOW_POOL_VI_PAUSED:
-		soc->pause_cb(pool->flow_pool_id,
+		soc->pause_cb(dp_tx_pool_get_vdev_id(pool),
 			      WLAN_NETIF_VI_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_VI);
 		fallthrough;
 
 	case FLOW_POOL_BE_BK_PAUSED:
-		soc->pause_cb(pool->flow_pool_id,
+		soc->pause_cb(dp_tx_pool_get_vdev_id(pool),
 			      WLAN_NETIF_BE_BK_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_BE_BK);
 		fallthrough;
@@ -1439,6 +1463,32 @@ dp_tx_page_pool_destroy_work_deinit(struct dp_soc *soc)
 #endif /* DP_FEATURE_TX_PAGE_POOL */
 
 /**
+ * dp_tx_pool_set_vdev_owner() - Record the vdev that owns this pool.
+ * @pool: flow pool
+ * @vdev_id: owning vdev ID
+ *
+ * Where the pool index (flow_pool_id) is not the vdev ID, the owner is kept
+ * in owner_vdev_id. Otherwise flow_pool_id is set to the vdev ID.
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static inline void
+dp_tx_pool_set_vdev_owner(struct dp_tx_desc_pool_s *pool, uint8_t vdev_id)
+{
+	/*
+	 * flow_pool_id already holds the array index (set by
+	 * dp_tx_create_flow_pool); record the vdev ownership separately.
+	 */
+	pool->owner_vdev_id = vdev_id;
+}
+#else
+static inline void
+dp_tx_pool_set_vdev_owner(struct dp_tx_desc_pool_s *pool, uint8_t vdev_id)
+{
+	pool->flow_pool_id = vdev_id;
+}
+#endif
+
+/**
  * dp_tx_flow_pool_vdev_map() - Map flow_pool with vdev
  * @pdev: Handle to struct dp_pdev
  * @pool: flow_pool
@@ -1468,7 +1518,7 @@ static void dp_tx_flow_pool_vdev_map(struct dp_pdev *pdev,
 	vdev->pool = pool;
 	qdf_spin_lock_bh(&pool->flow_pool_lock);
 	pool->pool_owner_ctx = soc;
-	pool->flow_pool_id = vdev_id;
+	dp_tx_pool_set_vdev_owner(pool, vdev_id);
 	if (is_ndp_bw_flow_ctrl) {
 		dp_tx_flow_pool_set_vdev_opmode(pool, vdev->opmode);
 		dp_tx_ndp_init_bw_thresholds(pool);
