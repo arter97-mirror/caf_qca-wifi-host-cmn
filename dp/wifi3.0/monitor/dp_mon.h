@@ -35,6 +35,31 @@
 #define MON_VDEV_TIMER_INIT 0x1
 #define MON_VDEV_TIMER_RUNNING 0x2
 
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+/*
+ * Bounded delay before MONITOR_STATUS_RING buffers are freed after the last
+ * use case disables (non-zero->0 bitmap transition).
+ */
+#define MON_STATUS_RING_FREE_DELAY_MS 60000
+
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
+/**
+ * enum dp_mon_status_uc - MONITOR_STATUS_RING use-case bit numbers
+ * @DP_MON_STATUS_UC_PKTCAPTURE: mcopy, local pkt capture, monitor mode
+ * @DP_MON_STATUS_UC_PKTLOG: pktlog full/lite, enhanced stats
+ * @DP_MON_STATUS_UC_CFR: pktlog-CBF path AND dp_cfr_filter_1_0 path
+ *
+ * Each value is a bit number in dp_mon_pdev::mon_status_uc_bmap, to be set and
+ * cleared with qdf_atomic_set_bit() and qdf_atomic_clear_bit(). Add new use
+ * cases here.
+ */
+enum dp_mon_status_uc {
+	DP_MON_STATUS_UC_PKTCAPTURE,
+	DP_MON_STATUS_UC_PKTLOG,
+	DP_MON_STATUS_UC_CFR,
+};
+
 /* Budget to reap monitor status ring */
 #define DP_MON_REAP_BUDGET 1024
 #define MON_BUF_MIN_ENTRIES 64
@@ -1133,6 +1158,24 @@ struct  dp_mon_pdev {
 
 	/* Flag to indicate monitor rings are initialized */
 	uint8_t pdev_mon_init;
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+	/*
+	 * Per-pdev MONITOR_STATUS_RING use-case bitmap, indexed by
+	 * enum dp_mon_status_uc.
+	 * Attach on 0->non-zero; arm deferred-free timer on non-zero->0;
+	 * cancel timer on 0->non-zero re-enable.
+	 */
+	unsigned long mon_status_uc_bmap;
+	/* Deferred full-free timer, armed on non-zero->0 bitmask transition */
+	qdf_timer_t status_ring_free_timer;
+	/*
+	 * True while buffers are attached to the status ring. Set after a
+	 * successful attach, cleared when the deferred free starts. The reap
+	 * and drop loops skip the ring while it is false, as they would
+	 * otherwise fill the empty ring behind the use case handler.
+	 */
+	bool status_bufs_attached;
+#endif
 #ifndef REMOVE_PKT_LOG
 	bool pkt_log_init;
 	struct pktlog_dev_t *pl_dev; /* Pktlog pdev */
