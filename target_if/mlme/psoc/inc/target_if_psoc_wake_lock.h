@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -37,8 +37,14 @@
  *  @delete_wakelock: wakelock for vdev delete
  *  @prevent_runtime_lock: run time lock
  *  @roam_sync_runtime_lock: roam sync runtime lock
+ *  @roam_auth_status_wakelock: wakelock to hold off APPS suspend during the
+ *				roam auth-status handshake with userspace
+ *  @roam_auth_status_runtime_lock: runtime PM lock for the roam auth-status
+ *				    handshake
  *  @is_link_up: flag to check link status
  *  @is_roam_lock_acquired: flag to check if roam lock is taken
+ *  @is_auth_status_lock_acquired: flag to check if roam auth-status lock
+ *				   is taken
  */
 struct psoc_mlme_wakelock {
 	qdf_wake_lock_t start_wakelock;
@@ -46,8 +52,11 @@ struct psoc_mlme_wakelock {
 	qdf_wake_lock_t delete_wakelock;
 	qdf_runtime_lock_t prevent_runtime_lock;
 	qdf_runtime_lock_t roam_sync_runtime_lock;
+	qdf_wake_lock_t roam_auth_status_wakelock;
+	qdf_runtime_lock_t roam_auth_status_runtime_lock;
 	bool is_link_up;
 	bool is_roam_lock_acquired;
+	bool is_auth_status_lock_acquired;
 };
 #endif
 
@@ -142,6 +151,31 @@ target_if_prevent_pm_during_roam(struct wlan_objmgr_psoc *psoc);
 void
 target_if_allow_pm_after_roam(struct wlan_objmgr_psoc *psoc);
 
+/**
+ * target_if_prevent_pm_during_auth_status() - hold a wakelock and prevent
+ * runtime PM for the duration of the roam auth-status handshake with
+ * userspace. Called when the roam auth-done notification is received from
+ * firmware. The lock is held until the auth-status ack is sent to firmware,
+ * the roam fails / is aborted, or the vdev is disconnected.
+ * @psoc: pointer to psoc
+ *
+ * Return: None
+ */
+void
+target_if_prevent_pm_during_auth_status(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * target_if_allow_pm_after_auth_status() - release the roam auth-status
+ * wakelock and allow runtime PM. Called when the auth-status ack is sent to
+ * firmware, on roam abort / auth fail / ho-failure, or when the vdev is
+ * disconnected while the handshake is still pending.
+ * @psoc: pointer to psoc
+ *
+ * Return: None
+ */
+void
+target_if_allow_pm_after_auth_status(struct wlan_objmgr_psoc *psoc);
+
 #else
 static inline void target_if_wake_lock_init(struct wlan_objmgr_psoc *psoc)
 {
@@ -183,6 +217,16 @@ target_if_prevent_pm_during_roam(struct wlan_objmgr_psoc *psoc)
 
 static inline void
 target_if_allow_pm_after_roam(struct wlan_objmgr_psoc *psoc)
+{
+}
+
+static inline void
+target_if_prevent_pm_during_auth_status(struct wlan_objmgr_psoc *psoc)
+{
+}
+
+static inline void
+target_if_allow_pm_after_auth_status(struct wlan_objmgr_psoc *psoc)
 {
 }
 #endif
