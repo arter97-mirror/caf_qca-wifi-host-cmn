@@ -909,8 +909,7 @@ static int wlan_logging_thread(void *Arg)
 		setup_flush_timer();
 		ret_wait_status =
 			wait_event_interruptible(gwlan_logging.wait_queue,
-				(!list_empty(&gwlan_logging.filled_list) ||
-				 qdf_atomic_test_bit(HOST_LOG_DRIVER_MSG,
+				(qdf_atomic_test_bit(HOST_LOG_DRIVER_MSG,
 						gwlan_logging.event_flag) ||
 				 qdf_atomic_test_bit(HOST_LOG_PER_PKT_STATS,
 						gwlan_logging.event_flag) ||
