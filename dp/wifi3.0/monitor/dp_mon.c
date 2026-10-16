@@ -1146,6 +1146,25 @@ dp_set_hybrid_pktlog_enable(struct dp_pdev *pdev,
 #endif
 
 #ifndef REMOVE_PKT_LOG
+/**
+ * dp_mon_hybrid_tx_uc_handle() - Update the hybrid pktlog use case of the
+ *                                tx_mon_buf_ring
+ * @soc: DP SOC handle
+ * @is_enable: true to set the use case, false to clear it
+ */
+#ifdef WLAN_FEATURE_LOCAL_PKT_CAPTURE
+static void dp_mon_hybrid_tx_uc_handle(struct dp_soc *soc, bool is_enable)
+{
+	dp_tx_mon_buf_ring_uc_handle(
+		soc, dp_get_be_mon_soc_from_dp_mon_soc(soc->monitor_soc),
+		DP_TX_MON_UC_HYBRID, is_enable);
+}
+#else
+static void dp_mon_hybrid_tx_uc_handle(struct dp_soc *soc, bool is_enable)
+{
+}
+#endif /* WLAN_FEATURE_LOCAL_PKT_CAPTURE */
+
 int dp_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 		        bool enable)
 {
@@ -1285,6 +1304,7 @@ int dp_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 		case WDI_EVENT_HYBRID_TX:
 			if (!dp_set_hybrid_pktlog_enable(pdev, mon_pdev, soc))
 				return 0;
+			dp_mon_hybrid_tx_uc_handle(soc, true);
 			break;
 
 		default:
@@ -1368,6 +1388,7 @@ int dp_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 
 		case WDI_EVENT_HYBRID_TX:
 			dp_set_hybrid_pktlog_disable(mon_pdev);
+			dp_mon_hybrid_tx_uc_handle(soc, false);
 			break;
 
 		default:

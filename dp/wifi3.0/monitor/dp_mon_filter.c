@@ -23,6 +23,10 @@
 #include <dp_mon_filter.h>
 #include <dp_mon.h>
 #include <dp_mon_filter_1.0.h>
+#ifdef WLAN_FEATURE_LOCAL_PKT_CAPTURE
+#include <dp_mon_2.0.h>
+#include <dp_mon_filter_2.0.h>
+#endif
 #ifdef WLAN_LOCAL_PKT_CAPTURE_SUBFILTER
 #include "dp_peer.h"
 #endif
@@ -1093,6 +1097,8 @@ QDF_STATUS dp_mon_start_local_pkt_capture(struct cdp_soc_t *cdp_soc,
 	bool local_pkt_capture_running;
 	struct dp_soc *soc = cdp_soc_t_to_dp_soc(cdp_soc);
 	struct dp_pdev *pdev = dp_get_pdev_from_soc_pdev_id_wifi3(soc, pdev_id);
+	struct dp_mon_soc_be *mon_soc_be =
+		dp_get_be_mon_soc_from_dp_mon_soc(soc->monitor_soc);
 	struct dp_mon_pdev *mon_pdev;
 	struct dp_mon_mac *mon_mac;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
@@ -1136,9 +1142,12 @@ QDF_STATUS dp_mon_start_local_pkt_capture(struct cdp_soc_t *cdp_soc,
 #endif
 
 	qdf_spin_lock_bh(&mon_mac->mon_lock);
+	dp_tx_mon_buf_ring_uc_handle(soc, mon_soc_be, DP_TX_MON_UC_LPC, true);
 	dp_mon_filter_setup_tx_mon_mode(pdev);
 	status = dp_tx_mon_filter_update(pdev);
 	if (QDF_IS_STATUS_ERROR(status)) {
+		dp_tx_mon_buf_ring_uc_handle(soc, mon_soc_be,
+					     DP_TX_MON_UC_LPC, false);
 		qdf_spin_unlock_bh(&mon_mac->mon_lock);
 		dp_mon_filter_err("local pkt capture set tx filter failed");
 		return status;
@@ -1170,6 +1179,8 @@ QDF_STATUS dp_mon_stop_local_pkt_capture(struct cdp_soc_t *cdp_soc,
 	bool local_pkt_capture_running;
 	struct dp_soc *soc = cdp_soc_t_to_dp_soc(cdp_soc);
 	struct dp_pdev *pdev = dp_get_pdev_from_soc_pdev_id_wifi3(soc, pdev_id);
+	struct dp_mon_soc_be *mon_soc_be =
+		dp_get_be_mon_soc_from_dp_mon_soc(soc->monitor_soc);
 	struct dp_mon_pdev *mon_pdev;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	struct dp_mon_mac *mon_mac;
@@ -1204,6 +1215,7 @@ QDF_STATUS dp_mon_stop_local_pkt_capture(struct cdp_soc_t *cdp_soc,
 	qdf_spin_lock_bh(&mon_mac->mon_lock);
 	dp_mon_filter_reset_tx_mon_mode(pdev);
 	dp_tx_mon_filter_update(pdev);
+	dp_tx_mon_buf_ring_uc_handle(soc, mon_soc_be, DP_TX_MON_UC_LPC, false);
 	qdf_spin_unlock_bh(&mon_mac->mon_lock);
 	dp_mon_filter_debug("local pkt capture stopped");
 
