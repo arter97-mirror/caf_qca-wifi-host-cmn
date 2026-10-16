@@ -54,6 +54,14 @@ void dp_rx_pdev_mon_status_desc_pool_free(struct dp_pdev *pdev,
 					  uint32_t mac_id);
 void dp_rx_pdev_mon_status_buffers_free(struct dp_pdev *pdev, uint32_t mac_id);
 
+/**
+ * dp_rx_pdev_mon_status_descs_release() - return status ring descriptors to
+ *	the pool freelist after the buffers were freed
+ * @pdev: DP pdev handle
+ * @mac_id: lmac id
+ */
+void dp_rx_pdev_mon_status_descs_release(struct dp_pdev *pdev, uint32_t mac_id);
+
 QDF_STATUS dp_rx_pdev_mon_desc_pool_alloc(struct dp_pdev *pdev);
 QDF_STATUS dp_rx_pdev_mon_buffers_alloc(struct dp_pdev *pdev);
 void dp_rx_pdev_mon_buffers_free(struct dp_pdev *pdev);

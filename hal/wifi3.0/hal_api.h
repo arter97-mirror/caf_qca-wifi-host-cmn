@@ -2410,6 +2410,31 @@ void *hal_srng_src_peek_n_get_next(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
+ * hal_srng_src_set_hp_to_tp() - Force a source ring's HP to equal its TP
+ * @hal_soc_hdl: Opaque HAL SOC handle
+ * @hal_ring_hdl: Source ring pointer
+ *
+ * Marks the ring as empty so that a later replenish sees the full ring as
+ * available. The reap head pointer is moved along with HP. Must be called
+ * between hal_srng_access_start(), which refreshes cached_tp from the live
+ * tp_addr, and hal_srng_access_end(), which publishes the new HP.
+ *
+ * Return: None
+ */
+static inline
+void hal_srng_src_set_hp_to_tp(hal_soc_handle_t hal_soc_hdl,
+			       hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	if (srng->ring_dir != HAL_SRNG_SRC_RING)
+		return;
+
+	srng->u.src_ring.hp = srng->u.src_ring.cached_tp;
+	srng->u.src_ring.reap_hp = srng->u.src_ring.cached_tp;
+}
+
+/**
  * hal_srng_src_dec_hp - Decrement source srng HP to previous index
  * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer

@@ -1022,6 +1022,83 @@ dp_rx_pdev_mon_status_buffers_free(struct dp_pdev *pdev, uint32_t mac_id)
 	dp_rx_desc_nbuf_free(soc, rx_desc_pool, true);
 }
 
+/**
+ * dp_rx_mon_status_desc_elem() - Get a status ring SW descriptor by index
+ * @rx_desc_pool: status ring rx descriptor pool
+ * @index: descriptor index in the pool
+ *
+ * Return: descriptor list element at @index
+ */
+#ifdef RX_DESC_MULTI_PAGE_ALLOC
+static inline union dp_rx_desc_list_elem_t *
+dp_rx_mon_status_desc_elem(struct rx_desc_pool *rx_desc_pool, uint32_t index)
+{
+	uint32_t per_page = rx_desc_pool->desc_pages.num_element_per_page;
+
+	return dp_rx_desc_find(index / per_page, index % per_page,
+			       rx_desc_pool);
+}
+#else
+static inline union dp_rx_desc_list_elem_t *
+dp_rx_mon_status_desc_elem(struct rx_desc_pool *rx_desc_pool, uint32_t index)
+{
+	return &rx_desc_pool->array[index];
+}
+#endif /* RX_DESC_MULTI_PAGE_ALLOC */
+
+/**
+ * dp_rx_pdev_mon_status_descs_release() - Return status ring descriptors to
+ *                                         the pool freelist
+ * @pdev: DP pdev handle
+ * @mac_id: lmac id of the status ring
+ *
+ * dp_rx_pdev_mon_status_buffers_free() frees the buffers but leaves every
+ * descriptor marked in use and off the freelist. Return them so that a later
+ * dp_rx_pdev_mon_status_buffers_alloc() can get descriptors again. Call it
+ * after the ring HP has been set to TP, under the same lock as the free.
+ *
+ * WLAN_FEATURE_DP_MEM_OPT definition only; the legacy definition is a no-op.
+ * Two full definitions -- no #ifdef inside either body.
+ *
+ * Return: None
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+void dp_rx_pdev_mon_status_descs_release(struct dp_pdev *pdev, uint32_t mac_id)
+{
+	struct dp_soc *soc = pdev->soc;
+	struct rx_desc_pool *rx_desc_pool = &soc->rx_desc_status[mac_id];
+	union dp_rx_desc_list_elem_t *elem;
+	uint32_t i, released = 0;
+
+	qdf_spin_lock_bh(&rx_desc_pool->lock);
+	for (i = 0; i < rx_desc_pool->pool_size; i++) {
+		elem = dp_rx_mon_status_desc_elem(rx_desc_pool, i);
+		if (!elem->rx_desc.in_use)
+			continue;
+
+		elem->rx_desc.nbuf = NULL;
+		elem->rx_desc.in_use = 0;
+		elem->rx_desc.unmapped = 0;
+		/*
+		 * The cookie lives in rx_desc; only the list link is
+		 * overwritten for descriptors that are not in use.
+		 */
+		elem->next = rx_desc_pool->freelist;
+		rx_desc_pool->freelist = elem;
+		released++;
+	}
+	qdf_spin_unlock_bh(&rx_desc_pool->lock);
+
+	dp_rx_desc_dec_in_use_count(rx_desc_pool, released);
+	dp_debug("mon status ring %u: %u descs back on freelist", mac_id,
+		 released);
+}
+#else
+void dp_rx_pdev_mon_status_descs_release(struct dp_pdev *pdev, uint32_t mac_id)
+{
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
 /*
  * dp_rx_buffers_replenish() -  replenish monitor status ring with
  *				rx nbufs called during dp rx
