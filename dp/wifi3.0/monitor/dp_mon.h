@@ -47,7 +47,8 @@
 /**
  * enum dp_mon_status_uc - MONITOR_STATUS_RING use-case bit numbers
  * @DP_MON_STATUS_UC_PKTCAPTURE: mcopy, local pkt capture, monitor mode
- * @DP_MON_STATUS_UC_PKTLOG: pktlog full/lite, enhanced stats
+ * @DP_MON_STATUS_UC_PKTLOG: pktlog full/lite
+ * @DP_MON_STATUS_UC_ENH_STATS: enhanced stats
  * @DP_MON_STATUS_UC_CFR: pktlog-CBF path AND dp_cfr_filter_1_0 path
  *
  * Each value is a bit number in dp_mon_pdev::mon_status_uc_bmap, to be set and
@@ -57,6 +58,7 @@
 enum dp_mon_status_uc {
 	DP_MON_STATUS_UC_PKTCAPTURE,
 	DP_MON_STATUS_UC_PKTLOG,
+	DP_MON_STATUS_UC_ENH_STATS,
 	DP_MON_STATUS_UC_CFR,
 };
 

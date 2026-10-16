@@ -1174,11 +1174,15 @@ int dp_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 				break;
 
 			mon_pdev->rx_pktlog_mode = DP_RX_PKTLOG_FULL;
+			dp_mon_status_ring_uc_handle(
+				pdev, DP_MON_STATUS_UC_PKTLOG, true);
 			dp_mon_filter_setup_rx_pkt_log_full(pdev);
 			if (dp_mon_filter_update(pdev) != QDF_STATUS_SUCCESS) {
 				dp_cdp_err("%pK: Pktlog full filters set failed",
 					   soc);
 				dp_mon_filter_reset_rx_pkt_log_full(pdev);
+				dp_mon_status_ring_uc_handle(
+					pdev, DP_MON_STATUS_UC_PKTLOG, false);
 				mon_pdev->rx_pktlog_mode =
 					DP_RX_PKTLOG_DISABLED;
 				return 0;
@@ -1199,6 +1203,8 @@ int dp_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 				break;
 
 			mon_pdev->rx_pktlog_mode = DP_RX_PKTLOG_LITE;
+			dp_mon_status_ring_uc_handle(
+				pdev, DP_MON_STATUS_UC_PKTLOG, true);
 
 			/*
 			 * Set the packet log lite mode filter.
@@ -1208,6 +1214,8 @@ int dp_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 				dp_cdp_err("%pK: Pktlog lite filters set failed",
 					   soc);
 				dp_mon_filter_reset_rx_pkt_log_lite(pdev);
+				dp_mon_status_ring_uc_handle(
+					pdev, DP_MON_STATUS_UC_PKTLOG, false);
 				mon_pdev->rx_pktlog_mode =
 					DP_RX_PKTLOG_DISABLED;
 				return 0;
@@ -1299,6 +1307,8 @@ int dp_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 				return 0;
 			}
 
+			dp_mon_status_ring_uc_handle(
+				pdev, DP_MON_STATUS_UC_PKTLOG, false);
 			dp_monitor_reap_timer_stop(soc,
 						   CDP_MON_REAP_SOURCE_PKTLOG);
 			break;
@@ -1750,11 +1760,15 @@ dp_enable_enhanced_stats(struct cdp_soc_t *soc, uint8_t pdev_id)
 	pdev->link_peer_stats = wlan_cfg_is_peer_link_stats_enabled(
 							dp_soc->wlan_cfg_ctx);
 
+	dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_ENH_STATS, true);
+
 	dp_mon_filter_setup_enhanced_stats(pdev);
 	status = dp_mon_filter_update(pdev);
 	if (status != QDF_STATUS_SUCCESS) {
 		dp_cdp_err("%pK: Failed to set enhanced mode filters", soc);
 		dp_mon_filter_reset_enhanced_stats(pdev);
+		dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_ENH_STATS,
+					     false);
 		dp_cal_client_timer_stop(mon_pdev->cal_client_ctx);
 		mon_pdev->enhanced_stats_en = 0;
 		pdev->enhanced_stats_en = 0;
@@ -1820,10 +1834,12 @@ dp_disable_enhanced_stats(struct cdp_soc_t *soc, uint8_t pdev_id)
 	dp_mon_tx_disable_enhanced_stats(pdev);
 
 	dp_mon_filter_reset_enhanced_stats(pdev);
-	if (dp_mon_filter_update(pdev) != QDF_STATUS_SUCCESS) {
+	if (dp_mon_filter_update(pdev) != QDF_STATUS_SUCCESS)
 		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
 			  FL("Failed to reset enhanced mode filters"));
-	}
+	else
+		dp_mon_status_ring_uc_handle(pdev, DP_MON_STATUS_UC_ENH_STATS,
+					     false);
 
 	/* set the tx fast path flag, as enhanced stats are disabled */
 	pdev->tx_fast_flag |= DP_TX_DESC_FLAG_SIMPLE;
