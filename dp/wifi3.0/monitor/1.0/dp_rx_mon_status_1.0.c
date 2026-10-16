@@ -47,6 +47,31 @@ QDF_STATUS dp_rx_mon_status_buffers_replenish(struct dp_soc *dp_soc,
 					      uint8_t owner);
 
 /**
+ * dp_rx_mon_status_bufs_ready() - Are status ring buffers attached?
+ * @mon_pdev: monitor pdev
+ *
+ * The status ring can stay empty until the use case handler attaches
+ * buffers. The reap and drop loops treat an entry without a buffer as a
+ * hole and fill it, so they must skip the ring until the buffers are
+ * attached. Where the ring is filled at init, it is always ready.
+ *
+ * Return: true if the reap and drop loops may use the ring
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static inline bool
+dp_rx_mon_status_bufs_ready(struct dp_mon_pdev *mon_pdev)
+{
+	return mon_pdev && mon_pdev->status_bufs_attached;
+}
+#else
+static inline bool
+dp_rx_mon_status_bufs_ready(struct dp_mon_pdev *mon_pdev)
+{
+	return true;
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
+/**
  * dp_rx_mon_handle_status_buf_done() - Handle status buf DMA not done
  *
  * @pdev: DP pdev handle
@@ -663,6 +688,9 @@ dp_rx_mon_status_srng_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 	/* Same lock order as the status ring deferred free: mon_lock, srng */
 	qdf_spin_lock_bh(&mon_mac->mon_lock);
 	if (qdf_unlikely(dp_srng_access_start(int_ctx, soc, mon_status_srng)))
+		goto done;
+
+	if (qdf_unlikely(!dp_rx_mon_status_bufs_ready(mon_pdev)))
 		goto done;
 
 	hal_srng_update_ring_usage_wm_no_lock(soc->hal_soc, mon_status_srng);
@@ -1291,6 +1319,9 @@ dp_mon_status_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id,
 	uint32_t reap_cnt = 0;
 
 	if (qdf_unlikely(!soc || !soc->hal_soc))
+		return reap_cnt;
+
+	if (!dp_rx_mon_status_bufs_ready(pdev->monitor_pdev))
 		return reap_cnt;
 
 	mon_status_srng = soc->rxdma_mon_status_ring[mac_id].hal_srng;
