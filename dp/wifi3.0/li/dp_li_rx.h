@@ -150,6 +150,24 @@ dp_rx_peer_metadata_peer_id_get_li(struct dp_soc *soc, uint32_t peer_metadata)
 	return metadata->peer_id;
 }
 
+#ifdef IPA_OPT_WIFI_DP_CTRL
+static inline void
+dp_rx_set_refill_opt_dp_ctrl(struct dp_soc *soc, uint8_t *is_ctrl_refill,
+			     uint32_t peer_mdata)
+{
+	*is_ctrl_refill =
+		HTT_RX_PEER_META_DATA_FIELD_GET(peer_mdata,
+						soc->htt_opt_dp_ctrl_refill_s,
+						soc->htt_opt_dp_ctrl_refill_m);
+}
+#else
+static inline void
+dp_rx_set_refill_opt_dp_ctrl(struct dp_soc *soc, uint8_t *is_ctrl_refill,
+			     uint32_t peer_mdata)
+{
+}
+#endif
+
 bool
 dp_rx_intrabss_handle_nawds_li(struct dp_soc *soc, struct dp_txrx_peer *ta_peer,
 			       qdf_nbuf_t nbuf_copy,

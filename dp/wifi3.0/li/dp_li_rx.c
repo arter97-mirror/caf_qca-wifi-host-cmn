@@ -246,6 +246,7 @@ uint32_t dp_rx_process_li(struct dp_intr *int_ctx,
 	uint32_t max_ast;
 	uint64_t qtime = 0;
 	uint16_t buf_size;
+	uint8_t is_ctrl_refill = 0;
 
 	DP_HIST_INIT();
 
@@ -272,6 +273,7 @@ more_data:
 	txrx_peer = NULL;
 	vdev = NULL;
 	num_rx_bufs_reaped = 0;
+	is_ctrl_refill = 0;
 	ebuf_head = NULL;
 	ebuf_tail = NULL;
 	max_reap_limit = dp_rx_get_loop_pkt_limit(soc);
@@ -400,6 +402,13 @@ more_data:
 
 		/* Get MSDU DESC info */
 		hal_rx_msdu_desc_info_get_li(ring_desc, &msdu_desc_info);
+		peer_mdata = mpdu_desc_info.peer_meta_data;
+#ifdef IPA_OPT_WIFI_DP_CTRL
+		dp_rx_set_refill_opt_dp_ctrl(soc, &is_ctrl_refill, peer_mdata);
+		if (is_ctrl_refill) {
+			goto refill_opt_dp_ctrl;
+		}
+#endif
 
 		if (qdf_unlikely(msdu_desc_info.msdu_flags &
 				 HAL_MSDU_F_MSDU_CONTINUATION)) {
@@ -446,8 +455,6 @@ more_data:
 		    !(msdu_desc_info.msdu_flags & HAL_MSDU_F_MSDU_CONTINUATION))
 			is_prev_msdu_last = true;
 
-		rx_bufs_reaped[rx_desc->pool_id]++;
-		peer_mdata = mpdu_desc_info.peer_meta_data;
 		QDF_NBUF_CB_RX_PEER_ID(rx_desc->nbuf) =
 			dp_rx_peer_metadata_peer_id_get_li(soc, peer_mdata);
 		QDF_NBUF_CB_RX_VDEV_ID(rx_desc->nbuf) =
@@ -499,15 +506,23 @@ more_data:
 		 * move unmap after scattered msdu waiting break logic
 		 * in case double skb unmap happened.
 		 */
-		dp_rx_nbuf_unmap(soc, rx_desc, reo_ring_num);
 		DP_RX_PROCESS_NBUF(soc, nbuf_head, nbuf_tail, ebuf_head,
 				   ebuf_tail, rx_desc);
+refill_opt_dp_ctrl:
+		dp_rx_nbuf_unmap(soc, rx_desc, reo_ring_num);
 
 		quota -= 1;
 		num_pending -= 1;
 
-		dp_rx_add_to_free_desc_list(&head[rx_desc->pool_id],
-					    &tail[rx_desc->pool_id], rx_desc);
+		if (dp_rx_add_to_ipa_desc_free_list(soc, rx_desc,
+						    is_ctrl_refill) !=
+						    QDF_STATUS_SUCCESS) {
+			rx_bufs_reaped[rx_desc->pool_id]++;
+			dp_rx_add_to_free_desc_list(&head[rx_desc->pool_id],
+						    &tail[rx_desc->pool_id],
+						    rx_desc);
+		}
+
 		num_rx_bufs_reaped++;
 
 		dp_rx_prefetch_hw_sw_nbuf_desc(soc, hal_soc, num_pending,
