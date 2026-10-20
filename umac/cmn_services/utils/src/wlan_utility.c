@@ -2531,6 +2531,39 @@ const uint8_t *wlan_get_rsn_sel_ie_from_ie_ptr(const uint8_t *ie, int len)
 /* Sequence Control field value */
 #define IEEE80211_SEQ_CTRL_ZERO         0x00
 
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+static QDF_STATUS
+smd_add_security_profile_ie(uint8_t **ptr, qdf_size_t *remaining_len,
+			    const struct smd_target_ap_link_caps *link_cap)
+{
+	/* Add Security Profile IE (if present) */
+	if (!link_cap->security_profile_present ||
+	    !link_cap->security_profile.ptr ||
+	    !link_cap->security_profile.len)
+		return QDF_STATUS_SUCCESS;
+
+	if (*remaining_len < (3 + link_cap->security_profile.len))
+		return QDF_STATUS_E_NOMEM;
+
+	*(*ptr)++ = WLAN_ELEMID_EXTN_ELEM;
+	*(*ptr)++ = link_cap->security_profile.len + 1;
+	*(*ptr)++ = WLAN_EXTN_ELEMID_SECURITY_PROFILE;
+	qdf_mem_copy(*ptr, link_cap->security_profile.ptr,
+		     link_cap->security_profile.len);
+	*ptr += link_cap->security_profile.len;
+	*remaining_len -= (3 + link_cap->security_profile.len);
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static inline QDF_STATUS
+smd_add_security_profile_ie(uint8_t **ptr, qdf_size_t *remaining_len,
+			    const struct smd_target_ap_link_caps *link_cap)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 /**
  * smd_construct_link_assoc_rsp() - Generate link-specific association response
  * @link_cap: Per-link capability info extracted from target AP
@@ -2554,6 +2587,7 @@ smd_construct_link_assoc_rsp(struct smd_target_ap_link_caps *link_cap,
 {
 	uint8_t *ptr = out_buf;
 	qdf_size_t remaining_len = out_buf_len;
+	QDF_STATUS status;
 
 	if (!link_cap || !out_buf || !out_len)
 		return QDF_STATUS_E_NULL_VALUE;
@@ -2778,6 +2812,9 @@ smd_construct_link_assoc_rsp(struct smd_target_ap_link_caps *link_cap,
 		ptr += link_cap->ext_cap.len;
 		remaining_len -= (2 + link_cap->ext_cap.len);
 	}
+	status = smd_add_security_profile_ie(&ptr, &remaining_len, link_cap);
+	if (QDF_IS_STATUS_ERROR(status))
+		return status;
 
 	*out_len = ptr - out_buf;
 

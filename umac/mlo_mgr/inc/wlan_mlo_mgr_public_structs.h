@@ -89,11 +89,13 @@ struct scan_cache_entry;
  * @target_bss_ctx: Target AP's STA context (prepared but not active)
  * @prepared: ST preparation completed for this target
  * @prep_timestamp: System timestamp(ms) when the preparation is completed
+ * @sec_profile_num: Security Profile number advertised by the target AP
  */
 struct smd_prepared_target {
 	struct wlan_mlo_sta *target_bss_ctx;
 	bool prepared;
 	qdf_time_t prep_timestamp;
+	int8_t sec_profile_num;
 };
 
 /**
