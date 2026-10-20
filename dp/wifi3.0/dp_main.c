@@ -15450,6 +15450,8 @@ static struct cdp_misc_ops dp_ops_misc = {
 #ifndef WLAN_SOFTUMAC_SUPPORT
 	.get_tx_rings_grp_bitmap = dp_get_tx_rings_grp_bitmap,
 	.get_rx_rings_grp_bitmap = dp_get_rx_rings_grp_bitmap,
+	.get_int_tx_ring_mask_for_grp = dp_get_int_tx_ring_mask_for_grp,
+	.get_wbm_ring_num_for_tcl_index = dp_get_wbm_ring_num_for_tcl_index,
 #endif
 #ifdef WLAN_FEATURE_MARK_FIRST_WAKEUP_PACKET
 	.mark_first_wakeup_packet = dp_mark_first_wakeup_packet,

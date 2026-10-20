@@ -564,8 +564,7 @@ release_tx_desc:
 		dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_HTT_COMP);
 }
 
-#ifdef QCA_OL_TX_MULTIQ_SUPPORT
-#ifdef DP_TX_IMPLICIT_RBM_MAPPING
+#if defined(QCA_OL_TX_MULTIQ_SUPPORT) && defined(DP_TX_IMPLICIT_RBM_MAPPING)
 /**
  * dp_tx_get_rbm_id_be() - Get the RBM ID for data transmission completion.
  * @soc: DP soc structure pointer
@@ -578,14 +577,6 @@ static inline uint8_t dp_tx_get_rbm_id_be(struct dp_soc *soc,
 {
 	return 0;
 }
-#else
-static inline uint8_t dp_tx_get_rbm_id_be(struct dp_soc *soc,
-					  uint8_t ring_id)
-{
-	return (ring_id ? soc->wbm_sw0_bm_id + (ring_id - 1) :
-			  HAL_WBM_SW2_BM_ID(soc->wbm_sw0_bm_id));
-}
-#endif /*DP_TX_IMPLICIT_RBM_MAPPING*/
 #else
 static inline uint8_t dp_tx_get_rbm_id_be(struct dp_soc *soc,
 					  uint8_t tcl_index)

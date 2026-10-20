@@ -981,6 +981,50 @@ cdp_get_rx_rings_grp_bitmap(ol_txrx_soc_handle soc)
 	return 0;
 }
 
+/**
+ * cdp_get_int_tx_ring_mask_for_grp() - Get WBM ring bitmask for TX intr group
+ * @soc: soc handle
+ * @grp: interrupt group index
+ *
+ * Return: uint8_t WBM ring bitmask (BIT(n) set means WBM ring n in this group)
+ */
+static inline uint8_t
+cdp_get_int_tx_ring_mask_for_grp(ol_txrx_soc_handle soc, int grp)
+{
+	if (!soc || !soc->ops || !soc->ops->misc_ops) {
+		dp_cdp_debug("Invalid Instance:");
+		return 0;
+	}
+
+	if (soc->ops->misc_ops->get_int_tx_ring_mask_for_grp)
+		return soc->ops->misc_ops->get_int_tx_ring_mask_for_grp(soc,
+									grp);
+
+	return 0;
+}
+
+/**
+ * cdp_get_wbm_ring_num_for_tcl_index() - Get WBM ring number for TCL index
+ * @soc: soc handle
+ * @tcl_idx: TCL ring index
+ *
+ * Return: WBM ring number mapped to this TCL index, or -1 if invalid
+ */
+static inline int
+cdp_get_wbm_ring_num_for_tcl_index(ol_txrx_soc_handle soc, int tcl_idx)
+{
+	if (!soc || !soc->ops || !soc->ops->misc_ops) {
+		dp_cdp_debug("Invalid Instance:");
+		return -1;
+	}
+
+	if (soc->ops->misc_ops->get_wbm_ring_num_for_tcl_index)
+		return soc->ops->misc_ops->get_wbm_ring_num_for_tcl_index(soc,
+								    tcl_idx);
+
+	return -1;
+}
+
 #ifdef WLAN_FEATURE_PEER_TXQ_FLUSH_CONF
 /**
  * cdp_set_peer_txq_flush_config() - Set the peer txq flush configuration

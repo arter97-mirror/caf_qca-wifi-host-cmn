@@ -474,6 +474,10 @@ uint32_t dp_get_tx_rings_grp_bitmap(struct cdp_soc_t *soc_hdl);
 
 uint32_t dp_get_rx_rings_grp_bitmap(struct cdp_soc_t *soc_hdl);
 
+uint8_t dp_get_int_tx_ring_mask_for_grp(struct cdp_soc_t *soc_hdl, int grp);
+
+int dp_get_wbm_ring_num_for_tcl_index(struct cdp_soc_t *soc_hdl, int tcl_idx);
+
 /*
  * dp_set_ba_aging_timeout() - set ba aging timeout per AC
  * @txrx_soc: cdp soc handle
