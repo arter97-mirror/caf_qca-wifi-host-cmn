@@ -645,6 +645,25 @@ osif_cm_roam_rt_stats_evt_cb(struct roam_stats_event *roam_stats,
 		osif_cm_legacy_ops->roam_rt_stats_event_cb(roam_stats, idx);
 }
 
+/**
+ * osif_cm_roam_auth_status_evt_cb() - Roam auth-status callback
+ * @vdev: vdev pointer
+ * @info: roam auth-status info (notif + candidate AP BSSID/MLD)
+ *
+ * This callback indicates os_if that a roam auth-status event is received
+ * so that os_if can send the vendor event to userspace.
+ *
+ * Return: void
+ */
+static void
+osif_cm_roam_auth_status_evt_cb(struct wlan_objmgr_vdev *vdev,
+				struct roam_auth_status_info *info)
+{
+	if (osif_cm_legacy_ops &&
+	    osif_cm_legacy_ops->roam_auth_status_event_cb)
+		osif_cm_legacy_ops->roam_auth_status_event_cb(vdev, info);
+}
+
 /*
  * osif_cm_roam_complete_cb() - Callback to complete the roaming
  * @vdev: pointer to vdev object
@@ -769,6 +788,7 @@ static struct mlme_cm_ops cm_ops = {
 	.mlme_cm_roam_cmpl_cb = osif_cm_roam_cmpl_cb,
 	.mlme_cm_roam_get_scan_ie_cb = osif_cm_get_scan_ie_info_cb,
 	.mlme_cm_roam_rt_stats_cb = osif_cm_roam_rt_stats_evt_cb,
+	.mlme_cm_roam_auth_status_cb = osif_cm_roam_auth_status_evt_cb,
 	.mlme_cm_roam_connect_complete_cb = osif_cm_roam_complete_cb,
 	.mlme_cm_reset_scan_reject_params_cb = osif_cm_reset_scan_reject_params,
 #endif

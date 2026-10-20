@@ -690,6 +690,15 @@ mlme_cm_osif_roam_rt_stats(struct roam_stats_event *roam_stats,
 						      idx);
 }
 
+void
+mlme_cm_osif_roam_auth_status(struct wlan_objmgr_vdev *vdev,
+			      struct roam_auth_status_info *info)
+{
+	if (glbl_cm_ops &&
+	    glbl_cm_ops->mlme_cm_roam_auth_status_cb)
+		glbl_cm_ops->mlme_cm_roam_auth_status_cb(vdev, info);
+}
+
 QDF_STATUS
 mlme_cm_osif_roam_get_scan_params(struct wlan_objmgr_vdev *vdev,
 				  struct element_info *scan_ie,
