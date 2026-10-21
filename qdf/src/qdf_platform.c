@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -20,6 +20,11 @@
 #include "qdf_module.h"
 #include "qdf_trace.h"
 #include "qdf_platform.h"
+#include <linux/version.h>
+
+#if KERNEL_VERSION(5, 4, 0) <= LINUX_VERSION_CODE
+#include <linux/wakeup_reason.h>
+#endif
 
 /*
  * The following callbacks should be defined static to make sure they are
@@ -38,7 +43,18 @@ static qdf_is_drv_supported_callback    is_drv_supported_cb;
 static qdf_recovery_reason_update_callback   update_recovery_reason_cb;
 static qdf_bus_reg_dump   get_bus_reg_dump;
 
+#if KERNEL_VERSION(5, 4, 0) <= LINUX_VERSION_CODE
+void qdf_log_abnormal_wakeup_reason(int irq)
+{
+	log_abnormal_wakeup_reason("wlan_wake_irq %d", irq);
+}
+#else
+void qdf_log_abnormal_wakeup_reason(int irq)
+{
+}
+#endif
 
+qdf_export_symbol(qdf_log_abnormal_wakeup_reason);
 
 void qdf_register_fw_down_callback(qdf_is_fw_down_callback is_fw_down)
 {

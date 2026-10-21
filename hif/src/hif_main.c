@@ -19,6 +19,7 @@
 
 #include "targcfg.h"
 #include "qdf_lock.h"
+#include "qdf_platform.h"
 #include "qdf_status.h"
 #include "qdf_status.h"
 #include <qdf_atomic.h>         /* qdf_atomic_read */
@@ -3059,6 +3060,9 @@ irqreturn_t hif_wake_interrupt_handler(int irq, void *context)
 	struct hif_softc *scn = context;
 
 	hif_alert("wake interrupt received on irq %d", irq);
+
+	if (scn->bus_suspended)
+		qdf_log_abnormal_wakeup_reason(irq);
 
 	hif_rtpm_set_monitor_wake_intr(0);
 	hif_rtpm_request_resume();
