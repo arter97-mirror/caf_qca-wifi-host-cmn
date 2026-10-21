@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -52,9 +52,15 @@
 const struct chan_map *channel_map;
 uint8_t g_reg_max_5g_chan_num;
 
-#define DISCARD_DFS_FOR_P2P_GO_AND_SAP 3
-#define DISCARD_DFS_FOR_P2P_GO 2
-#define DISCARD_DFS_FOR_SAP 1
+enum discard_dfs_chan_for_mode {
+	DISCARD_DFS_FOR_SAP = 1,
+	DISCARD_DFS_FOR_P2P_GO = 2,
+	DISCARD_DFS_FOR_P2P_GO_AND_SAP = 3,
+	DISCARD_DFS_FOR_P2P_CLI = 4,
+	DISCARD_DFS_FOR_P2P_CLI_AND_SAP = 5,
+	DISCARD_DFS_FOR_P2P_CLI_AND_GO = 6,
+	DISCARD_DFS_FOR_P2P_CLI_GO_AND_SAP = 7,
+};
 
 #ifdef WLAN_FEATURE_11BE
 static bool reg_is_chan_bit_punctured(uint16_t input_punc_bitmap,
@@ -3929,18 +3935,33 @@ reg_update_list_for_dfs_channel(struct wlan_objmgr_pdev *pdev,
 
 	if (!wlan_reg_is_dfs_for_freq(pdev, res_msg[chan_enum].freq))
 		return;
+	if (iface_mode & (1 << IFTYPE_P2P_CLIENT)) {
+		if (dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_CLI ||
+		    dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_CLI_AND_SAP ||
+		    dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_CLI_AND_GO ||
+		    dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_CLI_GO_AND_SAP)
+		{
+			res_msg[chan_enum].iface_mode_mask &= ~(iface_mode);
+			if (!res_msg[chan_enum].iface_mode_mask)
+				reg_remove_freq(res_msg, chan_enum);
+		}
+		return;
+	}
 
 	if (!dfs_master_capable ||
-	     dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_GO_AND_SAP) {
+	     dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_GO_AND_SAP ||
+	     dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_CLI_GO_AND_SAP) {
 		res_msg[chan_enum].iface_mode_mask &= ~(iface_mode);
 		if (!res_msg[chan_enum].iface_mode_mask)
 			reg_remove_freq(res_msg, chan_enum);
-	} else if (dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_GO &&
+	} else if ((dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_GO ||
+		   dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_CLI_AND_GO) &&
 		   (iface_mode & (1 << IFTYPE_P2P_GO))) {
 		res_msg[chan_enum].iface_mode_mask &= ~(iface_mode);
 		if (!res_msg[chan_enum].iface_mode_mask)
 			reg_remove_freq(res_msg, chan_enum);
-	} else if (dfs_discard_for_mode == DISCARD_DFS_FOR_SAP &&
+	} else if ((dfs_discard_for_mode == DISCARD_DFS_FOR_SAP ||
+		   dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_CLI_AND_SAP) &&
 		   (iface_mode & (1 << IFTYPE_AP))) {
 		res_msg[chan_enum].iface_mode_mask &= ~(iface_mode);
 		if (!res_msg[chan_enum].iface_mode_mask)
@@ -4052,6 +4073,9 @@ reg_skip_invalid_chan_freq(struct wlan_objmgr_pdev *pdev,
 			iface_mode = 1 << IFTYPE_P2P_GO;
 		} else if (iface_mode_mask & (1 << IFTYPE_NAN)) {
 			iface_mode = 1 << IFTYPE_NAN;
+		} else if (iface_mode_mask & (1 << IFTYPE_P2P_CLIENT)) {
+			iface_mode = 1 << IFTYPE_P2P_CLIENT;
+			goto dfs_check;
 		} else {
 			break;
 		}
@@ -4109,6 +4133,7 @@ srd_check:
 						reg_remove_freq(res_msg,
 								chan_enum);
 				}
+dfs_check:
 				reg_update_list_for_dfs_channel(pdev, res_msg,
 								chan_enum,
 								iface_mode);
@@ -4199,6 +4224,7 @@ reg_get_usable_channel_coex_filter(struct wlan_objmgr_pdev *pdev,
 	}
 	if (req_msg.iface_mode_mask & 1 << IFTYPE_AP ||
 	    req_msg.iface_mode_mask & 1 << IFTYPE_P2P_GO ||
+	    req_msg.iface_mode_mask & 1 << IFTYPE_P2P_CLIENT ||
 	    req_msg.iface_mode_mask & 1 << IFTYPE_NAN)
 		status =
 		reg_skip_invalid_chan_freq(pdev, res_msg, count,
