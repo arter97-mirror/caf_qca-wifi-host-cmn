@@ -99,6 +99,9 @@ bool wmi_get_action_oui_id(enum action_oui_id action_id,
 	case ACTION_OUI_ALLOW_UL_TX_BEAMFORMER:
 		*id = WMI_VENDOR_OUI_ACTION_ENABLE_UL_TX_BEAMFORMER;
 		return true;
+	case ACTION_OUI_ACTION_CONFIGURE_LEAKY_AP:
+		*id = WMI_VENDOR_OUI_ACTION_CONFIGURE_LEAKY_AP;
+		return true;
 	default:
 		return false;
 	}
