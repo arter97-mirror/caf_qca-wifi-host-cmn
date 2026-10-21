@@ -485,20 +485,25 @@ bool cm_is_ml_connection(struct wlan_objmgr_vdev *vdev,
 }
 
 #ifdef WLAN_FEATURE_11BN_SMD
-static void cm_clear_smd_identifier(struct wlan_objmgr_vdev *vdev)
+static void cm_clear_smd_info(struct wlan_objmgr_vdev *vdev)
 {
 	struct wlan_mlo_dev_context *mlo_dev = vdev->mlo_dev_ctx;
+	struct smd_context *smd_ctx;
 
 	if (!mlo_dev || !mlo_dev->smd_ctx)
 		return;
 
-	qdf_mutex_acquire(&mlo_dev->smd_ctx->smd_ctx_lock);
-	qdf_mem_zero(&mlo_dev->smd_ctx->smd_identifier,
-		     sizeof(mlo_dev->smd_ctx->smd_identifier));
-	qdf_mutex_release(&mlo_dev->smd_ctx->smd_ctx_lock);
+	smd_ctx = mlo_dev->smd_ctx;
+	qdf_mutex_acquire(&smd_ctx->smd_ctx_lock);
+	qdf_mem_zero(&smd_ctx->smd_identifier,
+		     sizeof(smd_ctx->smd_identifier));
+	qdf_mem_zero(&smd_ctx->smd_capabilities,
+		     sizeof(smd_ctx->smd_capabilities));
+	smd_ctx->timeout_tu = 0;
+	qdf_mutex_release(&smd_ctx->smd_ctx_lock);
 }
 #else
-static inline void cm_clear_smd_identifier(struct wlan_objmgr_vdev *vdev)
+static inline void cm_clear_smd_info(struct wlan_objmgr_vdev *vdev)
 {
 }
 #endif
@@ -542,7 +547,7 @@ static QDF_STATUS cm_update_vdev_mlme_macaddr(struct cnx_mgr *cm_ctx,
 				   QDF_MAC_ADDR_REF(mac->bytes));
 		}
 		wlan_vdev_mlme_clear_mlo_vdev(vdev);
-		cm_clear_smd_identifier(vdev);
+		cm_clear_smd_info(vdev);
 	}
 
 	return QDF_STATUS_SUCCESS;
@@ -2202,6 +2207,18 @@ cm_connect_req_update_smd_info(struct cnx_mgr *cm_ctx,
 		return QDF_STATUS_E_NOENT;
 	}
 
+	cap_byte = ie[9];
+	if (SMD_CAP_GET_PTK_MODE(cap_byte)) {
+		/*
+		 * Per-AP MLD PTK mode is not supported yet. Do not populate the
+		 * SMD context or advertise SMD in the association request; the
+		 * connection can still proceed using the AP's UHR capabilities.
+		 */
+		cm_clear_smd_info(vdev);
+		mlme_info("AP advertises per-AP MLD PTK mode; downgrade to UHR");
+		return QDF_STATUS_E_NOSUPPORT;
+	}
+
 	if (!mlo_dev->smd_ctx) {
 		mlo_dev->smd_ctx = qdf_mem_common_alloc(sizeof(struct smd_context));
 		if (!mlo_dev->smd_ctx)
@@ -2210,7 +2227,6 @@ cm_connect_req_update_smd_info(struct cnx_mgr *cm_ctx,
 		qdf_mutex_create(&mlo_dev->smd_ctx->smd_ctx_lock);
 	}
 
-	cap_byte = ie[9];
 	smd_ctx = mlo_dev->smd_ctx;
 	qdf_mutex_acquire(&smd_ctx->smd_ctx_lock);
 
@@ -2452,7 +2468,7 @@ try_same_candidate:
 		scan_entry = cm_req->connect_req.cur_candidate->entry;
 		if (QDF_IS_STATUS_ERROR(cm_connect_req_update_smd_info(
 						cm_ctx, cm_req, scan_entry)))
-			mlme_debug(CM_PREFIX_FMT "No SMD IE, proceeding without SMD",
+			mlme_debug(CM_PREFIX_FMT "SMD unavailable, proceeding with UHR",
 				   CM_PREFIX_REF(vdev_id, cm_req->cm_id));
 	}
 
