@@ -1837,6 +1837,12 @@ static inline QDF_STATUS dp_peer_map_ast(struct dp_soc *soc,
 		}
 	}
 
+	if (hw_peer_id >= wlan_cfg_get_max_ast_idx(soc->wlan_cfg_ctx)) {
+		qdf_spin_unlock_bh(&soc->ast_lock);
+		dp_peer_err("%pK: invalid hw_peer_id: %d", soc, hw_peer_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	if (!peer) {
 		qdf_spin_unlock_bh(&soc->ast_lock);
 		dp_peer_err("Peer is NULL for mac " QDF_MAC_ADDR_FMT " ",
@@ -3483,6 +3489,7 @@ dp_rx_peer_map_handler(struct dp_soc *soc, uint16_t peer_id,
 		     wlan_cfg_get_max_ast_idx(soc->wlan_cfg_ctx)))) {
 			dp_peer_err("%pK: invalid hw_peer_id: %d", soc, hw_peer_id);
 			qdf_assert_always(0);
+			return QDF_STATUS_E_INVAL;
 		}
 
 		peer = dp_peer_find_add_id(soc, peer_mac_addr, peer_id,
