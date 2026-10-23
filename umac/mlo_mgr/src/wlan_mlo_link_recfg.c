@@ -366,6 +366,36 @@ bool mlo_is_link_recfg_in_progress(struct wlan_objmgr_vdev *vdev)
 	return false;
 }
 
+static void
+check_mlo_link_recfg(struct wlan_objmgr_psoc *psoc,
+                              void *obj, void *arg)
+{
+	struct wlan_objmgr_vdev *vdev = obj;
+	bool *in_progress = arg;
+
+	if (*in_progress)
+		return;
+
+	if (wlan_vdev_mlme_get_opmode(vdev) != QDF_STA_MODE ||
+	    !wlan_vdev_mlme_is_mlo_vdev(vdev))
+		return;
+
+	*in_progress = mlo_is_link_recfg_in_progress(vdev);
+}
+
+bool
+mlo_is_link_recfg_in_progress_by_psoc(struct wlan_objmgr_psoc *psoc)
+{
+	bool in_progress = false;
+
+	wlan_objmgr_iterate_obj_list(psoc, WLAN_VDEV_OP,
+				     check_mlo_link_recfg,
+				     &in_progress, true,
+				     WLAN_TDLS_NB_ID);
+
+	return in_progress;
+}
+
 static bool
 mlo_link_recfg_is_no_comm(
 	struct mlo_link_recfg_context *recfg_ctx)
