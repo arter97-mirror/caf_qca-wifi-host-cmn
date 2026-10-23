@@ -62,6 +62,7 @@
 #endif /* IPA_OFFLOAD */
 #include "qdf_ssr_driver_dump.h"
 #include "linux/ieee80211.h"
+#include <net/cfg80211.h>
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
 
@@ -6803,6 +6804,45 @@ uint16_t qdf_nbuf_get_radiotap_len(qdf_nbuf_t nbuf)
 uint8_t *qdf_nbuf_ieee80211_get_dest_mac(qdf_nbuf_t nbuf)
 {
 	return ieee80211_get_DA((struct ieee80211_hdr *)qdf_nbuf_data(nbuf));
+}
+
+QDF_STATUS qdf_nbuf_ieee80211_rem_qos_ctl(qdf_nbuf_t nbuf)
+{
+	struct ieee80211_hdr *dot11_hdr;
+	uint8_t *data;
+	uint8_t *qos_ctl;
+	uint32_t move_len;
+	qdf_size_t nbuf_len;
+	qdf_size_t qos_offset;
+
+	if (!nbuf)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	data = qdf_nbuf_data(nbuf);
+	nbuf_len = qdf_nbuf_len(nbuf);
+	dot11_hdr = (struct ieee80211_hdr *)data;
+
+	if (nbuf_len < sizeof(dot11_hdr->frame_control) ||
+	    nbuf_len < ieee80211_hdrlen(dot11_hdr->frame_control))
+		return QDF_STATUS_E_INVAL;
+
+	if (!ieee80211_is_data_qos(dot11_hdr->frame_control) ||
+	    !is_unicast_ether_addr(ieee80211_get_DA(dot11_hdr)))
+		return QDF_STATUS_E_INVAL;
+
+	qos_ctl = ieee80211_get_qos_ctl(dot11_hdr);
+	qos_offset = qos_ctl - data;
+	if (nbuf_len - qos_offset < IEEE80211_QOS_CTL_LEN)
+		return QDF_STATUS_E_INVAL;
+
+	if (qos_ctl[0] & IEEE80211_QOS_CTL_A_MSDU_PRESENT)
+		return QDF_STATUS_E_ALREADY;
+
+	move_len = nbuf_len - qos_offset - IEEE80211_QOS_CTL_LEN;
+	qdf_mem_move(qos_ctl, qos_ctl + IEEE80211_QOS_CTL_LEN, move_len);
+	qdf_nbuf_trim_tail(nbuf, IEEE80211_QOS_CTL_LEN);
+
+	return QDF_STATUS_SUCCESS;
 }
 #else
 static unsigned int qdf_nbuf_update_radiotap_vht_flags(

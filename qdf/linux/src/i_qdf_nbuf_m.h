@@ -163,7 +163,8 @@
  * @txpt_idx_value: Tx msdu flow pointer start idx
  * @txpt_idx_valid: Is txpt_idx_value is valid
  * @u.tx.dev.priv_cb_m.tx_page_pool_id: TX page pool ID (6 bits, 0-63)
- * @u.tx.dev.priv_cb_m.reserved: reserved bit
+ * @u.tx.dev.priv_cb_m.passthru_amsdu: QoS control was removed from a
+ *                                     passthrough AMSDU eligible packet
  *
  * @u.tx.ftype: mcast2ucast, TSO, SG, MESH
  * @u.tx.vdev_id: vdev (for protocol trace)
@@ -329,7 +330,7 @@ struct qdf_nbuf_cb {
 					uint8_t peer_search_idx_value;
 					uint8_t peer_search_idx_valid:1,
 						tx_page_pool_id:6,
-						reserved:1;
+						passthru_amsdu:1;
 				} priv_cb_m;
 			} dev;
 			uint8_t ftype;
@@ -639,6 +640,9 @@ QDF_COMPILE_TIME_ASSERT(qdf_nbuf_cb_size,
 #define QDF_NBUF_CB_TX_PAGE_POOL_ID(skb) \
 	(((struct qdf_nbuf_cb *)((skb)->cb))->u.tx.dev.priv_cb_m. \
 	 tx_page_pool_id)
+#define QDF_NBUF_CB_TX_PASSTHRU_AMSDU(skb) \
+	(((struct qdf_nbuf_cb *)((skb)->cb))->u.tx.dev.priv_cb_m. \
+	 passthru_amsdu)
 
 #define QDF_NBUF_CB_TX_EXTRA_FRAG_FLAGS_NOTIFY_COMP(skb) \
 	(((struct qdf_nbuf_cb *)((skb)->cb))->u.tx.dev.priv_cb_m. \
