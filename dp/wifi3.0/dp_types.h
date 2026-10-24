@@ -3309,6 +3309,7 @@ struct dp_arch_ops {
  * @direct_refill_support: direct refill support
  * @dal_d3_wow_support: DAL D3 WOW support
  * @passthru_ampdu_support: passthru_ampdu_support
+ * @passthru_amsdu_support: passthru amsdu support
  */
 struct dp_soc_features {
 	uint8_t pn_in_reo_dest:1,
@@ -3327,6 +3328,7 @@ struct dp_soc_features {
 	bool dal_d3_wow_support;
 #ifdef DRIVER_PASSTHRU_MODE
 	bool passthru_ampdu_support;
+	bool passthru_amsdu_support;
 #endif
 };
 
@@ -6705,8 +6707,18 @@ static inline bool dp_get_passthru_ampdu_support(struct dp_soc *soc)
 {
 	return soc->features.passthru_ampdu_support;
 }
+
+static inline bool dp_get_passthru_amsdu_support(struct dp_soc *soc)
+{
+	return soc->features.passthru_amsdu_support;
+}
 #else
 static inline bool dp_get_passthru_ampdu_support(struct dp_soc *soc)
+{
+	return false;
+}
+
+static inline bool dp_get_passthru_amsdu_support(struct dp_soc *soc)
 {
 	return false;
 }

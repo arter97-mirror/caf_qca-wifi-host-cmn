@@ -7381,6 +7381,7 @@ typedef enum {
 	wmi_service_skip_pmk_match_delete_support,
 	wmi_service_sta_dar_stats_support,
 	wmi_service_security_profile,
+	wmi_service_passthru_vdev_amsdu_support,
 	wmi_services_max,
 } wmi_conv_service_ids;
 #define WMI_SERVICE_UNAVAILABLE 0xFFFF
@@ -7797,6 +7798,7 @@ struct target_feature_set {
  * @conc_2vdev_dcs_stats_support: Support 2 vdev concurrency DCS
  * @smd_bss_transition_support: Support SMD BSS transition
  * @dw_lead_time: NAN DW lead tme
+ * @passthru_amsdu_support: amsdu support in passthru
  */
 typedef struct {
 	uint32_t num_vdevs;
@@ -7963,6 +7965,9 @@ typedef struct {
 	bool nan_offload_mode_enable;
 #endif
 	bool iot_temporal_mode_enabled;
+#ifdef DRIVER_PASSTHRU_MODE
+	bool passthru_amsdu_support;
+#endif
 } target_resource_config;
 
 /**

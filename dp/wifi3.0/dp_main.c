@@ -10483,9 +10483,20 @@ static void dp_set_passthru_ampdu_feature(struct dp_soc *soc,
 {
 	soc->features.passthru_ampdu_support = passthru_ampdu_support;
 }
+
+static inline void dp_set_passthru_amsdu_support(struct dp_soc *soc,
+						 bool passthru_amsdu_support)
+{
+	soc->features.passthru_amsdu_support = passthru_amsdu_support;
+}
 #else
 static inline void dp_set_passthru_ampdu_feature(struct dp_soc *soc,
 						 bool passthru_ampdu_support)
+{
+}
+
+static inline void dp_set_passthru_amsdu_support(struct dp_soc *soc,
+						 bool passthru_amsdu_support)
 {
 }
 #endif
@@ -10645,6 +10656,10 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 		dp_set_passthru_ampdu_feature(soc,
 					      val.cdp_passthru_ampdu_support);
 		break;
+	case CDP_CFG_PASSTHRU_AMSDU_SUPPORT:
+		dp_set_passthru_amsdu_support(soc,
+					      val.cdp_passthru_amsdu_support);
+		break;
 	default:
 		break;
 	}
@@ -10784,6 +10799,10 @@ static QDF_STATUS dp_get_psoc_param(struct cdp_soc_t *cdp_soc,
 		else
 			val->cdp_replenish_ring_size =
 				wlan_cfg_get_dp_soc_rxdma_refill_ring_size(wlan_cfg_ctx);
+		break;
+	case CDP_CFG_PASSTHRU_AMSDU_SUPPORT:
+		val->cdp_passthru_amsdu_support =
+				dp_get_passthru_amsdu_support(soc);
 		break;
 	default:
 		dp_warn("Invalid param: %u", param);
