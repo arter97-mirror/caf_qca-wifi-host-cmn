@@ -767,42 +767,12 @@ static inline void dp_monitor_print_pdev_rx_mon_stats(struct dp_pdev *pdev)
 {
 }
 
-static inline QDF_STATUS dp_monitor_config_enh_tx_capture(struct dp_pdev *pdev,
-							  uint32_t val,
-							  uint8_t mac_id)
-{
-	return QDF_STATUS_E_INVAL;
-}
-
 static inline QDF_STATUS dp_monitor_tx_peer_filter(struct dp_pdev *pdev,
 						   struct dp_peer *peer,
 						   uint8_t is_tx_pkt_cap_enable,
 						   uint8_t *peer_mac)
 {
 	return QDF_STATUS_E_INVAL;
-}
-
-static inline QDF_STATUS dp_monitor_config_enh_rx_capture(struct dp_pdev *pdev,
-							  uint32_t val)
-{
-	return QDF_STATUS_E_INVAL;
-}
-
-static inline
-QDF_STATUS dp_monitor_set_bpr_enable(struct dp_pdev *pdev, uint32_t val)
-{
-	return QDF_STATUS_E_FAILURE;
-}
-
-static inline
-int dp_monitor_set_filter_neigh_peers(struct dp_pdev *pdev, bool val)
-{
-	return 0;
-}
-
-static inline
-void dp_monitor_set_atf_stats_enable(struct dp_pdev *pdev, bool value)
-{
 }
 
 static inline
@@ -1045,12 +1015,6 @@ void dp_monitor_pdev_config_scan_spcl_vap(struct dp_pdev *pdev, bool val)
 {
 }
 
-static inline
-void dp_monitor_pdev_reset_scan_spcl_vap_stats_enable(struct dp_pdev *pdev,
-						      bool val)
-{
-}
-
 static inline QDF_STATUS
 dp_monitor_peer_tx_capture_get_stats(struct dp_soc *soc, struct dp_peer *peer,
 				     struct cdp_peer_tx_capture_stats *stats)
@@ -1094,13 +1058,6 @@ static inline void dp_monitor_soc_init(struct dp_soc *soc)
 
 static inline void dp_monitor_soc_deinit(struct dp_soc *soc)
 {
-}
-
-static inline
-QDF_STATUS dp_monitor_config_undecoded_metadata_capture(struct dp_pdev *pdev,
-							int val)
-{
-	return QDF_STATUS_SUCCESS;
 }
 
 static inline QDF_STATUS
@@ -3676,17 +3633,6 @@ dp_txrx_get_vdev_stats(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
  */
 void dp_rx_bar_stats_cb(struct dp_soc *soc, void *cb_ctxt,
 			union hal_reo_status *reo_status);
-
-uint16_t dp_tx_me_send_convert_ucast(struct cdp_soc_t *soc, uint8_t vdev_id,
-				     qdf_nbuf_t nbuf,
-				     uint8_t newmac[][QDF_MAC_ADDR_SIZE],
-				     uint8_t new_mac_cnt, uint8_t tid,
-				     bool is_igmp, bool is_dms_pkt);
-void dp_tx_me_alloc_descriptor(struct cdp_soc_t *soc, uint8_t pdev_id);
-
-void dp_tx_me_free_descriptor(struct cdp_soc_t *soc, uint8_t pdev_id);
-bool dp_peer_check_dms_capable_by_mac(struct cdp_soc_t *soc, uint8_t vdev_id,
-				      uint8_t *mac_addr);
 
 /**
  * dp_h2t_ext_stats_msg_send(): function to construct HTT message to pass to FW

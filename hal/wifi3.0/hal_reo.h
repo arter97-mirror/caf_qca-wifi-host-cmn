@@ -784,6 +784,7 @@ hal_get_tlv_hdr_size(hal_soc_handle_t hal_soc_hdl)
 }
 /* Function Proto-types */
 
+#ifndef CONFIG_BORON
 /**
  * hal_reo_init_cmd_ring() - Initialize descriptors of REO command SRNG
  *                           with command number
@@ -794,6 +795,7 @@ hal_get_tlv_hdr_size(hal_soc_handle_t hal_soc_hdl)
  */
 void hal_reo_init_cmd_ring(hal_soc_handle_t hal_soc_hdl,
 			   hal_ring_handle_t hal_ring_hdl);
+#endif /* CONFIG_BORON */
 
 #ifdef REO_SHARED_QREF_TABLE_EN
 /**

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -21,6 +22,7 @@
 #include "hal_reo.h"
 #include "qdf_module.h"
 
+#ifndef CONFIG_BORON
 void hal_reo_init_cmd_ring(hal_soc_handle_t hal_soc_hdl,
 			   hal_ring_handle_t hal_ring_hdl)
 {
@@ -52,3 +54,4 @@ void hal_reo_init_cmd_ring(hal_soc_handle_t hal_soc_hdl,
 	soc->reo_res_bitmap = 0;
 }
 qdf_export_symbol(hal_reo_init_cmd_ring);
+#endif /* CONFIG_BORON */

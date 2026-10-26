@@ -797,20 +797,6 @@ done:
 			continue;
 		}
 
-		if (qdf_unlikely(txrx_peer && (txrx_peer->nawds_enabled) &&
-				 (qdf_nbuf_is_da_mcbc(nbuf)) &&
-				 (hal_rx_get_mpdu_mac_ad4_valid(soc->hal_soc,
-								rx_tlv_hdr) ==
-				  false))) {
-			tid_stats->fail_cnt[NAWDS_MCAST_DROP]++;
-			DP_PEER_PER_PKT_STATS_INC(txrx_peer,
-						  rx.nawds_mcast_drop,
-						  1, 0);
-			dp_rx_nbuf_free(nbuf);
-			nbuf = next;
-			continue;
-		}
-
 		/*
 		 * Drop non-EAPOL frames from unauthorized peer.
 		 */
@@ -1503,17 +1489,6 @@ dp_rx_null_q_desc_handle_li(struct dp_soc *soc, qdf_nbuf_t nbuf,
 		goto drop_nbuf;
 	}
 
-	if (qdf_unlikely(txrx_peer->nawds_enabled &&
-			 hal_rx_msdu_end_da_is_mcbc_get(soc->hal_soc,
-			 rx_tlv_hdr) &&
-			 (hal_rx_get_mpdu_mac_ad4_valid(soc->hal_soc,
-			 rx_tlv_hdr) == false))) {
-		dp_err_rl("free buffer for multicast packet");
-		DP_PEER_PER_PKT_STATS_INC(txrx_peer, rx.nawds_mcast_drop, 1,
-					  0);
-		goto drop_nbuf;
-	}
-
 	if (!dp_wds_rx_policy_check(rx_tlv_hdr, vdev, txrx_peer)) {
 		dp_err_rl("mcast Policy Check Drop pkt");
 		DP_PEER_PER_PKT_STATS_INC(txrx_peer, rx.policy_check_drop, 1,
@@ -1543,8 +1518,7 @@ dp_rx_null_q_desc_handle_li(struct dp_soc *soc, qdf_nbuf_t nbuf,
 			 * leading to mismatch in BA windows.
 			 * To avoid this send max BA window during init.
 			 */
-				if (qdf_unlikely(vdev->mesh_vdev) ||
-				    qdf_unlikely(txrx_peer->nawds_enabled))
+				if (qdf_unlikely(vdev->mesh_vdev))
 					dp_rx_tid_setup_wifi3(
 						peer, BIT(tid),
 						hal_get_rx_max_ba_window(soc->hal_soc,tid),

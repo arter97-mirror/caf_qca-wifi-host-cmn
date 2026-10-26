@@ -1389,26 +1389,20 @@ struct cdp_soc_t {
 /**
  * enum cdp_peer_param_type - different types of parameters
  *			      to set values in peer
- * @CDP_CONFIG_NAWDS: Enable nawds mode
- * @CDP_CONFIG_NAC: Enable nac
  * @CDP_CONFIG_ISOLATION: Enable isolation
  * @CDP_CONFIG_IN_TWT: In TWT session or not
  * @CDP_CONFIG_MLD_PEER_VDEV: Change MLD peer's vdev
  * @CDP_CONFIG_PEER_FREQ: Set peer frequency
- * @CDP_CONFIG_PEER_DMS: Dms capability of peer
  * @CDP_CONFIG_TX_PKT_INFO: TX packet count
  * @CDP_CONFIG_RX_PKT_INFO: RX packet count
  * @CDP_CONFIG_PEER_BW: configure peer bandwidth
  * @CDP_CONFIG_PEER_ASSOC_STATE: set peer assoc state
  */
 enum cdp_peer_param_type {
-	CDP_CONFIG_NAWDS,
-	CDP_CONFIG_NAC,
 	CDP_CONFIG_ISOLATION,
 	CDP_CONFIG_IN_TWT,
 	CDP_CONFIG_MLD_PEER_VDEV,
 	CDP_CONFIG_PEER_FREQ,
-	CDP_CONFIG_PEER_DMS,
 	CDP_CONFIG_TX_PKT_INFO,
 	CDP_CONFIG_RX_PKT_INFO,
 	CDP_CONFIG_PEER_BW,
@@ -1418,66 +1412,32 @@ enum cdp_peer_param_type {
 /**
  * enum cdp_pdev_param_type - different types of parameters
  *			      to set values in pdev
- * @CDP_CONFIG_BPR_ENABLE: Enable bcast probe feature
- * @CDP_CONFIG_PRIMARY_RADIO: Configure radio as primary
  * @CDP_CONFIG_ENABLE_PERPKT_TXSTATS: Enable per packet statistics
  * @CDP_CONFIG_IGMPMLD_OVERRIDE: Override IGMP/MLD
  * @CDP_CONFIG_IGMPMLD_TID: Configurable TID value when igmmld_override is set
  * @CDP_CONFIG_ARP_DBG_CONF: Enable ARP debug
- * @CDP_CONFIG_CAPTURE_LATENCY: Capture time latency
- * @CDP_INGRESS_STATS: Accumulate ingress statistics
- * @CDP_OSIF_DROP: Accumulate drops in OSIF layer
- * @CDP_CONFIG_ENH_RX_CAPTURE: Enable enhanced RX capture
- * @CDP_CONFIG_ENH_TX_CAPTURE: Enable enhanced TX capture
- * @CDP_CONFIG_HMMC_TID_OVERRIDE: Enable hmmc tid override
- * @CDP_CONFIG_HMMC_TID_VALUE: set hmmc tid value
  * @CDP_CHAN_NOISE_FLOOR: set channel noise floor
- * @CDP_CONFIG_VOW: set/get vow config
  * @CDP_TIDQ_OVERRIDE: set/get tid queue override
  * @CDP_TIDMAP_PRTY: set/get tid map prty
  * @CDP_TX_PENDING: get tx pending
- * @CDP_FILTER_NEIGH_PEERS: filter neighbour peers
- * @CDP_SET_ATF_STATS_ENABLE: set ATF stats flag
  * @CDP_CONFIG_SPECIAL_VAP: Configure Special vap
- * @CDP_RESET_SCAN_SPCL_VAP_STATS_ENABLE: Enable scan spcl vap stats reset
- * @CDP_CONFIG_ENHANCED_STATS_ENABLE:
- * @CDP_ISOLATION: set isolation flag
- * @CDP_CONFIG_UNDECODED_METADATA_CAPTURE_ENABLE: Undecoded metadata capture
  * @CDP_CONFIG_RXDMA_BUF_RING_SIZE: RXDMA buffer ring size configure
- * @CDP_CONFIG_DELAY_STATS: set/get delay stats
  * @CDP_CONFIG_CUST_BEGIN: Customer enum begin
  * @CDP_CONFIG_CUST_END: Customer enum end
  * @CDP_CONFIG_LAST: Last enum
  * @CDP_CONFIG_MAX: Max enum
  */
 enum cdp_pdev_param_type {
-	CDP_CONFIG_BPR_ENABLE,
-	CDP_CONFIG_PRIMARY_RADIO,
 	CDP_CONFIG_ENABLE_PERPKT_TXSTATS,
 	CDP_CONFIG_IGMPMLD_OVERRIDE,
 	CDP_CONFIG_IGMPMLD_TID,
 	CDP_CONFIG_ARP_DBG_CONF,
-	CDP_CONFIG_CAPTURE_LATENCY,
-	CDP_INGRESS_STATS,
-	CDP_OSIF_DROP,
-	CDP_CONFIG_ENH_RX_CAPTURE,
-	CDP_CONFIG_ENH_TX_CAPTURE,
-	CDP_CONFIG_HMMC_TID_OVERRIDE,
-	CDP_CONFIG_HMMC_TID_VALUE,
 	CDP_CHAN_NOISE_FLOOR,
-	CDP_CONFIG_VOW,
 	CDP_TIDQ_OVERRIDE,
 	CDP_TIDMAP_PRTY,
 	CDP_TX_PENDING,
-	CDP_FILTER_NEIGH_PEERS,
-	CDP_SET_ATF_STATS_ENABLE,
 	CDP_CONFIG_SPECIAL_VAP,
-	CDP_RESET_SCAN_SPCL_VAP_STATS_ENABLE,
-	CDP_CONFIG_ENHANCED_STATS_ENABLE,
-	CDP_ISOLATION,
-	CDP_CONFIG_UNDECODED_METADATA_CAPTURE_ENABLE,
 	CDP_CONFIG_RXDMA_BUF_RING_SIZE,
-	CDP_CONFIG_DELAY_STATS,
 
 	/* Add QCA enums above this */
 	CDP_CONFIG_CUST_BEGIN,
@@ -1490,11 +1450,8 @@ enum cdp_pdev_param_type {
  * typedef cdp_config_param_type - union of different types of parameters
  *			to set values into dp handles.
  *
- * @cdp_peer_param_nawds: Enable nawds mode
  * @cdp_peer_param_isolation: Enable isolation
- * @cdp_peer_param_dms: Enable dms
  * @cdp_peer_param_in_twt: in TWT session or not
- * @cdp_peer_param_nac: Enable nac
  * @cdp_peer_param_freq: Peer frequency
  * @cdp_peer_param_bw: peer bandwidth
  * @cdp_peer_param_assoc_done: peer assoc param
@@ -1528,36 +1485,21 @@ enum cdp_pdev_param_type {
  * @cdp_vdev_paran_wds_ext_ap_bridge: enable/disable ap_bridge for wds_ext peers
  * @cdp_passthru_vdev_freq: passthru vdev frequency
  *
- * @cdp_pdev_param_bpr_enable: Enable bcast probe feature
- * @cdp_pdev_param_primary_radio: Configure radio as primary
  * @cdp_pdev_param_en_perpkt_txstats: Enable per packet statistics
  * @cdp_pdev_param_igmpmld_override: Override IGMP/MLD
  * @cdp_pdev_param_igmpmld_tid: TID value when igmmld_override is set
  * @cdp_pdev_param_arp_dbg_conf: Enable ARP debug
- * @cdp_pdev_param_cptr_latcy: Capture time latency
- * @cdp_pdev_param_ingrs_stats: Accumulate ingress statistics
- * @cdp_pdev_param_osif_drop: Accumulate drops in OSIF layer
- * @cdp_pdev_param_en_rx_cap: Enable enhanced RX capture
- * @cdp_pdev_param_en_tx_cap: Enable enhanced TX capture
- * @cdp_pdev_param_hmmc_tid_ovrd: Enable hmmc tid override
- * @cdp_pdev_param_hmmc_tid: set hmmc tid value
  * @cdp_pdev_param_tx_capture: set tx capture
  * @cdp_pdev_param_chn_noise_flr: set channel noise floor
- * @cdp_pdev_param_cfg_vow: set/get vow config
- * @cdp_pdev_param_cfg_delay_stats: set/get delayed stats
  * @cdp_pdev_param_tidq_override: set/get tid queue override
  * @cdp_pdev_param_tidmap_prty: set/get tid map prty
  * @cdp_pdev_param_tx_pending: get tx pending
- * @cdp_pdev_param_fltr_neigh_peers: filter neighbour peers
- * @cdp_pdev_param_atf_stats_enable: ATF stats enable
  * @cdp_pdev_param_config_special_vap: Configure Special vap
- * @cdp_pdev_param_isolation : set isolation mode
  *
  * @cdp_psoc_param_en_rate_stats: set rate stats enable/disable
  * @cdp_psoc_param_en_nss_cfg: set nss cfg
  * @cdp_ipa_enabled : set ipa mode
  * @cdp_psoc_param_vdev_stats_hw_offload: Configure HW vdev stats offload
- * @cdp_pdev_param_undecoded_metadata_enable: Undecoded metadata capture enable
  * @cdp_sawf_enabled: SAWF enable/disable
  * @cdp_sawf_msduq_reclaim_enabled: SAWF MSDUQ reclaim enable/disable
  * @cdp_sawf_stats: SAWF stats config
@@ -1602,10 +1544,7 @@ enum cdp_pdev_param_type {
  */
 typedef union cdp_config_param_t {
 	/* peer params */
-	bool cdp_peer_param_nawds;
 	bool cdp_peer_param_isolation;
-	bool cdp_peer_param_dms;
-	uint8_t cdp_peer_param_nac;
 	bool cdp_peer_param_in_twt;
 	uint32_t cdp_peer_param_freq;
 	enum cdp_peer_bw cdp_peer_param_bw;
@@ -1614,7 +1553,6 @@ typedef union cdp_config_param_t {
 	/* vdev params */
 	bool cdp_vdev_param_wds;
 	bool cdp_vdev_param_mec;
-	bool cdp_vdev_param_nawds;
 	bool cdp_vdev_param_proxysta;
 	bool cdp_vdev_param_tdls_flags;
 	bool cdp_vdev_param_ap_brdg_en;
@@ -1647,32 +1585,16 @@ typedef union cdp_config_param_t {
 	qdf_freq_t cdp_passthru_vdev_freq;
 
 	/* pdev params */
-	bool cdp_pdev_param_cptr_latcy;
-	bool cdp_pdev_param_hmmc_tid_ovrd;
-	bool cdp_pdev_param_fltr_neigh_peers;
-	bool cdp_pdev_param_cfg_vow;
-	bool cdp_pdev_param_cfg_delay_stats;
-	uint8_t cdp_pdev_param_primary_radio;
-	uint8_t cdp_pdev_param_en_rx_cap;
-	uint8_t cdp_pdev_param_en_tx_cap;
 	uint8_t cdp_pdev_param_tx_capture;
-	uint8_t cdp_pdev_param_hmmc_tid;
 	uint8_t cdp_pdev_param_tidmap_prty;
 	uint8_t cdp_pdev_param_igmpmld_override;
 	uint8_t cdp_pdev_param_igmpmld_tid;
 	uint8_t cdp_pdev_param_arp_dbg_conf;
 	uint8_t cdp_pdev_param_tidq_override;
 	uint16_t cdp_pdev_param_chn_noise_flr;
-	int cdp_pdev_param_bpr_enable;
-	uint32_t cdp_pdev_param_ingrs_stats;
-	uint32_t cdp_pdev_param_osif_drop;
 	uint32_t cdp_pdev_param_en_perpkt_txstats;
 	uint32_t cdp_pdev_param_tx_pending;
-	bool cdp_pdev_param_atf_stats_enable;
 	bool cdp_pdev_param_config_special_vap;
-	bool cdp_pdev_param_reset_scan_spcl_vap_stats_enable;
-	bool cdp_pdev_param_enhanced_stats_enable;
-	bool cdp_pdev_param_isolation;
 
 	/* psoc params */
 	bool cdp_psoc_param_en_rate_stats;
@@ -1685,7 +1607,6 @@ typedef union cdp_config_param_t {
 	bool cdp_skip_bar_update;
 	bool cdp_ipa_enabled;
 	bool cdp_psoc_param_vdev_stats_hw_offload;
-	bool cdp_pdev_param_undecoded_metadata_enable;
 	bool cdp_sawf_enabled;
 	bool cdp_sawf_msduq_reclaim_enabled;
 	uint8_t cdp_sawf_stats;
@@ -1789,32 +1710,20 @@ enum cdp_pdev_bpr_param {
 /**
  * enum cdp_vdev_param_type - different types of parameters
  *			      to set values in vdev
- * @CDP_ENABLE_NAWDS: set nawds enable/disable
- * @CDP_ENABLE_MCAST_EN: enable/disable multicast enhancement
  * @CDP_ENABLE_WDS: wds sta
  * @CDP_ENABLE_MEC: MEC enable flags
- * @CDP_ENABLE_DA_WAR:
- * @CDP_ENABLE_PROXYSTA: proxy sta
  * @CDP_UPDATE_TDLS_FLAGS: tdls link flags
- * @CDP_CFG_WDS_AGING_TIMER: modify/stop wds aging timer
  * @CDP_ENABLE_AP_BRIDGE: set ap_bridging enable/disable
- * @CDP_ENABLE_CIPHER: set cipher type based on security
- * @CDP_ENABLE_QWRAP_ISOLATION: qwrap isolation mode
  * @CDP_UPDATE_MULTIPASS: enable/disable multipass
  * @CDP_TX_ENCAP_TYPE: tx encap type
  * @CDP_RX_DECAP_TYPE: rx decap type
  * @CDP_MESH_RX_FILTER: set mesh rx filter
- * @CDP_TID_VDEV_PRTY: set tid vdev prty
- * @CDP_TIDMAP_TBL_ID: set tidmap table id
  * @CDP_MESH_MODE: set mesh mode
  * @CDP_SAFEMODE: set safe mode
  * @CDP_DROP_UNENC: set drop unencrypted flag
- * @CDP_ENABLE_IGMP_MCAST_EN: enable/disable igmp multicast enhancement
- * @CDP_ENABLE_HLOS_TID_OVERRIDE: set hlos tid override flag
  * @CDP_CFG_WDS_EXT: enable/disable wds ext feature
  * @CDP_DROP_TX_MCAST: enable/disable tx mcast drop
  * @CDP_WDS_EXT_AP_BRIDGE: enable/disable ap_bridge for wds_ext peers
- * @CDP_ENABLE_PEER_AUTHORIZE: enable peer authorize flag
  * @CDP_ENABLE_PEER_TID_LATENCY: set peer tid latency enable flag
  * @CDP_SET_VAP_MESH_TID: Set latency tid in vap
  * @CDP_SKIP_BAR_UPDATE_AP: enable/disable bar
@@ -1822,47 +1731,32 @@ enum cdp_pdev_bpr_param {
  * @CDP_SET_MCAST_VDEV: Set primary mcast vdev
  * @CDP_RESET_MLO_MCAST_VDEV: Reset mlo mcast vdev settings
  * @CDP_SET_MCAST_VDEV_HW_UPDATE: Not in use
- * @CDP_DROP_3ADDR_MCAST: enable/disable drop 3addr multicast flag
- * @CDP_ENABLE_WRAP: qwrap ap
  * @CDP_ENABLE_TRAFFIC_END_INDICATION: enable/disable traffic end indication
  * @CDP_VDEV_TX_TO_FW: Set to_fw bit for tx packets for the vdev
  * @CDP_VDEV_SET_MAC_ADDR: Set mac address for vdev
  * @CDP_MONITOR_CHANNEL: monitor channel
  * @CDP_MONITOR_FREQUENCY: monitor frequency
- * @CDP_EAPOL_OVER_CONTROL_PORT_DISABLE: Disable eapol over control port
  * @CDP_VDEV_SET_PASSTHRU_FREQ: set passthru vdev frequency
  */
 enum cdp_vdev_param_type {
-	CDP_ENABLE_NAWDS,
-	CDP_ENABLE_MCAST_EN,
 	CDP_ENABLE_WDS,
 	CDP_ENABLE_MEC,
-	CDP_ENABLE_DA_WAR,
-	CDP_ENABLE_PROXYSTA,
 	CDP_UPDATE_TDLS_FLAGS,
-	CDP_CFG_WDS_AGING_TIMER,
 	CDP_ENABLE_AP_BRIDGE,
-	CDP_ENABLE_CIPHER,
-	CDP_ENABLE_QWRAP_ISOLATION,
 	CDP_UPDATE_MULTIPASS,
 	CDP_TX_ENCAP_TYPE,
 	CDP_RX_DECAP_TYPE,
 	CDP_MESH_RX_FILTER,
-	CDP_TID_VDEV_PRTY,
-	CDP_TIDMAP_TBL_ID,
 #ifdef MESH_MODE_SUPPORT
 	CDP_MESH_MODE,
 #endif
 	CDP_SAFEMODE,
 	CDP_DROP_UNENC,
-	CDP_ENABLE_IGMP_MCAST_EN,
-	CDP_ENABLE_HLOS_TID_OVERRIDE,
 #ifdef QCA_SUPPORT_WDS_EXTENDED
 	CDP_CFG_WDS_EXT,
 	CDP_DROP_TX_MCAST,
 	CDP_WDS_EXT_AP_BRIDGE,
 #endif /* QCA_SUPPORT_WDS_EXTENDED */
-	CDP_ENABLE_PEER_AUTHORIZE,
 #ifdef WLAN_SUPPORT_MESH_LATENCY
 	CDP_ENABLE_PEER_TID_LATENCY,
 	CDP_SET_VAP_MESH_TID,
@@ -1874,8 +1768,6 @@ enum cdp_vdev_param_type {
 	CDP_SET_MCAST_VDEV,
 	CDP_RESET_MLO_MCAST_VDEV,
 	CDP_SET_MCAST_VDEV_HW_UPDATE,
-	CDP_DROP_3ADDR_MCAST,
-	CDP_ENABLE_WRAP,
 #ifdef DP_TRAFFIC_END_INDICATION
 	CDP_ENABLE_TRAFFIC_END_INDICATION,
 #endif
@@ -1885,23 +1777,12 @@ enum cdp_vdev_param_type {
 	CDP_VDEV_SET_MAC_ADDR,
 	CDP_MONITOR_CHANNEL,
 	CDP_MONITOR_FREQUENCY,
-	CDP_EAPOL_OVER_CONTROL_PORT_DISABLE,
 	CDP_VDEV_SET_PASSTHRU_FREQ,
 };
 
 /**
  * enum cdp_psoc_param_type - different types of parameters
  *			      to set values in psoc
- * @CDP_ENABLE_RATE_STATS: set rate stats enable/disable
- * @CDP_SET_NSS_CFG: set nss cfg
- * @CDP_SET_PREFERRED_HW_MODE: set preferred hw mode
- * @CDP_CFG_PEER_EXT_STATS: Peer extended stats mode.
- * @CDP_IPA_ENABLE : set IPA enable mode.
- * @CDP_CFG_VDEV_STATS_HW_OFFLOAD: HW Vdev stats config
- * @CDP_SAWF_ENABLE:
- * @CDP_UMAC_RST_SKEL_ENABLE: Enable Umac reset skeleton code for debug
- * @CDP_SAWF_STATS: set SAWF stats config
- * @CDP_UMAC_RESET_STATS: UMAC reset stats
  * @CDP_CFG_RX_PEER_METADATA_VER: RX peer metadata configuration
  * @CDP_TXRX_HAL_SOC_HDL: HAL soc handle
  * @CDP_CFG_TX_DESC_NUM: number of TX descriptors config
@@ -1914,15 +1795,9 @@ enum cdp_vdev_param_type {
  * @CDP_CFG_RX_REFILL_POOL_NUM: RX refill pool size config param
  * @CDP_CFG_FISA_PARAMS: FISA params
  * @CDP_RX_PKT_TLV_SIZE: RX pkt tlv size
- * @CDP_CFG_AST_INDICATION_DISABLE: AST indication disable
- * @CDP_CFG_GET_MLO_OPER_MODE: Get MLO operation mode
- * @CDP_CFG_PEER_JITTER_STATS: Peer Jitter Stats
- * @CDP_CONFIG_DP_DEBUG_LOG: set/get dp debug logging
  * @CDP_FW_SUPPORT_ML_MON: FW support ML monitor
  * @CDP_MONITOR_FLAG: Monitor interface configuration
  * @CDP_CFG_REO_RINGS_MAPPING: Reo rings mapping configuration
- * @CDP_SCAN_RADIO_SUPPORT: Scan Radio capability
- * @CDP_SAWF_MSDUQ_RECLAIM_SUPPORT: To initiate msduq reclaim related functions
  * @CDP_VDEV_TX_NSS_SUPPORT: FW Support vdev Tx NSS command
  * @CDP_DYN_RESOURCE_MGR_SUPPORT: Dynamic RX buffer allocation support
  * @CDP_CFG_REPLENISH_RING_SIZE: Replenish ring size
@@ -1930,16 +1805,6 @@ enum cdp_vdev_param_type {
  * @CDP_CFG_PASSTHRU_AMSDU_SUPPORT: Passthru amsdu support
  */
 enum cdp_psoc_param_type {
-	CDP_ENABLE_RATE_STATS,
-	CDP_SET_NSS_CFG,
-	CDP_SET_PREFERRED_HW_MODE,
-	CDP_CFG_PEER_EXT_STATS,
-	CDP_IPA_ENABLE,
-	CDP_CFG_VDEV_STATS_HW_OFFLOAD,
-	CDP_SAWF_ENABLE,
-	CDP_UMAC_RST_SKEL_ENABLE,
-	CDP_SAWF_STATS,
-	CDP_UMAC_RESET_STATS,
 	CDP_CFG_RX_PEER_METADATA_VER,
 	CDP_TXRX_HAL_SOC_HDL,
 	CDP_CFG_TX_DESC_NUM,
@@ -1954,17 +1819,9 @@ enum cdp_psoc_param_type {
 #endif
 	CDP_CFG_FISA_PARAMS,
 	CDP_RX_PKT_TLV_SIZE,
-	CDP_CFG_AST_INDICATION_DISABLE,
-	CDP_CFG_GET_MLO_OPER_MODE,
-	CDP_CFG_PEER_JITTER_STATS,
-	CDP_CONFIG_DP_DEBUG_LOG,
 	CDP_FW_SUPPORT_ML_MON,
 	CDP_MONITOR_FLAG,
 	CDP_CFG_REO_RINGS_MAPPING,
-	CDP_SCAN_RADIO_SUPPORT,
-#ifdef CONFIG_SAWF
-	CDP_SAWF_MSDUQ_RECLAIM_SUPPORT,
-#endif
 	CDP_VDEV_TX_NSS_SUPPORT,
 	CDP_DYN_RESOURCE_MGR_SUPPORT,
 	CDP_CFG_REPLENISH_RING_SIZE,

@@ -547,7 +547,6 @@ enum dp_intr_mode {
  * @dp_tx_frm_tso: TSO segment, with a modified IP header added
  * @dp_tx_frm_sg: SG segment
  * @dp_tx_frm_audio: Audio frames, a custom LLC/SNAP header added
- * @dp_tx_frm_me: Multicast to Unicast Converted frame
  * @dp_tx_frm_raw: Raw Frame
  * @dp_tx_frm_rmnet:
  */
@@ -556,7 +555,6 @@ enum dp_tx_frm_type {
 	dp_tx_frm_tso,
 	dp_tx_frm_sg,
 	dp_tx_frm_audio,
-	dp_tx_frm_me,
 	dp_tx_frm_raw,
 	dp_tx_frm_rmnet,
 };
@@ -5058,9 +5056,6 @@ struct dp_vdev {
 	/* WDS Aging timer period */
 	uint32_t wds_aging_timer_val;
 
-	/* NAWDS enabled */
-	bool nawds_enabled;
-
 	/* Multicast enhancement enabled */
 	uint8_t mcast_enhancement_en;
 
@@ -6161,11 +6156,9 @@ struct dp_local_link_id_peer_map {
  * @delay_stats: Peer delay stats
  * @jitter_stats: Peer jitter stats
  * @security: Security credentials
- * @nawds_enabled: NAWDS flag
  * @bss_peer: set for bss peer
  * @isolation: enable peer isolation for this peer
  * @wds_enabled: WDS peer
- * @is_dms: DMS enabled peer
  * @wds_ecm:
  * @flush_in_progress:
  * @bufq_info:
@@ -6203,11 +6196,9 @@ struct dp_txrx_peer {
 		u_int32_t michael_key[2]; /* relevant for TKIP */
 	} security[2]; /* 0 -> multicast, 1 -> unicast */
 
-	uint16_t nawds_enabled:1,
-		bss_peer:1,
+	uint16_t bss_peer:1,
 		isolation:1,
-		wds_enabled:1,
-		is_dms:1;
+		wds_enabled:1;
 #ifdef WDS_VENDOR_EXTENSION
 	dp_ecm_policy wds_ecm;
 #endif

@@ -3500,10 +3500,6 @@ QDF_STATUS dp_txrx_set_vdev_param_be(struct dp_soc *soc,
 		dp_tx_update_bank_profile(be_soc, be_vdev);
 		dp_tx_update_vp_profile(be_soc, be_vdev);
 		break;
-	case CDP_ENABLE_CIPHER:
-		if (vdev->tx_encap_type == htt_cmn_pkt_type_raw)
-			dp_tx_update_bank_profile(be_soc, be_vdev);
-		break;
 	case CDP_SET_MCAST_VDEV:
 		dp_txrx_set_mlo_mcast_primary_vdev_param_be(vdev, val);
 		break;

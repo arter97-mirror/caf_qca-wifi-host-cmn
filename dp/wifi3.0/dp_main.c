@@ -91,9 +91,6 @@ cdp_dump_flow_pool_info(struct cdp_soc_t *soc)
 #ifdef WLAN_SUPPORT_SCS
 #include "dp_scs.h"
 #endif
-#ifdef ATH_SUPPORT_IQUE
-#include "dp_txrx_me.h"
-#endif
 #if defined(DP_CON_MON)
 #ifndef REMOVE_PKT_LOG
 #include <pktlog_ac_api.h>
@@ -1393,14 +1390,12 @@ dp_print_peer_info(struct dp_soc *soc, struct dp_peer *peer, void *arg)
 
 	DP_PRINT_STATS(" peer id = %d"
 		       " peer_mac_addr = "QDF_MAC_ADDR_FMT
-		       " nawds_enabled = %d"
 		       " bss_peer = %d"
 		       " wds_enabled = %d"
 		       " tx_cap_enabled = %d"
 		       " rx_cap_enabled = %d",
 		       peer->peer_id,
 		       QDF_MAC_ADDR_REF(peer->mac_addr.raw),
-		       txrx_peer->nawds_enabled,
 		       txrx_peer->bss_peer,
 		       txrx_peer->wds_enabled,
 		       dp_monitor_is_tx_cap_enabled(peer),
@@ -1637,12 +1632,6 @@ void dp_pdev_update_fast_rx_flag(struct dp_soc *soc, struct dp_pdev *pdev)
 
 	qdf_spin_lock_bh(&pdev->vdev_list_lock);
 	TAILQ_FOREACH(vdev, &pdev->vdev_list, vdev_list_elem) {
-		/* Check if any VDEV has NAWDS enabled */
-		if (vdev->nawds_enabled) {
-			rx_fast_flag = false;
-			break;
-		}
-
 		/* Check if any VDEV has multipass enabled */
 		if (vdev->multipass_en) {
 			rx_fast_flag = false;
@@ -4424,7 +4413,6 @@ static void dp_pdev_deinit(struct cdp_pdev *txrx_pdev, int force)
 		return;
 
 	dp_dal_soc_deinit(pdev->soc);
-	dp_tx_me_exit(pdev);
 	dp_rx_pdev_buffers_free(pdev);
 	dp_rx_pdev_desc_pool_deinit(pdev);
 	dp_pdev_bkp_stats_detach(pdev);
@@ -8049,40 +8037,6 @@ void dp_vdev_set_mesh_rx_filter(struct cdp_vdev *vdev_hdl, uint32_t val)
 }
 #endif
 
-/**
- * dp_vdev_set_hlos_tid_override() - to set hlos tid override
- * @vdev: virtual device object
- * @val: value to be set
- *
- * Return: void
- */
-static
-void dp_vdev_set_hlos_tid_override(struct dp_vdev *vdev, uint32_t val)
-{
-	dp_cdp_info("%pK: val %d", vdev->pdev->soc, val);
-	if (val)
-		vdev->skip_sw_tid_classification |=
-			DP_TXRX_HLOS_TID_OVERRIDE_ENABLED;
-	else
-		vdev->skip_sw_tid_classification &=
-			~DP_TXRX_HLOS_TID_OVERRIDE_ENABLED;
-}
-
-/**
- * dp_vdev_get_hlos_tid_override() - to get hlos tid override flag
- * @vdev_hdl: virtual device object
- *
- * Return: 1 if this flag is set
- */
-static
-uint8_t dp_vdev_get_hlos_tid_override(struct cdp_vdev *vdev_hdl)
-{
-	struct dp_vdev *vdev = (struct dp_vdev *)vdev_hdl;
-
-	return !!(vdev->skip_sw_tid_classification &
-			DP_TXRX_HLOS_TID_OVERRIDE_ENABLED);
-}
-
 #ifdef VDEV_PEER_PROTOCOL_COUNT
 static void dp_enable_vdev_peer_protocol_count(struct cdp_soc_t *soc_hdl,
 					       int8_t vdev_id,
@@ -9061,42 +9015,6 @@ static void dp_txrx_stats_help(void)
 	dp_info(" 37 -- Host SRNG usage watermark stats");
 }
 
-#ifdef DP_UMAC_HW_RESET_SUPPORT
-/**
- * dp_umac_rst_skel_enable_update() - Update skel dbg flag for umac reset
- * @soc: dp soc handle
- * @en: ebable/disable
- *
- * Return: void
- */
-static void dp_umac_rst_skel_enable_update(struct dp_soc *soc, bool en)
-{
-	soc->umac_reset_ctx.skel_enable = en;
-	dp_cdp_debug("UMAC HW reset debug skeleton code enabled :%u",
-		     soc->umac_reset_ctx.skel_enable);
-}
-
-/**
- * dp_umac_rst_skel_enable_get() - Get skel dbg flag for umac reset
- * @soc: dp soc handle
- *
- * Return: enable/disable flag
- */
-static bool dp_umac_rst_skel_enable_get(struct dp_soc *soc)
-{
-	return soc->umac_reset_ctx.skel_enable;
-}
-#else
-static void dp_umac_rst_skel_enable_update(struct dp_soc *soc, bool en)
-{
-}
-
-static bool dp_umac_rst_skel_enable_get(struct dp_soc *soc)
-{
-	return false;
-}
-#endif
-
 #ifndef WLAN_SOFTUMAC_SUPPORT
 static void dp_print_reg_write_stats(struct dp_soc *soc)
 {
@@ -9226,32 +9144,6 @@ dp_print_host_stats(struct dp_vdev *vdev,
 		break;
 	}
 	return 0;
-}
-
-/**
- * dp_pdev_tid_stats_ingress_inc() - increment ingress_stack counter
- * @pdev: pdev handle
- * @val: increase in value
- *
- * Return: void
- */
-static void
-dp_pdev_tid_stats_ingress_inc(struct dp_pdev *pdev, uint32_t val)
-{
-	pdev->stats.tid_stats.ingress_stack += val;
-}
-
-/**
- * dp_pdev_tid_stats_osif_drop() - increment osif_drop counter
- * @pdev: pdev handle
- * @val: increase in value
- *
- * Return: void
- */
-static void
-dp_pdev_tid_stats_osif_drop(struct dp_pdev *pdev, uint32_t val)
-{
-	pdev->stats.tid_stats.osif_drop += val;
 }
 
 /**
@@ -9564,9 +9456,6 @@ static QDF_STATUS dp_set_peer_param(struct cdp_soc_t *cdp_soc,  uint8_t vdev_id,
 	}
 
 	switch (param) {
-	case CDP_CONFIG_NAWDS:
-		txrx_peer->nawds_enabled = val.cdp_peer_param_nawds;
-		break;
 	case CDP_CONFIG_ISOLATION:
 		dp_info("Peer " QDF_MAC_ADDR_FMT " vdev_id %d, isolation %d",
 			QDF_MAC_ADDR_REF(peer_mac), vdev_id,
@@ -9579,9 +9468,6 @@ static QDF_STATUS dp_set_peer_param(struct cdp_soc_t *cdp_soc,  uint8_t vdev_id,
 	case CDP_CONFIG_PEER_FREQ:
 		status =  dp_set_peer_freq(cdp_soc, vdev_id,
 					   peer_mac, param, val);
-		break;
-	case CDP_CONFIG_PEER_DMS:
-		txrx_peer->is_dms = val.cdp_peer_param_dms;
 		break;
 	case CDP_CONFIG_PEER_BW:
 		dp_peer_set_bw(soc, txrx_peer, val.cdp_peer_param_bw);
@@ -9727,20 +9613,12 @@ static QDF_STATUS dp_get_pdev_param(struct cdp_soc_t *cdp_soc, uint8_t pdev_id,
 		return QDF_STATUS_E_FAILURE;
 
 	switch (param) {
-	case CDP_CONFIG_VOW:
-		val->cdp_pdev_param_cfg_vow =
-				((struct dp_pdev *)pdev)->vow_stats;
-		break;
 	case CDP_TX_PENDING:
 		val->cdp_pdev_param_tx_pending = dp_get_tx_pending(pdev);
 		break;
 	case CDP_CONFIG_RXDMA_BUF_RING_SIZE:
 		val->cdp_rxdma_buf_ring_size =
 			wlan_cfg_get_rx_dma_buf_ring_size(((struct dp_pdev *)pdev)->wlan_cfg_ctx);
-		break;
-	case CDP_CONFIG_DELAY_STATS:
-		val->cdp_pdev_param_cfg_delay_stats =
-				((struct dp_pdev *)pdev)->delay_stats_flag;
 		break;
 	default:
 		return QDF_STATUS_E_FAILURE;
@@ -9770,36 +9648,6 @@ static QDF_STATUS dp_set_pdev_param(struct cdp_soc_t *cdp_soc, uint8_t pdev_id,
 		return QDF_STATUS_E_FAILURE;
 
 	switch (param) {
-	case CDP_CONFIG_BPR_ENABLE:
-		return dp_monitor_set_bpr_enable(pdev,
-						 val.cdp_pdev_param_bpr_enable);
-	case CDP_CONFIG_PRIMARY_RADIO:
-		pdev->is_primary = val.cdp_pdev_param_primary_radio;
-		break;
-	case CDP_CONFIG_CAPTURE_LATENCY:
-		pdev->latency_capture_enable = val.cdp_pdev_param_cptr_latcy;
-		break;
-	case CDP_INGRESS_STATS:
-		dp_pdev_tid_stats_ingress_inc(pdev,
-					      val.cdp_pdev_param_ingrs_stats);
-		break;
-	case CDP_OSIF_DROP:
-		dp_pdev_tid_stats_osif_drop(pdev,
-					    val.cdp_pdev_param_osif_drop);
-		break;
-	case CDP_CONFIG_ENH_RX_CAPTURE:
-		return dp_monitor_config_enh_rx_capture(pdev,
-						val.cdp_pdev_param_en_rx_cap);
-	case CDP_CONFIG_ENH_TX_CAPTURE:
-		return dp_monitor_config_enh_tx_capture(pdev,
-						val.cdp_pdev_param_en_tx_cap,
-						0);
-	case CDP_CONFIG_HMMC_TID_OVERRIDE:
-		pdev->hmmc_tid_override_en = val.cdp_pdev_param_hmmc_tid_ovrd;
-		break;
-	case CDP_CONFIG_HMMC_TID_VALUE:
-		pdev->hmmc_tid = val.cdp_pdev_param_hmmc_tid;
-		break;
 	case CDP_CHAN_NOISE_FLOOR:
 		pdev->chan_noise_floor = val.cdp_pdev_param_chn_noise_flr;
 		break;
@@ -9807,34 +9655,9 @@ static QDF_STATUS dp_set_pdev_param(struct cdp_soc_t *cdp_soc, uint8_t pdev_id,
 		dp_set_pdev_tidmap_prty_wifi3(pdev,
 					      val.cdp_pdev_param_tidmap_prty);
 		break;
-	case CDP_FILTER_NEIGH_PEERS:
-		dp_monitor_set_filter_neigh_peers(pdev,
-					val.cdp_pdev_param_fltr_neigh_peers);
-		break;
-	case CDP_SET_ATF_STATS_ENABLE:
-		dp_monitor_set_atf_stats_enable(pdev,
-					val.cdp_pdev_param_atf_stats_enable);
-		break;
-	case CDP_RESET_SCAN_SPCL_VAP_STATS_ENABLE:
-		dp_monitor_pdev_reset_scan_spcl_vap_stats_enable(pdev,
-				val.cdp_pdev_param_reset_scan_spcl_vap_stats_enable);
-		break;
-	case CDP_CONFIG_ENHANCED_STATS_ENABLE:
-		pdev->enhanced_stats_en = val.cdp_pdev_param_enhanced_stats_enable;
-		break;
-	case CDP_ISOLATION:
-		pdev->isolation = val.cdp_pdev_param_isolation;
-		break;
-	case CDP_CONFIG_UNDECODED_METADATA_CAPTURE_ENABLE:
-		return dp_monitor_config_undecoded_metadata_capture(pdev,
-				val.cdp_pdev_param_undecoded_metadata_enable);
-		break;
 	case CDP_CONFIG_RXDMA_BUF_RING_SIZE:
 		wlan_cfg_set_rx_dma_buf_ring_size(pdev->wlan_cfg_ctx,
 						  val.cdp_rxdma_buf_ring_size);
-		break;
-	case CDP_CONFIG_VOW:
-		pdev->vow_stats = val.cdp_pdev_param_cfg_vow;
 		break;
 	default:
 		return QDF_STATUS_E_INVAL;
@@ -9965,45 +9788,6 @@ static QDF_STATUS dp_get_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 	case CDP_ENABLE_WDS:
 		val->cdp_vdev_param_wds = vdev->wds_enabled;
 		break;
-	case CDP_ENABLE_MEC:
-		val->cdp_vdev_param_mec = vdev->mec_enabled;
-		break;
-	case CDP_ENABLE_DA_WAR:
-		val->cdp_vdev_param_da_war = vdev->pdev->soc->da_war_enabled;
-		break;
-	case CDP_ENABLE_IGMP_MCAST_EN:
-		val->cdp_vdev_param_igmp_mcast_en = vdev->igmp_mcast_enhanc_en;
-		break;
-	case CDP_ENABLE_MCAST_EN:
-		val->cdp_vdev_param_mcast_en = vdev->mcast_enhancement_en;
-		break;
-	case CDP_ENABLE_HLOS_TID_OVERRIDE:
-		val->cdp_vdev_param_hlos_tid_override =
-			    dp_vdev_get_hlos_tid_override((struct cdp_vdev *)vdev);
-		break;
-	case CDP_ENABLE_PEER_AUTHORIZE:
-		val->cdp_vdev_param_peer_authorize =
-			    vdev->peer_authorize;
-		break;
-	case CDP_TX_ENCAP_TYPE:
-		val->cdp_vdev_param_tx_encap = vdev->tx_encap_type;
-		break;
-	case CDP_ENABLE_CIPHER:
-		val->cdp_vdev_param_cipher_en = vdev->sec_type;
-		break;
-#ifdef WLAN_SUPPORT_MESH_LATENCY
-	case CDP_ENABLE_PEER_TID_LATENCY:
-		val->cdp_vdev_param_peer_tid_latency_enable =
-			vdev->peer_tid_latency_enabled;
-		break;
-	case CDP_SET_VAP_MESH_TID:
-		val->cdp_vdev_param_mesh_tid =
-				vdev->mesh_tid_latency_config.latency_tid;
-		break;
-#endif
-	case CDP_DROP_3ADDR_MCAST:
-		val->cdp_drop_3addr_mcast = vdev->drop_3addr_mcast;
-		break;
 	case CDP_SET_MCAST_VDEV:
 		soc->arch_ops.txrx_get_vdev_mcast_param(soc, vdev, val);
 		break;
@@ -10024,17 +9808,14 @@ static QDF_STATUS dp_get_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 		val->cdp_vdev_param_mesh_mode = vdev->mesh_vdev;
 		break;
 #endif
-	case CDP_ENABLE_NAWDS:
-		val->cdp_vdev_param_nawds = vdev->nawds_enabled;
+#ifdef WLAN_SUPPORT_MESH_LATENCY
+	case CDP_ENABLE_PEER_TID_LATENCY:
+		val->cdp_vdev_param_peer_tid_latency_enable =
+			vdev->peer_tid_latency_enabled;
 		break;
-
-	case CDP_ENABLE_WRAP:
-		val->cdp_vdev_param_wrap = vdev->wrap_vdev;
-		break;
-
-#ifdef DP_TRAFFIC_END_INDICATION
-	case CDP_ENABLE_TRAFFIC_END_INDICATION:
-		val->cdp_vdev_param_twt_setup_enable = vdev->twt_setup_enable;
+	case CDP_SET_VAP_MESH_TID:
+		val->cdp_vdev_param_mesh_tid =
+				vdev->mesh_tid_latency_config.latency_tid;
 		break;
 #endif
 	case CDP_MONITOR_CHANNEL:
@@ -10084,7 +9865,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 	struct dp_soc *dsoc = (struct dp_soc *)cdp_soc;
 	struct dp_vdev *vdev =
 		dp_vdev_get_ref_by_id(dsoc, vdev_id, DP_MOD_ID_CDP);
-	uint32_t var = 0;
 	enum reg_wifi_band chan_band;
 
 	if (!vdev)
@@ -10101,48 +9881,14 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 			   dsoc, val.cdp_vdev_param_mec, vdev, vdev->vdev_id);
 		vdev->mec_enabled = val.cdp_vdev_param_mec;
 		break;
-	case CDP_ENABLE_DA_WAR:
-		dp_cdp_err("%pK: da_war_enable %d for vdev(%pK) id(%d)",
-			   dsoc, val.cdp_vdev_param_da_war, vdev, vdev->vdev_id);
-		vdev->pdev->soc->da_war_enabled = val.cdp_vdev_param_da_war;
-		dp_wds_flush_ast_table_wifi3(((struct cdp_soc_t *)
-					     vdev->pdev->soc));
-		break;
-	case CDP_ENABLE_NAWDS:
-		vdev->nawds_enabled = val.cdp_vdev_param_nawds;
-		break;
-	case CDP_ENABLE_MCAST_EN:
-		vdev->mcast_enhancement_en = val.cdp_vdev_param_mcast_en;
-		break;
-	case CDP_ENABLE_IGMP_MCAST_EN:
-		vdev->igmp_mcast_enhanc_en = val.cdp_vdev_param_igmp_mcast_en;
-		break;
-	case CDP_ENABLE_PROXYSTA:
-		vdev->proxysta_vdev = val.cdp_vdev_param_proxysta;
-		break;
 	case CDP_UPDATE_TDLS_FLAGS:
 		vdev->tdls_link_connected = val.cdp_vdev_param_tdls_flags;
-		break;
-	case CDP_CFG_WDS_AGING_TIMER:
-		var = val.cdp_vdev_param_aging_tmr;
-		if (!var)
-			qdf_timer_stop(&vdev->pdev->soc->ast_aging_timer);
-		else if (var != vdev->wds_aging_timer_val)
-			qdf_timer_mod(&vdev->pdev->soc->ast_aging_timer, var);
-
-		vdev->wds_aging_timer_val = var;
 		break;
 	case CDP_ENABLE_AP_BRIDGE:
 		if (wlan_op_mode_sta != vdev->opmode)
 			vdev->ap_bridge_enabled = val.cdp_vdev_param_ap_brdg_en;
 		else
 			vdev->ap_bridge_enabled = false;
-		break;
-	case CDP_ENABLE_CIPHER:
-		vdev->sec_type = val.cdp_vdev_param_cipher_en;
-		break;
-	case CDP_ENABLE_QWRAP_ISOLATION:
-		vdev->isolation_vdev = val.cdp_vdev_param_qwrap_isolation;
 		break;
 	case CDP_UPDATE_MULTIPASS:
 		vdev->multipass_en = val.cdp_vdev_param_update_multipass;
@@ -10155,12 +9901,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 	case CDP_RX_DECAP_TYPE:
 		vdev->rx_decap_type = val.cdp_vdev_param_rx_decap;
 		break;
-	case CDP_TID_VDEV_PRTY:
-		vdev->tidmap_prty = val.cdp_vdev_param_tidmap_prty;
-		break;
-	case CDP_TIDMAP_TBL_ID:
-		vdev->tidmap_tbl_id = val.cdp_vdev_param_tidmap_tbl_id;
-		break;
 #ifdef MESH_MODE_SUPPORT
 	case CDP_MESH_RX_FILTER:
 		dp_vdev_set_mesh_rx_filter((struct cdp_vdev *)vdev,
@@ -10171,12 +9911,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 				      val.cdp_vdev_param_mesh_mode);
 		break;
 #endif
-	case CDP_ENABLE_HLOS_TID_OVERRIDE:
-		dp_info("vdev_id %d enable hlod tid override %d", vdev_id,
-			val.cdp_vdev_param_hlos_tid_override);
-		dp_vdev_set_hlos_tid_override(vdev,
-				val.cdp_vdev_param_hlos_tid_override);
-		break;
 #ifdef QCA_SUPPORT_WDS_EXTENDED
 	case CDP_CFG_WDS_EXT:
 		dp_info("vdev_id %u wds_ext_enabled %d", vdev_id,
@@ -10197,9 +9931,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 					val.cdp_vdev_paran_wds_ext_ap_bridge;
 		break;
 #endif
-	case CDP_ENABLE_PEER_AUTHORIZE:
-		vdev->peer_authorize = val.cdp_vdev_param_peer_authorize;
-		break;
 #ifdef WLAN_SUPPORT_MESH_LATENCY
 	case CDP_ENABLE_PEER_TID_LATENCY:
 		dp_info("vdev_id %d enable peer tid latency %d", vdev_id,
@@ -10222,14 +9953,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 		vdev->skip_bar_update_last_ts = 0;
 		break;
 #endif
-	case CDP_DROP_3ADDR_MCAST:
-		dp_info("vdev_id %d drop 3 addr mcast :%d", vdev_id,
-			val.cdp_drop_3addr_mcast);
-		vdev->drop_3addr_mcast = val.cdp_drop_3addr_mcast;
-		break;
-	case CDP_ENABLE_WRAP:
-		vdev->wrap_vdev = val.cdp_vdev_param_wrap;
-		break;
 #ifdef DP_TRAFFIC_END_INDICATION
 	case CDP_ENABLE_TRAFFIC_END_INDICATION:
 		vdev->twt_setup_enable = val.cdp_vdev_param_twt_setup_enable;
@@ -10256,13 +9979,6 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 		chan_band = wlan_reg_freq_to_band(val.cdp_vdev_param_mon_freq);
 		dp_monitor_set_chan_freq(vdev, val.cdp_vdev_param_mon_freq);
 		dp_monitor_set_chan_band(vdev, chan_band);
-		break;
-	case CDP_EAPOL_OVER_CONTROL_PORT_DISABLE:
-		dp_cdp_err("%pK: eapol_over_control_port_disable %d for vdev(%pK) id(%d)",
-			   dsoc, val.cdp_eapol_over_control_port_disable,
-			   vdev, vdev->vdev_id);
-		vdev->eapol_over_control_port_disable =
-				val.cdp_eapol_over_control_port_disable;
 		break;
 	case CDP_VDEV_SET_PASSTHRU_FREQ:
 		if (vdev->opmode == wlan_op_mode_passthru)
@@ -10517,59 +10233,6 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 	struct wlan_cfg_dp_soc_ctxt *wlan_cfg_ctx = soc->wlan_cfg_ctx;
 
 	switch (param) {
-	case CDP_SET_NSS_CFG:
-		wlan_cfg_set_dp_soc_nss_cfg(wlan_cfg_ctx,
-					    val.cdp_psoc_param_en_nss_cfg);
-		/*
-		 * TODO: masked out based on the per offloaded radio
-		 */
-		switch (val.cdp_psoc_param_en_nss_cfg) {
-		case dp_nss_cfg_default:
-			break;
-		case dp_nss_cfg_first_radio:
-		/*
-		 * This configuration is valid for single band radio which
-		 * is also NSS offload.
-		 */
-		case dp_nss_cfg_dbdc:
-		case dp_nss_cfg_dbtc:
-			wlan_cfg_set_num_tx_desc_pool(wlan_cfg_ctx, 0);
-			wlan_cfg_set_num_tx_ext_desc_pool(wlan_cfg_ctx, 0);
-			wlan_cfg_set_num_tx_desc(wlan_cfg_ctx, 0);
-			wlan_cfg_set_num_tx_spl_desc(soc->wlan_cfg_ctx, 0);
-			wlan_cfg_set_num_tx_ext_desc(wlan_cfg_ctx, 0);
-			break;
-		default:
-			dp_cdp_err("%pK: Invalid offload config %d",
-				   soc, val.cdp_psoc_param_en_nss_cfg);
-		}
-
-			dp_cdp_err("%pK: nss-wifi<0> nss config is enabled"
-				   , soc);
-		break;
-	case CDP_SET_PREFERRED_HW_MODE:
-		soc->preferred_hw_mode = val.cdp_psoc_param_preferred_hw_mode;
-		break;
-	case CDP_IPA_ENABLE:
-		soc->wlan_cfg_ctx->ipa_enabled = val.cdp_ipa_enabled;
-		break;
-	case CDP_CFG_VDEV_STATS_HW_OFFLOAD:
-		wlan_cfg_set_vdev_stats_hw_offload_config(wlan_cfg_ctx,
-				val.cdp_psoc_param_vdev_stats_hw_offload);
-		break;
-	case CDP_SAWF_ENABLE:
-		wlan_cfg_set_sawf_config(wlan_cfg_ctx, val.cdp_sawf_enabled);
-		break;
-	case CDP_UMAC_RST_SKEL_ENABLE:
-		dp_umac_rst_skel_enable_update(soc, val.cdp_umac_rst_skel);
-		break;
-	case CDP_UMAC_RESET_STATS:
-		dp_umac_reset_stats_print(soc);
-		break;
-	case CDP_SAWF_STATS:
-		wlan_cfg_set_sawf_stats_config(wlan_cfg_ctx,
-					       val.cdp_sawf_stats);
-		break;
 	case CDP_CFG_RX_PEER_METADATA_VER:
 		dp_rx_peer_metadata_ver_update(
 				soc, val.cdp_peer_metadata_ver);
@@ -10608,13 +10271,6 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 						val.cdp_rx_refill_buf_pool_size);
 		break;
 #endif
-	case CDP_CFG_AST_INDICATION_DISABLE:
-		wlan_cfg_set_ast_indication_disable
-			(wlan_cfg_ctx, val.cdp_ast_indication_disable);
-		break;
-	case CDP_CONFIG_DP_DEBUG_LOG:
-		soc->dp_debug_log_en = val.cdp_psoc_param_dp_debug_log;
-		break;
 	case CDP_FW_SUPPORT_ML_MON:
 		soc->features.fw_support_ml_monitor =
 				val.cdp_fw_support_ml_mon;
@@ -10625,22 +10281,6 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 		soc->mon_flags = val.cdp_monitor_flag;
 		dp_info("monior interface flags: 0x%x", soc->mon_flags);
 		break;
-	case CDP_SCAN_RADIO_SUPPORT:
-		soc->scan_radio_support = val.cdp_scan_radio_support;
-		break;
-#ifdef CONFIG_SAWF
-	case CDP_SAWF_MSDUQ_RECLAIM_SUPPORT:
-		if (val.cdp_sawf_msduq_reclaim_enabled) {
-			wlan_cfg_set_sawf_msduq_reclaim_config(
-					soc->wlan_cfg_ctx, true);
-			dp_soc_sawf_msduq_timer_init(soc);
-		} else {
-			dp_soc_sawf_msduq_timer_deinit(soc);
-			wlan_cfg_set_sawf_msduq_reclaim_config(
-					soc->wlan_cfg_ctx, false);
-		}
-		break;
-#endif
 	case CDP_VDEV_TX_NSS_SUPPORT:
 		soc->features.vdev_tx_nss_support = val.cdp_tx_vdev_nss_support;
 		dp_info("FW supports Tx Vdev NSS report: %d",
@@ -10667,24 +10307,6 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 	return QDF_STATUS_SUCCESS;
 }
 
-#if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_MLO_MULTI_CHIP)
-/**
- * dp_get_mldev_mode: function to get mlo operation mode
- * @soc: soc structure for data path
- *
- * Return: uint8_t
- */
-static uint8_t dp_get_mldev_mode(struct dp_soc *soc)
-{
-	return soc->mld_mode_ap;
-}
-#else
-static uint8_t dp_get_mldev_mode(struct dp_soc *cdp_soc)
-{
-	return MLD_MODE_INVALID;
-}
-#endif
-
 /**
  * dp_get_psoc_param: function to get parameters in soc
  * @cdp_soc: DP soc handle
@@ -10706,17 +10328,6 @@ static QDF_STATUS dp_get_psoc_param(struct cdp_soc_t *cdp_soc,
 	wlan_cfg_ctx = soc->wlan_cfg_ctx;
 
 	switch (param) {
-	case CDP_CFG_PEER_EXT_STATS:
-		val->cdp_psoc_param_pext_stats =
-			wlan_cfg_is_peer_ext_stats_enabled(wlan_cfg_ctx);
-		break;
-	case CDP_CFG_VDEV_STATS_HW_OFFLOAD:
-		val->cdp_psoc_param_vdev_stats_hw_offload =
-			wlan_cfg_get_vdev_stats_hw_offload_config(wlan_cfg_ctx);
-		break;
-	case CDP_UMAC_RST_SKEL_ENABLE:
-		val->cdp_umac_rst_skel = dp_umac_rst_skel_enable_get(soc);
-		break;
 	case CDP_TXRX_HAL_SOC_HDL:
 		val->hal_soc_hdl = soc->hal_soc;
 		break;
@@ -10767,16 +10378,6 @@ static QDF_STATUS dp_get_psoc_param(struct cdp_soc_t *cdp_soc,
 	case CDP_RX_PKT_TLV_SIZE:
 		val->rx_pkt_tlv_size = soc->rx_pkt_tlv_size;
 		break;
-	case CDP_CFG_GET_MLO_OPER_MODE:
-		val->cdp_psoc_param_mlo_oper_mode = dp_get_mldev_mode(soc);
-		break;
-	case CDP_CFG_PEER_JITTER_STATS:
-		val->cdp_psoc_param_jitter_stats =
-			wlan_cfg_is_peer_jitter_stats_enabled(soc->wlan_cfg_ctx);
-		break;
-	case CDP_CONFIG_DP_DEBUG_LOG:
-		val->cdp_psoc_param_dp_debug_log = soc->dp_debug_log_en;
-		break;
 	case CDP_FW_SUPPORT_ML_MON:
 		val->cdp_fw_support_ml_mon =
 				soc->features.fw_support_ml_monitor;
@@ -10787,10 +10388,6 @@ static QDF_STATUS dp_get_psoc_param(struct cdp_soc_t *cdp_soc,
 		break;
 	case CDP_MONITOR_FLAG:
 		val->cdp_monitor_flag = soc->mon_flags;
-		break;
-	case CDP_VDEV_TX_NSS_SUPPORT:
-		val->cdp_tx_vdev_nss_support =
-					soc->features.vdev_tx_nss_support;
 		break;
 	case CDP_CFG_REPLENISH_RING_SIZE:
 		if (soc->features.direct_refill_support)
@@ -14624,14 +14221,6 @@ static struct cdp_ctrl_ops dp_ops_ctrl = {
 };
 
 static struct cdp_me_ops dp_ops_me = {
-#ifndef QCA_HOST_MODE_WIFI_DISABLED
-#ifdef ATH_SUPPORT_IQUE
-	.tx_me_alloc_descriptor = dp_tx_me_alloc_descriptor,
-	.tx_me_free_descriptor = dp_tx_me_free_descriptor,
-	.tx_me_convert_ucast = dp_tx_me_send_convert_ucast,
-	.is_peer_dms_capable = dp_peer_check_dms_capable_by_mac,
-#endif
-#endif
 };
 
 static struct cdp_host_stats_ops dp_ops_host_stats = {

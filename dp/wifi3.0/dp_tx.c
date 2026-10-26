@@ -36,9 +36,6 @@
 #endif
 #include "enet.h"
 #include "dp_internal.h"
-#ifdef ATH_SUPPORT_IQUE
-#include "dp_txrx_me.h"
-#endif
 #include "dp_hist.h"
 #ifdef WLAN_DP_FEATURE_SW_LATENCY_MGR
 #include <wlan_dp_swlm.h>
@@ -2183,10 +2180,6 @@ dp_tx_desc_release(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 		if (tx_desc->frm_type == dp_tx_frm_tso)
 			dp_tx_tso_desc_release(soc, tx_desc);
 
-		if (tx_desc->flags & DP_TX_DESC_FLAG_ME)
-			dp_tx_me_free_buf(tx_desc->pdev,
-					  tx_desc->msdu_ext_desc->me_buffer);
-
 		dp_tx_ext_desc_free(soc, tx_desc->msdu_ext_desc, desc_pool_id);
 
 		tx_desc->msdu_ext_desc = NULL;
@@ -2684,7 +2677,6 @@ struct dp_tx_ext_desc_elem_s *dp_tx_prepare_ext_desc(struct dp_vdev *vdev,
 
 	switch (msdu_info->frm_type) {
 	case dp_tx_frm_sg:
-	case dp_tx_frm_me:
 	case dp_tx_frm_raw:
 		seg_info = msdu_info->u.sg_info.curr_seg;
 		/* Update the buffer pointers in MSDU Extension Descriptor */
@@ -5698,10 +5690,6 @@ qdf_nbuf_t dp_tx_comp_free_buf(struct dp_soc *soc, struct dp_tx_desc_s *desc,
 			goto nbuf_free;
 		}
 	}
-	/* If it's ME frame, dont unmap the cloned nbuf's */
-	if ((desc->flags & DP_TX_DESC_FLAG_ME) && qdf_nbuf_is_cloned(nbuf))
-		goto nbuf_free;
-
 	dp_tx_desc_history_add(soc, desc->dma_addr, desc->nbuf, desc->id, type);
 	dp_tx_unmap(soc, desc);
 	desc->flags = desc->flags | DP_TX_DESC_FLAG_UNMAP_DONE;
@@ -5767,10 +5755,6 @@ qdf_nbuf_t dp_tx_send_msdu_multiple(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	uint16_t htt_tcl_metadata = 0;
 	struct dp_tx_queue *tx_q = &msdu_info->tx_queue;
 	struct cdp_tid_tx_stats *tid_stats = NULL;
-	uint8_t prep_desc_fail = 0, hw_enq_fail = 0;
-
-	if (msdu_info->frm_type == dp_tx_frm_me)
-		nbuf = msdu_info->u.sg_info.curr_seg->nbuf;
 
 	i = 0;
 	/* Print statement to track i and num_seg */
@@ -5787,40 +5771,6 @@ qdf_nbuf_t dp_tx_send_msdu_multiple(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 				tx_q->desc_pool_id);
 
 		if (!tx_desc) {
-			if (msdu_info->frm_type == dp_tx_frm_me) {
-				prep_desc_fail++;
-				dp_tx_me_free_buf(pdev,
-					(void *)(msdu_info->u.sg_info
-						.curr_seg->frags[0].vaddr));
-				if (prep_desc_fail == msdu_info->num_seg) {
-					/*
-					 * Unmap is needed only if descriptor
-					 * preparation failed for all segments.
-					 */
-					qdf_nbuf_unmap(soc->osdev,
-						       msdu_info->u.sg_info.
-						       curr_seg->nbuf,
-						       QDF_DMA_TO_DEVICE);
-				}
-				/*
-				 * Free the nbuf for the current segment
-				 * and make it point to the next in the list.
-				 * For me, there are as many segments as there
-				 * are no of clients.
-				 */
-				qdf_nbuf_free(msdu_info->u.sg_info
-					      .curr_seg->nbuf);
-				if (msdu_info->u.sg_info.curr_seg->next) {
-					msdu_info->u.sg_info.curr_seg =
-						msdu_info->u.sg_info
-						.curr_seg->next;
-					nbuf = msdu_info->u.sg_info
-					       .curr_seg->nbuf;
-				}
-				i++;
-				continue;
-			}
-
 			if (msdu_info->frm_type == dp_tx_frm_tso) {
 				dp_tx_tso_seg_history_add(
 						soc,
@@ -5846,13 +5796,6 @@ qdf_nbuf_t dp_tx_send_msdu_multiple(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 			goto done;
 		}
 
-		if (msdu_info->frm_type == dp_tx_frm_me) {
-			tx_desc->msdu_ext_desc->me_buffer =
-				(struct dp_tx_me_buf_t *)msdu_info->
-				u.sg_info.curr_seg->frags[0].vaddr;
-			tx_desc->flags |= DP_TX_DESC_FLAG_ME;
-		}
-
 		if (is_cce_classified)
 			tx_desc->flags |= DP_TX_DESC_FLAG_TO_FW;
 
@@ -5864,7 +5807,7 @@ qdf_nbuf_t dp_tx_send_msdu_multiple(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 		dp_tx_is_hp_update_required(i, msdu_info);
 
 		/*
-		 * For frames with multiple segments (TSO, ME), jump to next
+		 * For frames with multiple segments (TSO), jump to next
 		 * segment.
 		 */
 		if (msdu_info->frm_type == dp_tx_frm_tso) {
@@ -5909,40 +5852,6 @@ qdf_nbuf_t dp_tx_send_msdu_multiple(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 				    tid_tx_stats[tx_q->ring_id][msdu_info->tid];
 			tid_stats->swdrop_cnt[TX_HW_ENQUEUE]++;
 
-			if (msdu_info->frm_type == dp_tx_frm_me) {
-				hw_enq_fail++;
-				if (hw_enq_fail == msdu_info->num_seg) {
-					/*
-					 * Unmap is needed only if enqueue
-					 * failed for all segments.
-					 */
-					qdf_nbuf_unmap(soc->osdev,
-						       msdu_info->u.sg_info.
-						       curr_seg->nbuf,
-						       QDF_DMA_TO_DEVICE);
-				}
-				/*
-				 * Free the nbuf for the current segment
-				 * and make it point to the next in the list.
-				 * For me, there are as many segments as there
-				 * are no of clients.
-				 */
-				qdf_nbuf_free(msdu_info->u.sg_info
-					      .curr_seg->nbuf);
-				dp_tx_desc_release(soc, tx_desc,
-						   tx_q->desc_pool_id);
-				if (msdu_info->u.sg_info.curr_seg->next) {
-					msdu_info->u.sg_info.curr_seg =
-						msdu_info->u.sg_info
-						.curr_seg->next;
-					nbuf = msdu_info->u.sg_info
-					       .curr_seg->nbuf;
-				} else
-					break;
-				i++;
-				continue;
-			}
-
 			/*
 			 * For TSO frames, the nbuf users increment done for
 			 * the current segment has to be reverted, since the
@@ -5977,13 +5886,7 @@ qdf_nbuf_t dp_tx_send_msdu_multiple(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 		 * can be combined into 1
 		 */
 
-		/*
-		 * For Multicast-Unicast converted packets,
-		 * each converted frame (for a client) is represented as
-		 * 1 segment
-		 */
-		if ((msdu_info->frm_type == dp_tx_frm_sg) ||
-				(msdu_info->frm_type == dp_tx_frm_me)) {
+		if (msdu_info->frm_type == dp_tx_frm_sg) {
 			if (msdu_info->u.sg_info.curr_seg->next) {
 				msdu_info->u.sg_info.curr_seg =
 					msdu_info->u.sg_info.curr_seg->next;
@@ -6242,44 +6145,10 @@ static bool dp_check_exc_metadata(struct cdp_tx_exception_metadata *tx_exc)
 	return true;
 }
 
-#ifdef ATH_SUPPORT_IQUE
-bool dp_tx_mcast_enhance(struct dp_vdev *vdev, qdf_nbuf_t nbuf)
-{
-	qdf_ether_header_t *eh;
-	uint8_t xmit_type = qdf_nbuf_get_vdev_xmit_type(nbuf);
-	/* Mcast to Ucast Conversion*/
-	if (qdf_likely(!vdev->mcast_enhancement_en))
-		return true;
-
-	eh = (qdf_ether_header_t *)qdf_nbuf_data(nbuf);
-	if (DP_FRAME_IS_MULTICAST((eh)->ether_dhost) &&
-	    !DP_FRAME_IS_BROADCAST((eh)->ether_dhost)) {
-		dp_verbose_debug("Mcast frm for ME %pK", vdev);
-		qdf_nbuf_set_next(nbuf, NULL);
-
-		DP_STATS_INC_PKT(vdev, tx_i[xmit_type].mcast_en.mcast_pkt, 1,
-				 qdf_nbuf_len(nbuf));
-		if (dp_tx_prepare_send_me(vdev, nbuf) ==
-				QDF_STATUS_SUCCESS) {
-			return false;
-		}
-
-		if (qdf_unlikely(vdev->igmp_mcast_enhanc_en > 0)) {
-			if (dp_tx_prepare_send_igmp_me(vdev, nbuf) ==
-					QDF_STATUS_SUCCESS) {
-				return false;
-			}
-		}
-	}
-
-	return true;
-}
-#else
 bool dp_tx_mcast_enhance(struct dp_vdev *vdev, qdf_nbuf_t nbuf)
 {
 	return true;
 }
-#endif
 
 #ifdef QCA_SUPPORT_WDS_EXTENDED
 /**
@@ -6347,95 +6216,6 @@ dp_tx_per_pkt_vdev_id_check(qdf_nbuf_t nbuf, struct dp_vdev *vdev)
 
 	return QDF_STATUS_SUCCESS;
 }
-
-/**
- * dp_tx_nawds_handler() - NAWDS handler
- *
- * @soc: DP soc handle
- * @vdev: DP vdev handle
- * @msdu_info: msdu_info required to create HTT metadata
- * @nbuf: skb
- * @sa_peer_id:
- *
- * This API transfers the multicast frames with the peer id
- * on NAWDS enabled peer.
- *
- * Return: none
- */
-
-void dp_tx_nawds_handler(struct dp_soc *soc, struct dp_vdev *vdev,
-			 struct dp_tx_msdu_info_s *msdu_info,
-			 qdf_nbuf_t nbuf, uint16_t sa_peer_id)
-{
-	struct dp_peer *peer = NULL;
-	qdf_nbuf_t nbuf_clone = NULL;
-	uint16_t peer_id = DP_INVALID_PEER;
-	struct dp_txrx_peer *txrx_peer;
-	uint8_t link_id __maybe_unused = 0;
-
-	/* This check avoids pkt forwarding which is entered
-	 * in the ast table but still doesn't have valid peerid.
-	 */
-	if (sa_peer_id == HTT_INVALID_PEER)
-		return;
-
-	qdf_spin_lock_bh(&vdev->peer_list_lock);
-	TAILQ_FOREACH(peer, &vdev->peer_list, peer_list_elem) {
-		txrx_peer = dp_get_txrx_peer(peer);
-		if (!txrx_peer)
-			continue;
-
-		if (!txrx_peer->bss_peer && txrx_peer->nawds_enabled) {
-			peer_id = peer->peer_id;
-
-			if (!dp_peer_is_primary_link_peer(peer))
-				continue;
-
-			/* In the case of wds ext peer mcast traffic will be
-			 * sent as part of VLAN interface
-			 */
-			if (dp_peer_is_wds_ext_peer(txrx_peer))
-				continue;
-
-			/* Multicast packets needs to be
-			 * dropped in case of intra bss forwarding
-			 */
-			if (sa_peer_id == txrx_peer->peer_id) {
-				dp_tx_debug("multicast packet");
-				DP_PEER_PER_PKT_STATS_INC(txrx_peer,
-							  tx.nawds_mcast_drop,
-							  1, link_id);
-				continue;
-			}
-
-			nbuf_clone = qdf_nbuf_clone(nbuf);
-
-			if (!nbuf_clone) {
-				QDF_TRACE(QDF_MODULE_ID_DP,
-					  QDF_TRACE_LEVEL_ERROR,
-					  FL("nbuf clone failed"));
-				break;
-			}
-
-			nbuf_clone = dp_tx_send_msdu_single(vdev, nbuf_clone,
-							    msdu_info, peer_id,
-							    NULL);
-
-			if (nbuf_clone) {
-				dp_tx_debug("pkt send failed");
-				qdf_nbuf_free(nbuf_clone);
-			} else {
-				if (peer_id != DP_INVALID_PEER)
-					DP_PEER_PER_PKT_STATS_INC_PKT(txrx_peer,
-								      tx.nawds_mcast,
-								      1, qdf_nbuf_len(nbuf), link_id);
-			}
-		}
-	}
-
-	qdf_spin_unlock_bh(&vdev->peer_list_lock);
-}
-
 #ifdef WLAN_MCAST_MLO
 static inline bool
 dp_tx_check_mesh_vdev(struct dp_vdev *vdev,
@@ -6610,16 +6390,6 @@ dp_tx_send_exception(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	}
 
 	if (qdf_likely(tx_exc_metadata->is_intrabss_fwd)) {
-		if (qdf_unlikely(vdev->nawds_enabled)) {
-			/*
-			 * This is a multicast packet
-			 */
-			dp_tx_nawds_handler(soc, vdev, &msdu_info, nbuf,
-					    tx_exc_metadata->peer_id);
-			DP_STATS_INC_PKT(vdev, tx_i[xmit_type].nawds_mcast,
-					 1, qdf_nbuf_len(nbuf));
-		}
-
 		nbuf = dp_tx_send_msdu_single(vdev, nbuf, &msdu_info,
 					      DP_INVALID_PEER, NULL);
 	} else {
@@ -7369,33 +7139,6 @@ qdf_nbuf_t __dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 
 		goto send_multiple;
 
-	}
-
-	if (qdf_unlikely(vdev->nawds_enabled)) {
-		qdf_ether_header_t *eh = (qdf_ether_header_t *)
-					  qdf_nbuf_data(nbuf);
-		if (DP_FRAME_IS_MULTICAST((eh)->ether_dhost)) {
-			uint16_t sa_peer_id = DP_INVALID_PEER;
-
-			if (!soc->ast_offload_support) {
-				struct dp_ast_entry *ast_entry = NULL;
-
-				qdf_spin_lock_bh(&soc->ast_lock);
-				ast_entry = dp_peer_ast_hash_find_by_pdevid
-					(soc,
-					 (uint8_t *)(eh->ether_shost),
-					 vdev->pdev->pdev_id);
-				if (ast_entry)
-					sa_peer_id = ast_entry->peer_id;
-				qdf_spin_unlock_bh(&soc->ast_lock);
-			}
-
-			dp_tx_nawds_handler(soc, vdev, &msdu_info, nbuf,
-					    sa_peer_id);
-		}
-		peer_id = DP_INVALID_PEER;
-		DP_STATS_INC_PKT(vdev, tx_i[xmit_type].nawds_mcast,
-				 1, qdf_nbuf_len(nbuf));
 	}
 
 send_single:

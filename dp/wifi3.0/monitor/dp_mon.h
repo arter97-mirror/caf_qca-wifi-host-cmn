@@ -2395,14 +2395,6 @@ dp_monitor_flush_rings(struct dp_soc *soc, struct dp_vdev *vdev)
 	return monitor_ops->mon_flush_rings(soc, vdev);
 }
 
-/**
- * dp_monitor_config_undecoded_metadata_capture() - Monitor config
- * undecoded metadata capture
- * @pdev: point to pdev
- * @val: val
- *
- * Return: return QDF_STATUS
- */
 #ifdef QCA_UNDECODED_METADATA_SUPPORT
 static inline
 QDF_STATUS dp_monitor_config_undecoded_metadata_capture(struct dp_pdev *pdev,
@@ -2471,13 +2463,6 @@ dp_monitor_get_undecoded_metadata_phyrx_error_mask(struct dp_pdev *pdev,
 	return QDF_STATUS_SUCCESS;
 }
 #else
-static inline
-QDF_STATUS dp_monitor_config_undecoded_metadata_capture(struct dp_pdev *pdev,
-							int val)
-{
-	return QDF_STATUS_SUCCESS;
-}
-
 static inline QDF_STATUS
 dp_monitor_config_undecoded_metadata_phyrx_error_mask(struct dp_pdev *pdev,
 						      int mask1, int mask2)
@@ -3435,12 +3420,6 @@ static inline QDF_STATUS dp_monitor_config_enh_rx_capture(struct dp_pdev *pdev,
 
 	return monitor_ops->mon_config_enh_rx_capture(pdev, val);
 }
-#else
-static inline QDF_STATUS dp_monitor_config_enh_rx_capture(struct dp_pdev *pdev,
-							  uint32_t val)
-{
-	return QDF_STATUS_E_INVAL;
-}
 #endif
 
 #ifdef QCA_SUPPORT_BPR
@@ -3462,12 +3441,6 @@ static inline QDF_STATUS dp_monitor_set_bpr_enable(struct dp_pdev *pdev,
 	}
 
 	return monitor_ops->mon_set_bpr_enable(pdev, val);
-}
-#else
-static inline QDF_STATUS dp_monitor_set_bpr_enable(struct dp_pdev *pdev,
-						   uint32_t val)
-{
-	return QDF_STATUS_E_FAILURE;
 }
 #endif
 
@@ -3491,12 +3464,6 @@ int dp_monitor_set_filter_neigh_peers(struct dp_pdev *pdev, bool val)
 
 	return monitor_ops->mon_set_filter_neigh_peers(pdev, val);
 }
-#else
-static inline
-int dp_monitor_set_filter_neigh_peers(struct dp_pdev *pdev, bool val)
-{
-	return 0;
-}
 #endif
 
 #ifdef WLAN_ATF_ENABLE
@@ -3518,11 +3485,6 @@ void dp_monitor_set_atf_stats_enable(struct dp_pdev *pdev, bool value)
 	}
 
 	return monitor_ops->mon_set_atf_stats_enable(pdev, value);
-}
-#else
-static inline
-void dp_monitor_set_atf_stats_enable(struct dp_pdev *pdev, bool value)
-{
 }
 #endif
 
@@ -3993,12 +3955,6 @@ void dp_monitor_pdev_reset_scan_spcl_vap_stats_enable(struct dp_pdev *pdev,
 		return;
 
 	pdev->monitor_pdev->reset_scan_spcl_vap_stats_enable = val;
-}
-#else
-static inline
-void dp_monitor_pdev_reset_scan_spcl_vap_stats_enable(struct dp_pdev *pdev,
-						      bool val)
-{
 }
 #endif
 
