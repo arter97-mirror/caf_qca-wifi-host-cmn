@@ -11426,6 +11426,80 @@ static uint32_t dp_tx_get_num_ext_desc_capped(struct dp_soc *soc)
 	return dp_tx_ext_desc_pool_size_capped(soc, num_ext_desc);
 }
 
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+QDF_STATUS dp_tx_flow_pool_ext_tso_desc_alloc(struct dp_soc *soc,
+					      uint8_t pool_id)
+{
+	uint32_t num_ext_desc = dp_tx_get_num_ext_desc_capped(soc);
+	QDF_STATUS status;
+
+	status = dp_tx_ext_desc_pool_alloc_by_id(soc, num_ext_desc, pool_id);
+	if (QDF_IS_STATUS_ERROR(status))
+		return status;
+
+	status = dp_tx_ext_desc_pool_init_by_id(soc, num_ext_desc, pool_id);
+	if (QDF_IS_STATUS_ERROR(status))
+		goto free_ext;
+
+	status = dp_tx_tso_desc_pool_alloc_by_id(soc, num_ext_desc, pool_id);
+	if (QDF_IS_STATUS_ERROR(status))
+		goto deinit_ext;
+
+	status = dp_tx_tso_desc_pool_init_by_id(soc, num_ext_desc, pool_id);
+	if (QDF_IS_STATUS_ERROR(status))
+		goto free_tso;
+
+	status = dp_tx_tso_num_seg_pool_alloc_by_id(soc, num_ext_desc, pool_id);
+	if (QDF_IS_STATUS_ERROR(status))
+		goto deinit_tso;
+
+	status = dp_tx_tso_num_seg_pool_init_by_id(soc, num_ext_desc, pool_id);
+	if (QDF_IS_STATUS_ERROR(status))
+		goto free_num_seg;
+
+	return QDF_STATUS_SUCCESS;
+
+free_num_seg:
+	dp_tx_tso_num_seg_pool_free_by_id(soc, pool_id);
+deinit_tso:
+	dp_tx_tso_desc_pool_deinit_by_id(soc, pool_id);
+free_tso:
+	dp_tx_tso_desc_pool_free_by_id(soc, pool_id);
+deinit_ext:
+	dp_tx_ext_desc_pool_deinit_by_id(soc, pool_id);
+free_ext:
+	dp_tx_ext_desc_pool_free_by_id(soc, pool_id);
+
+	return status;
+}
+
+void dp_tx_flow_pool_ext_tso_desc_free(struct dp_soc *soc, uint8_t pool_id)
+{
+	struct dp_tx_ext_desc_pool_s *ext_pool;
+
+	ext_pool = dp_get_tx_ext_desc_pool(soc, pool_id);
+	if (!ext_pool->desc_pages.num_pages)
+		return;
+
+	dp_tx_tso_num_seg_pool_deinit_by_id(soc, pool_id);
+	dp_tx_tso_num_seg_pool_free_by_id(soc, pool_id);
+	dp_tx_tso_desc_pool_deinit_by_id(soc, pool_id);
+	dp_tx_tso_desc_pool_free_by_id(soc, pool_id);
+	dp_tx_ext_desc_pool_deinit_by_id(soc, pool_id);
+	dp_tx_ext_desc_pool_free_by_id(soc, pool_id);
+}
+#else
+QDF_STATUS dp_tx_flow_pool_ext_tso_desc_alloc(struct dp_soc *soc,
+					      uint8_t pool_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+void dp_tx_flow_pool_ext_tso_desc_free(struct dp_soc *soc, uint8_t pool_id)
+{
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
 #ifndef WLAN_SOFTUMAC_SUPPORT
 QDF_STATUS dp_soc_tx_desc_sw_pools_alloc(struct dp_soc *soc)
 {
