@@ -5039,6 +5039,7 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	wmi_ssid *ssid = NULL;
 	wmi_mac_addr *bssid;
 	size_t len = sizeof(*cmd);
+	uint32_t num_vendor_oui = 0;
 	size_t extraie_len_with_pad = 0;
 	size_t phymode_roundup = 0;
 	struct probe_req_allowlist_attr *ie_allowlist = &params->ie_allowlist;
@@ -5069,8 +5070,15 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	len += extraie_len_with_pad;
 
 	len += WMI_TLV_HDR_SIZE; /* Length of TLV for array of wmi_vendor_oui */
-	if (ie_allowlist->num_vendor_oui)
-		len += ie_allowlist->num_vendor_oui * sizeof(wmi_vendor_oui);
+	if (ie_allowlist->allow_list) {
+		if (ie_allowlist->num_vendor_oui > MAX_PROBE_REQ_OUIS) {
+			wmi_err("Invalid value for num_vendor_oui %u",
+				ie_allowlist->num_vendor_oui);
+			return QDF_STATUS_E_INVAL;
+		}
+		num_vendor_oui = ie_allowlist->num_vendor_oui;
+	}
+	len += num_vendor_oui * sizeof(wmi_vendor_oui);
 
 	len += WMI_TLV_HDR_SIZE; /* Length of TLV for array of scan phymode */
 	if (params->scan_f_wide_band)
@@ -5140,6 +5148,8 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 		wmi_fill_ie_allowlist_attrs(cmd->ie_bitmap,
 					    &cmd->num_vendor_oui,
 					    ie_allowlist);
+	else
+		cmd->num_vendor_oui = 0;
 
 	buf_ptr += sizeof(*cmd);
 	tmp_ptr = (uint32_t *) (buf_ptr + WMI_TLV_HDR_SIZE);
@@ -5199,14 +5209,14 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 
 	/* probe req ie allowlisting */
 	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
-		       ie_allowlist->num_vendor_oui * sizeof(wmi_vendor_oui));
+		       num_vendor_oui * sizeof(wmi_vendor_oui));
 
 	buf_ptr += WMI_TLV_HDR_SIZE;
 
-	if (cmd->num_vendor_oui) {
-		wmi_fill_vendor_oui(buf_ptr, cmd->num_vendor_oui,
+	if (num_vendor_oui) {
+		wmi_fill_vendor_oui(buf_ptr, num_vendor_oui,
 				    ie_allowlist->voui);
-		buf_ptr += cmd->num_vendor_oui * sizeof(wmi_vendor_oui);
+		buf_ptr += num_vendor_oui * sizeof(wmi_vendor_oui);
 	}
 
 	/* Add phy mode TLV if it's a wide band scan */
