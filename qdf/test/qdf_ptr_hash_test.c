@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2019 The Linux Foundation. All rights reserved.
  * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -174,6 +175,9 @@ static uint32_t qdf_ptr_hash_test_create_destroy(void)
 	uint32_t errors = 0;
 
 	QDF_BUG(ht);
+	if (!ht)
+		return 1;
+
 	errors += __qdf_ptr_hash_test_empty(ht);
 	errors += __qdf_ptr_hash_test_add_remove(ht);
 	errors += __qdf_ptr_hash_test_for_each(ht);
