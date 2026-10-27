@@ -376,6 +376,20 @@ void dp_tx_process_htt_completion_be(struct dp_soc *soc,
 		return;
 	}
 
+	/*
+	 * A descriptor already reaped by a TQM completion in this batch is
+	 * linked in the deferred completion list. Releasing it here would
+	 * free the nbuf and corrupt the descriptor freelist, so treat the
+	 * FW completion as a duplicate and leave the descriptor to the
+	 * deferred processing.
+	 */
+	if (qdf_unlikely(tx_desc->flags & DP_TX_DESC_FLAG_REAPED)) {
+		dp_tx_comp_alert("FW comp on REAPED desc, flgs = %x, id = %d",
+				 tx_desc->flags, tx_desc->id);
+		DP_STATS_INC(soc, tx.tx_desc_duplicate, 1);
+		return;
+	}
+
 	if (qdf_unlikely(tx_desc->vdev_id == DP_INVALID_VDEV_ID)) {
 		dp_tx_comp_info_rl("Invalid vdev_id %d", tx_desc->id);
 		tx_desc->flags |= DP_TX_DESC_FLAG_TX_COMP_ERR;
