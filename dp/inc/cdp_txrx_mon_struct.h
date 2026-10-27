@@ -368,8 +368,8 @@ struct cdp_mon_lpc_coc_stats {
  *  WAR is applied.
  * @mon_rx_bufs_replenished_dest: Rx buffers replenish count
  * @mon_rx_bufs_reaped_dest: Rx buffer reap count
- * @ppdu_id_mismatch: counter to track ppdu id mismatch in
- *  monitor status and monitor destination ring
+ * @dest_ppdu_id_lag_cnt: destination PPDU ID lags status PPDU ID
+ * @status_ppdu_id_lag_cnt: status PPDU ID lags destination PPDU ID
  * @ppdu_id_match: counter to track ppdu id match in
  *  monitor status and monitor destination ring
  * @status_ppdu_drop: Number of ppdu dropped from monitor status ring
@@ -437,7 +437,8 @@ struct cdp_pdev_mon_stats {
 	uint32_t status_buf_done_war;
 	uint32_t mon_rx_bufs_replenished_dest;
 	uint32_t mon_rx_bufs_reaped_dest;
-	uint32_t ppdu_id_mismatch;
+	uint32_t dest_ppdu_id_lag_cnt;
+	uint32_t status_ppdu_id_lag_cnt;
 	uint32_t ppdu_id_match;
 	uint32_t status_ppdu_drop;
 	uint32_t dest_ppdu_drop;

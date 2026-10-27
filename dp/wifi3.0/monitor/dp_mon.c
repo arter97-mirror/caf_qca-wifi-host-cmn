@@ -982,8 +982,10 @@ dp_print_pdev_rx_mon_stats(struct dp_pdev *pdev)
 			       rx_mon_stats->mon_rx_bufs_reaped_dest);
 		DP_PRINT_STATS("mon_rx_buf_replenished = %u",
 			       rx_mon_stats->mon_rx_bufs_replenished_dest);
-		DP_PRINT_STATS("ppdu_id_mismatch = %u",
-			       rx_mon_stats->ppdu_id_mismatch);
+		DP_PRINT_STATS("dest_ppdu_id_lag_cnt = %u",
+			       rx_mon_stats->dest_ppdu_id_lag_cnt);
+		DP_PRINT_STATS("status_ppdu_id_lag_cnt = %u",
+			       rx_mon_stats->status_ppdu_id_lag_cnt);
 		DP_PRINT_STATS("mpdu_ppdu_id_match_cnt = %d",
 			       rx_mon_stats->ppdu_id_match);
 		DP_PRINT_STATS("ppdus dropped frm status ring = %d",

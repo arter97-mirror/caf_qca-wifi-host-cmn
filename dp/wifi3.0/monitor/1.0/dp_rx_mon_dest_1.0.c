@@ -38,18 +38,26 @@
 #endif
 
 /*
- * PPDU id is from 0 to 64k-1. PPDU id read from status ring and PPDU id
- * read from destination ring shall track each other. If the distance of
- * two ppdu id is less than 20000. It is assume no wrap around. Otherwise,
- * It is assume wrap around.
- */
-#define NOT_PPDU_ID_WRAP_AROUND 20000
-/*
  * The destination ring processing is stuck if the destrination is not
  * moving while status ring moves 16 ppdu. the destination ring processing
  * skips this destination ring ppdu as walkaround
  */
 #define MON_DEST_RING_STUCK_MAX_CNT 16
+
+enum dp_rx_mon_mpdu_action {
+	DP_RX_MON_MPDU_PROCESS,
+	DP_RX_MON_MPDU_DROP,
+};
+
+/*
+ * PPDU IDs are 16-bit sequence numbers.  Use signed sequence-number
+ * comparison so wraparound is handled without a fixed distance threshold.
+ */
+static inline bool
+dp_rx_mon_ppdu_id_is_behind(uint32_t ppdu_id, uint32_t reference_ppdu_id)
+{
+	return (int16_t)((uint16_t)ppdu_id - (uint16_t)reference_ppdu_id) < 0;
+}
 
 #ifdef WLAN_TX_PKT_CAPTURE_ENH
 void
@@ -164,7 +172,7 @@ done:
  * @head_msdu: head of msdu to be popped
  * @tail_msdu: tail of msdu to be popped
  * @npackets: number of packet to be popped
- * @ppdu_id: ppdu id of processing ppdu
+ * @action: process or drop the MPDU
  * @head: head of descs list to be freed
  * @tail: tail of decs list to be freed
  * @rx_bufs_used: number of msdu in MPDU to be popped
@@ -174,7 +182,8 @@ done:
 static inline QDF_STATUS
 dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 	hal_rxdma_desc_t rxdma_dst_ring_desc, qdf_nbuf_t *head_msdu,
-	qdf_nbuf_t *tail_msdu, uint32_t *npackets, uint32_t *ppdu_id,
+	qdf_nbuf_t *tail_msdu, uint32_t *npackets,
+	enum dp_rx_mon_mpdu_action action,
 	union dp_rx_desc_list_elem_t **head,
 	union dp_rx_desc_list_elem_t **tail, uint32_t *rx_bufs_used)
 {
@@ -187,7 +196,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 	uint16_t num_msdus;
 	uint32_t rx_buf_size, rx_pkt_offset;
 	struct hal_buf_info buf_info;
-	uint32_t msdu_ppdu_id, msdu_cnt;
+	uint32_t msdu_cnt;
 	uint8_t *data = NULL;
 	uint32_t i;
 	uint32_t total_frag_len = 0, frag_len = 0;
@@ -233,6 +242,11 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 			mon_mac->rx_mon_stats.dest_mpdu_drop++;
 		}
 		rs->cdp_rs_rxdma_err = true;
+	}
+
+	if (!drop_mpdu && action == DP_RX_MON_MPDU_DROP) {
+		drop_mpdu = true;
+		mon_mac->rx_mon_stats.dest_mpdu_drop++;
 	}
 
 	is_frag = false;
@@ -319,8 +333,8 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 			data = dp_rx_mon_get_buffer_data(rx_desc);
 			rx_desc_tlv = HAL_RX_MON_DEST_GET_DESC(data);
 
-			dp_rx_mon_dest_debug("%pK: i=%d, ppdu_id=%x, num_msdus = %u",
-					     soc, i, *ppdu_id, num_msdus);
+			dp_rx_mon_dest_debug("%pK: i=%d, num_msdus = %u",
+					     soc, i, num_msdus);
 
 			if (is_first_msdu) {
 				if (!hal_rx_mpdu_start_tlv_tag_valid(
@@ -334,39 +348,10 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 					goto next_msdu;
 				}
 
-				msdu_ppdu_id = hal_rx_reo_ent_phy_ppdu_id_get(
-							soc->hal_soc,
-							rxdma_dst_ring_desc);
 				is_first_msdu = false;
-
-				dp_rx_mon_dest_debug("%pK: msdu_ppdu_id=%x",
-						     soc, msdu_ppdu_id);
-
-				if (*ppdu_id > msdu_ppdu_id)
-					dp_rx_mon_dest_debug("%pK: ppdu_id=%d "
-							     "msdu_ppdu_id=%d", soc,
-							     *ppdu_id, msdu_ppdu_id);
-
-				if ((*ppdu_id < msdu_ppdu_id) && (
-					(msdu_ppdu_id - *ppdu_id) <
-						NOT_PPDU_ID_WRAP_AROUND)) {
-					*ppdu_id = msdu_ppdu_id;
-					return QDF_STATUS_E_PENDING;
-				} else if ((*ppdu_id > msdu_ppdu_id) && (
-					(*ppdu_id - msdu_ppdu_id) >
-						NOT_PPDU_ID_WRAP_AROUND)) {
-					*ppdu_id = msdu_ppdu_id;
-					return QDF_STATUS_E_PENDING;
-				}
 
 				dp_tx_capture_get_user_id(dp_pdev,
 							  rx_desc_tlv);
-
-				if (*ppdu_id == msdu_ppdu_id)
-					mon_mac->rx_mon_stats.ppdu_id_match++;
-				else
-					mon_mac->rx_mon_stats.ppdu_id_mismatch
-						++;
 
 				mon_mac->mon_last_linkdesc_paddr =
 					buf_info.paddr;
@@ -793,7 +778,8 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 	void *mon_dst_srng;
 	union dp_rx_desc_list_elem_t *head = NULL;
 	union dp_rx_desc_list_elem_t *tail = NULL;
-	uint32_t ppdu_id;
+	uint32_t status_ppdu_id;
+	uint32_t dest_ppdu_id;
 	uint32_t rx_bufs_used;
 	uint32_t mpdu_rx_bufs_used;
 	int mac_for_pdev = mac_id;
@@ -832,7 +818,7 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 	}
 
 	pdev_id = pdev->pdev_id;
-	ppdu_id = mon_mac->ppdu_info.com_info.ppdu_id;
+	status_ppdu_id = mon_mac->ppdu_info.com_info.ppdu_id;
 	rx_bufs_used = 0;
 	rx_mon_stats = &mon_mac->rx_mon_stats;
 
@@ -841,6 +827,7 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 		qdf_nbuf_t head_msdu, tail_msdu;
 		uint32_t npackets;
 		uint32_t rx_bufs_dropped;
+		enum dp_rx_mon_mpdu_action action = DP_RX_MON_MPDU_PROCESS;
 
 		rx_bufs_dropped = 0;
 		head_msdu = (qdf_nbuf_t)NULL;
@@ -859,11 +846,51 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 			continue;
 		}
 
+		/*
+		 * Align the status and destination rings before consuming the
+		 * destination entry. Do not infer ordering from the numeric
+		 * PPDU distance because the only safe match here is an exact
+		 * match.
+		 */
+		dest_ppdu_id = hal_rx_reo_ent_phy_ppdu_id_get(
+				hal_soc, rxdma_dst_ring_desc);
+		if (qdf_unlikely(dest_ppdu_id != status_ppdu_id)) {
+			rx_mon_stats->stat_ring_ppdu_id_hist[
+				rx_mon_stats->ppdu_id_hist_idx] =
+				status_ppdu_id;
+			rx_mon_stats->dest_ring_ppdu_id_hist[
+				rx_mon_stats->ppdu_id_hist_idx] = dest_ppdu_id;
+			rx_mon_stats->ppdu_id_hist_idx =
+				(rx_mon_stats->ppdu_id_hist_idx + 1) &
+				(MAX_PPDU_ID_HIST - 1);
+
+			dp_rx_mon_dest_debug(
+				"%pK: dest_ppdu_id %x != status_ppdu_id %x",
+				soc, dest_ppdu_id, status_ppdu_id);
+
+			if (dp_rx_mon_ppdu_id_is_behind(dest_ppdu_id,
+							status_ppdu_id)) {
+				rx_mon_stats->dest_ppdu_id_lag_cnt++;
+				action = DP_RX_MON_MPDU_DROP;
+			} else {
+				/*
+				 * Status ring is stale. The current status nbuf
+				 * has already been consumed; process the next
+				 * one.
+				 */
+				rx_mon_stats->status_ppdu_id_lag_cnt++;
+				break;
+			}
+		} else {
+			rx_mon_stats->ppdu_id_match++;
+		}
+
 		status =
 			dp_rx_mon_mpdu_pop(soc, mac_id,
 					   rxdma_dst_ring_desc,
 					   &head_msdu, &tail_msdu,
-					   &npackets, &ppdu_id,
+					   &npackets,
+					   action,
 					   &head, &tail,
 					   &mpdu_rx_bufs_used);
 
@@ -882,10 +909,10 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 		if (mon_mac->mon_dest_ring_stuck_cnt >
 		    MON_DEST_RING_STUCK_MAX_CNT) {
 			dp_info("destination ring stuck: %d", status);
-			dp_info("ppdu_id status=%d dest=%d",
-				mon_mac->ppdu_info.com_info.ppdu_id, ppdu_id);
+			dp_info("status_ppdu_id=%d dest_ppdu_id=%d",
+				status_ppdu_id, dest_ppdu_id);
 			rx_mon_stats->mon_rx_dest_stuck++;
-			mon_mac->ppdu_info.com_info.ppdu_id = ppdu_id;
+			mon_mac->ppdu_info.com_info.ppdu_id = dest_ppdu_id;
 
 			if (status == QDF_STATUS_E_EXISTS) {
 				hal_srng_dst_get_next(hal_soc, mon_dst_srng);
@@ -894,7 +921,7 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 			}
 
 			status = dp_rx_mon_add_mismatch_entry(
-							soc, ppdu_id,
+							soc, dest_ppdu_id,
 							rxdma_dst_ring_desc,
 							mac_id);
 			if (status == QDF_STATUS_SUCCESS) {
@@ -905,21 +932,6 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 			}
 
 			continue;
-		}
-
-		if (ppdu_id != mon_mac->ppdu_info.com_info.ppdu_id) {
-			rx_mon_stats->stat_ring_ppdu_id_hist[
-				rx_mon_stats->ppdu_id_hist_idx] =
-				mon_mac->ppdu_info.com_info.ppdu_id;
-			rx_mon_stats->dest_ring_ppdu_id_hist[
-				rx_mon_stats->ppdu_id_hist_idx] = ppdu_id;
-			rx_mon_stats->ppdu_id_hist_idx =
-				(rx_mon_stats->ppdu_id_hist_idx + 1) &
-					(MAX_PPDU_ID_HIST - 1);
-			dp_rx_mon_dest_debug("%pK: ppdu_id %x != ppdu_info.com_info.ppdu_id %x",
-					     soc, ppdu_id,
-					     mon_mac->ppdu_info.com_info.ppdu_id);
-			break;
 		}
 
 		if (qdf_likely((head_msdu) && (tail_msdu))) {
