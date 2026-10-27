@@ -472,6 +472,7 @@ struct dp_pdev_be {
  * @mlo_stats: structure to hold stats for mlo unmapped peers
  * @mcast_primary: MLO Mcast primary vdev
  * @mlo_dev_ctxt: MLO device context pointer
+ * @aux_bank_id: Auxiliary bank id
  */
 struct dp_vdev_be {
 	struct dp_vdev vdev;
@@ -489,6 +490,9 @@ struct dp_vdev_be {
 #ifdef WLAN_FEATURE_11BE_MLO
 	struct dp_mlo_dev_ctxt *mlo_dev_ctxt;
 #endif /* WLAN_FEATURE_11BE_MLO */
+#ifdef DRIVER_PASSTHRU_MODE
+	int8_t aux_bank_id;
+#endif
 };
 
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_DP_MLO_DEV_CTX)

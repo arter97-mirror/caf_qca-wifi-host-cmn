@@ -5075,6 +5075,11 @@ struct dp_vdev {
 	/* vdev bank_id */
 	uint8_t bank_id;
 
+#ifdef DRIVER_PASSTHRU_MODE
+	/* vdev auxiliary bank_id */
+	uint8_t aux_bank_id;
+#endif
+
 	/* Mesh mode vdev */
 	uint32_t mesh_vdev;
 
