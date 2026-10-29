@@ -154,6 +154,8 @@ osif_populate_partner_links_roam_mlo_params(struct wlan_objmgr_vdev *roamed_vdev
 			if (QDF_IS_STATUS_ERROR(qdf_status))
 				continue;
 		}
+		if (link_id >= IEEE80211_MLD_MAX_NUM_LINKS)
+			continue;
 
 		link_info = mlo_mgr_get_ap_link_by_link_id(
 					roamed_vdev->mlo_dev_ctx,
@@ -212,6 +214,8 @@ osif_debug_mlo_roam_duplicate_bss(struct wlan_cm_connect_resp *rsp,
 	for (i = 0; i < rsp->ml_parnter_info.num_partner_links; i++) {
 		partner_info = &rsp->ml_parnter_info.partner_link_info[i];
 		link_id = partner_info->link_id;
+		if (link_id >= IEEE80211_MLD_MAX_NUM_LINKS)
+			continue;
 
 		if (!conn_rsp->links[link_id].bss)
 			continue;
@@ -229,6 +233,8 @@ osif_debug_mlo_roam_duplicate_bss(struct wlan_cm_connect_resp *rsp,
 				continue;
 			info = &rsp->ml_parnter_info.partner_link_info[j];
 			link_id_cmp = info->link_id;
+			if (link_id_cmp >= IEEE80211_MLD_MAX_NUM_LINKS)
+				continue;
 
 			if (!conn_rsp->links[link_id].bss)
 				continue;
@@ -268,6 +274,11 @@ static void osif_fill_mlo_roam_params(struct wlan_objmgr_vdev *vdev,
 		g_mlo_ctx->osif_ops->mlo_mgr_osif_clear_link_info(rsp->vdev_id);
 
 	assoc_link_id = wlan_vdev_get_link_id(vdev);
+	if (assoc_link_id >= IEEE80211_MLD_MAX_NUM_LINKS) {
+		osif_err("Invalid association link ID %u", assoc_link_id);
+		return;
+	}
+
 	osif_roam_populate_mlo_info_for_link(vdev, info,
 					     assoc_link_id, bss,
 					     wlan_vdev_mlme_get_macaddr(vdev),
