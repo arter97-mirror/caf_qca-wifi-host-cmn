@@ -21560,140 +21560,183 @@ send_rtt_pasn_auth_status_cmd_tlv(wmi_unified_t wmi_handle,
 	QDF_STATUS status = QDF_STATUS_E_INVAL;
 	wmi_buf_t buf;
 	wmi_rtt_pasn_auth_status_cmd_fixed_param *fixed_param;
+	wmi_rtt_pasn_auth_status_param *auth_status_tlv;
+	struct wlan_pasn_auth_status_peer_info *auth_status;
 	uint8_t *buf_ptr;
-	uint8_t i, total_cookie_len = 0;
-	size_t len = 0;
+	uint32_t i;
+	uint32_t batch_start = 0;
 	uint32_t pending_cnt = data->num_peers;
-	uint16_t max_entry_per_cmd = 0, max_entry_cnt = 0;
-	uint16_t num_entry = 0;
+	uint32_t num_entry;
+	size_t total_cookie_len;
+	size_t cookie_len;
+	size_t len;
+	size_t max_msg_len;
 
-	max_entry_per_cmd = (wmi_get_max_msg_len(wmi_handle) -
-			     sizeof(*fixed_param) -
-			     (2 *  WMI_TLV_HDR_SIZE)) /
-			     (sizeof(wmi_rtt_pasn_auth_status_param));
-
-	wmi_debug("max_entry_per_cmd:%u, data->num_peers:%u",
-		   max_entry_per_cmd, data->num_peers);
-
-	if (data->num_peers > max_entry_per_cmd)
-		max_entry_cnt = max_entry_per_cmd;
-	else
-		max_entry_cnt = data->num_peers;
+	max_msg_len = wmi_get_max_msg_len(wmi_handle);
 
 	while (pending_cnt) {
-		len = sizeof(*fixed_param) + WMI_TLV_HDR_SIZE;
-		if (pending_cnt >= max_entry_cnt)
-			num_entry = max_entry_cnt;
-		else
-			num_entry = pending_cnt;
+		len = sizeof(*fixed_param) + (2 * WMI_TLV_HDR_SIZE);
+		total_cookie_len = 0;
+		num_entry = 0;
 
-		len += num_entry * sizeof(wmi_rtt_pasn_auth_status_param);
-		for (i = 0; i < num_entry; i++) {
-			if (data->auth_status[i].status ==
+		while (num_entry < pending_cnt) {
+			auth_status =
+				&data->auth_status[batch_start + num_entry];
+
+			cookie_len = 0;
+
+			if (auth_status->status ==
 			    WLAN_PASN_AUTH_STATUS_PEER_COMEBACK)
-				total_cookie_len +=
-				data->auth_status[i].cookie_len;
+				cookie_len = auth_status->cookie_len;
+
+			if (len +
+			    sizeof(wmi_rtt_pasn_auth_status_param) +
+			    cookie_len > max_msg_len)
+				break;
+
+			len += sizeof(wmi_rtt_pasn_auth_status_param) +
+			       cookie_len;
+			total_cookie_len += cookie_len;
+			num_entry++;
 		}
 
-		len += WMI_TLV_HDR_SIZE + total_cookie_len;
+		if (!num_entry) {
+			wmi_err("PASN auth status entry exceeds WMI max length");
+			return QDF_STATUS_E_INVAL;
+		}
+
+		wmi_debug("batch_start:%u num_entry:%u pending_cnt:%u cookie_len:%zu len:%zu",
+			  batch_start, num_entry, pending_cnt,
+			  total_cookie_len, len);
+
 		buf = wmi_buf_alloc(wmi_handle, len);
 		if (!buf) {
 			wmi_err("wmi_buf_alloc failed");
 			return QDF_STATUS_E_NOMEM;
 		}
+
 		buf_ptr = (uint8_t *)wmi_buf_data(buf);
-		fixed_param = (wmi_rtt_pasn_auth_status_cmd_fixed_param *)
-			       wmi_buf_data(buf);
-		WMITLV_SET_HDR(&fixed_param->tlv_header,
+
+		fixed_param =
+			(wmi_rtt_pasn_auth_status_cmd_fixed_param *)buf_ptr;
+
+		WMITLV_SET_HDR(
+			&fixed_param->tlv_header,
 			WMITLV_TAG_STRUC_wmi_rtt_pasn_auth_status_cmd_fixed_param,
 			WMITLV_GET_STRUCT_TLVLEN(
-			wmi_rtt_pasn_auth_status_cmd_fixed_param));
+				wmi_rtt_pasn_auth_status_cmd_fixed_param));
+
 		buf_ptr += sizeof(*fixed_param);
 
-		WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
-			       (num_entry *
-			       sizeof(wmi_rtt_pasn_auth_status_param)));
+		WMITLV_SET_HDR(
+			buf_ptr,
+			WMITLV_TAG_ARRAY_STRUC,
+			num_entry *
+			sizeof(wmi_rtt_pasn_auth_status_param));
+
 		buf_ptr += WMI_TLV_HDR_SIZE;
 
 		for (i = 0; i < num_entry; i++) {
-			wmi_rtt_pasn_auth_status_param *auth_status_tlv =
+			auth_status =
+				&data->auth_status[batch_start + i];
+
+			auth_status_tlv =
 				(wmi_rtt_pasn_auth_status_param *)buf_ptr;
 
-			WMITLV_SET_HDR(&auth_status_tlv->tlv_header,
+			WMITLV_SET_HDR(
+				&auth_status_tlv->tlv_header,
 				WMITLV_TAG_STRUC_wmi_rtt_pasn_auth_status_param,
 				WMITLV_GET_STRUCT_TLVLEN(
-				wmi_rtt_pasn_auth_status_param));
+					wmi_rtt_pasn_auth_status_param));
 
 			WMI_CHAR_ARRAY_TO_MAC_ADDR(
-					data->auth_status[i].peer_mac.bytes,
-					&auth_status_tlv->peer_mac_addr);
+				auth_status->peer_mac.bytes,
+				&auth_status_tlv->peer_mac_addr);
+
 			WMI_CHAR_ARRAY_TO_MAC_ADDR(
-					data->auth_status[i].self_mac.bytes,
-					&auth_status_tlv->source_mac_addr);
-			auth_status_tlv->akm = cm_get_wmi_auth_type(
-						data->auth_status[i].akm);
+				auth_status->self_mac.bytes,
+				&auth_status_tlv->source_mac_addr);
+
+			auth_status_tlv->akm =
+				cm_get_wmi_auth_type(auth_status->akm);
+
 			auth_status_tlv->cipher_suite =
-						data->auth_status[i].cipher;
-			auth_status_tlv->status = data->auth_status[i].status;
+				auth_status->cipher;
 
-			/*
-			 * WLAN_PASN_AUTH_STATUS_PASN_COMEBACK Have two more fields.
-			 * @COOKIE_LEN: len of cookie array.
-			 * @COMEBACK: comeback after timer.
-			 */
-			if (data->auth_status[i].status ==
+			auth_status_tlv->status =
+				auth_status->status;
+
+			if (auth_status->status ==
 			    WLAN_PASN_AUTH_STATUS_PEER_COMEBACK) {
 				auth_status_tlv->cookie_len =
-				data->auth_status[i].cookie_len;
+					auth_status->cookie_len;
+
 				auth_status_tlv->timeout_value =
-				data->auth_status[i].comeback_after;
+					auth_status->comeback_after;
 			}
 
-			wmi_debug("peer_mac: " QDF_MAC_ADDR_FMT " self_mac:" QDF_MAC_ADDR_FMT " status:%d akm:%d cipher:%d comeback_after:%d cookie_length:%d i:%d vdev_id:%u",
-			  QDF_MAC_ADDR_REF(data->auth_status[i].peer_mac.bytes),
-			  QDF_MAC_ADDR_REF(data->auth_status[i].self_mac.bytes),
-			  auth_status_tlv->status,
-			  auth_status_tlv->akm,
-			  auth_status_tlv->cipher_suite,
-			  auth_status_tlv->timeout_value,
-			  auth_status_tlv->cookie_len,
-			  i, data->vdev_id);
+			wmi_debug("peer_mac: " QDF_MAC_ADDR_FMT " self_mac:" QDF_MAC_ADDR_FMT " status:%d akm:%d cipher:%d comeback_after:%d cookie_length:%d i:%u vdev_id:%u",
+				  QDF_MAC_ADDR_REF(auth_status->peer_mac.bytes),
+				  QDF_MAC_ADDR_REF(auth_status->self_mac.bytes),
+				  auth_status_tlv->status,
+				  auth_status_tlv->akm,
+				  auth_status_tlv->cipher_suite,
+				  auth_status_tlv->timeout_value,
+				  auth_status_tlv->cookie_len,
+				  i, data->vdev_id);
 
-			buf_ptr += sizeof(wmi_rtt_pasn_auth_status_param);
+			buf_ptr +=
+				sizeof(wmi_rtt_pasn_auth_status_param);
 		}
 
-		WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_BYTE,
+		WMITLV_SET_HDR(buf_ptr,
+			       WMITLV_TAG_ARRAY_BYTE,
 			       total_cookie_len);
+
 		buf_ptr += WMI_TLV_HDR_SIZE;
 
-		/*
-		 * accommodating variable len TLV cookie for
-		 * those peers which has status type
-		 * WLAN_PASN_AUTH_STATUS_PEER_COMEBACK
-		 */
 		for (i = 0; i < num_entry; i++) {
-			if (data->auth_status[i].status ==
-			    WLAN_PASN_AUTH_STATUS_PEER_COMEBACK) {
-				qdf_mem_copy(buf,
-					data->auth_status[i].cookie,
-					data->auth_status[i].cookie_len);
-				buf_ptr += data->auth_status[i].cookie_len;
+			auth_status =
+				&data->auth_status[batch_start + i];
+
+			if (auth_status->status !=
+			    WLAN_PASN_AUTH_STATUS_PEER_COMEBACK)
+				continue;
+
+			if (auth_status->cookie_len > WLAN_PASN_MAX_COOKIE_LEN) {
+				wmi_err("Invalid PASN cookie length:%u",
+					auth_status->cookie_len);
+				wmi_buf_free(buf);
+				return QDF_STATUS_E_INVAL;
 			}
+
+			qdf_mem_copy(buf_ptr,
+				     auth_status->cookie,
+				     auth_status->cookie_len);
+
+			buf_ptr += auth_status->cookie_len;
 		}
 
 		wmi_mtrace(WMI_RTT_PASN_AUTH_STATUS_CMD, 0, 0);
-		status = wmi_unified_cmd_send(wmi_handle, buf, len,
-					      WMI_RTT_PASN_AUTH_STATUS_CMD);
+
+		status = wmi_unified_cmd_send(
+				wmi_handle,
+				buf,
+				len,
+				WMI_RTT_PASN_AUTH_STATUS_CMD);
+
 		if (QDF_IS_STATUS_ERROR(status)) {
-			wmi_err("num_entries:%d failed!, Failed to send Auth status command ret = %d",
-				pending_cnt, status);
+			wmi_err("num_entries:%u failed! Failed to send Auth status command ret:%d",
+				num_entry, status);
 			wmi_buf_free(buf);
 			return status;
 		}
 
 		pending_cnt -= num_entry;
-		wmi_err("num_entries:%d done! pending_cnt:%d",
-			num_entry, pending_cnt);
+		batch_start += num_entry;
+
+		wmi_debug("num_entries:%u done! pending_cnt:%u",
+			  num_entry, pending_cnt);
 	}
 
 	return status;
