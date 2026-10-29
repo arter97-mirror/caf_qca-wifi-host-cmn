@@ -2953,6 +2953,11 @@ static inline uint32_t dp_get_num_entries(struct dp_pdev *pdev,
 }
 #endif
 
+/* Pad between the RX TLVs and the L3 header; also used by dp_rx_err.c */
+#ifndef L3_HEADER_PAD
+#define L3_HEADER_PAD 2
+#endif
+
 #if defined(QCA_DP_RX_NBUF_NO_MAP_UNMAP) && !defined(BUILD_X86)
 static inline
 QDF_STATUS dp_pdev_rx_buffers_attach_simple(struct dp_soc *soc, uint32_t mac_id,
@@ -3013,7 +3018,6 @@ qdf_dma_addr_t dp_rx_nbuf_sync_no_dsb(struct dp_soc *dp_soc,
 	return (qdf_dma_addr_t)qdf_mem_virt_to_phys(nbuf->data);
 }
 #else
-#define L3_HEADER_PAD 2
 static inline
 qdf_dma_addr_t dp_rx_nbuf_sync_no_dsb(struct dp_soc *dp_soc,
 				      qdf_nbuf_t nbuf,
