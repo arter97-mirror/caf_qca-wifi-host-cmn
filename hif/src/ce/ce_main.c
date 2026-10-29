@@ -2134,6 +2134,18 @@ uint32_t hif_ce_count_max = CE_COUNT_MAX;
 #endif /* QCA_WIFI_SUPPORT_SRNG */
 #endif
 
+/*
+ * CE0 carries wifi_transport_ce_msg_buf as transfer_ctx, not qdf_nbuf_t.
+ * hif_ce_desc_data_record() calls qdf_nbuf_data() on transfer_ctx which
+ * crashes when memory is not a real sk_buff. Disable data recording for
+ * CE0; descriptor-ring history (enable[]) remains active.
+ */
+#ifdef FEATURE_WIFI_TRANSPORT
+#define HIF_IS_WT_CE(id) ((id) == 0)
+#else
+#define HIF_IS_WT_CE(id) false
+#endif /* FEATURE_WIFI_TRANSPORT */
+
 bool hif_ce_only_for_crit = IS_CE_DEBUG_ONLY_FOR_CRIT_CE;
 struct hif_ce_desc_event
 	hif_ce_desc_history_buff[CE_DESC_HISTORY_BUFF_CNT][HIF_CE_HISTORY_MAX];
@@ -2246,11 +2258,18 @@ alloc_mem_ce_debug_history(struct hif_softc *scn, unsigned int ce_id,
 	ce_hist->enable[ce_id] = true;
 	assign_event_mask(scn, ce_id);
 	if (src_nentries) {
-		status = alloc_mem_ce_debug_hist_data(scn, ce_id);
-		if (status != QDF_STATUS_SUCCESS) {
-			ce_hist->enable[ce_id] = false;
-			ce_hist->hist_ev[ce_id] = NULL;
-			return status;
+		if (HIF_IS_WT_CE(ce_id)) {
+			/* transfer_ctx is wifi_transport_ce_msg_buf, not nbuf;
+			 * skip data recording to avoid qdf_nbuf_data() misuse.
+			 */
+			ce_hist->data_enable[ce_id] = false;
+		} else {
+			status = alloc_mem_ce_debug_hist_data(scn, ce_id);
+			if (status != QDF_STATUS_SUCCESS) {
+				ce_hist->enable[ce_id] = false;
+				ce_hist->hist_ev[ce_id] = NULL;
+				return status;
+			}
 		}
 	} else {
 		ce_hist->data_enable[ce_id] = false;
