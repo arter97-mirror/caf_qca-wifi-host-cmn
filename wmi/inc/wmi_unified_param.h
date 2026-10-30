@@ -8371,6 +8371,12 @@ typedef enum {
  * @WMI_HOST_PEER_FT_ROAMING_PEER_UPDATE: Reset PN value on
  *                                        every roam event
  * @WMI_HOST_PEER_PARAM_DMS_SUPPORT: Set DMS capability
+ * @WMI_HOST_PEER_PARAM_OMP_PADDING_DELAY: Literal value to be carried in
+ *                                        the EMLSR Padding Delay field
+ *                                        within the Mode Specific
+ *                                        Parameters field for EMLSR,
+ *                                        requested via a UHR OMP Request
+ *                                        frame
  */
 enum {
 	PEER_PARAM(PEER_MIMO_PS_STATE),
@@ -8407,6 +8413,7 @@ enum {
 	PEER_PARAM(PEER_FT_ROAMING_PEER_UPDATE),
 	PEER_PARAM(PEER_PARAM_DMS_SUPPORT),
 	PEER_PARAM(PEER_PARAM_UL_OFDMA_RTD),
+	PEER_PARAM(PEER_PARAM_OMP_PADDING_DELAY),
 
 };
 #define WMI_HOST_PEER_MIMO_PS_NONE	0x0
