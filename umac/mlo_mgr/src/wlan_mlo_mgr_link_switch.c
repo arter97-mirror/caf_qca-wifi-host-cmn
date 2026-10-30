@@ -1561,10 +1561,12 @@ QDF_STATUS mlo_mgr_link_switch_start_connect(struct wlan_objmgr_vdev *vdev)
 	}
 
 	sta_ctx = mlo_dev_ctx->sta_ctx;
+
 	copied_conn_req_lock_acquire(sta_ctx);
 	if (sta_ctx->copied_conn_req) {
 		qdf_mem_copy(&conn_req, sta_ctx->copied_conn_req,
 			     sizeof(struct wlan_cm_connect_req));
+		mlo_allocate_and_copy_ies(&conn_req, sta_ctx->copied_conn_req);
 	} else {
 		copied_conn_req_lock_release(sta_ctx);
 		goto out;
@@ -1589,15 +1591,14 @@ QDF_STATUS mlo_mgr_link_switch_start_connect(struct wlan_objmgr_vdev *vdev)
 
 	conn_req.crypto.auth_type = 0;
 	conn_req.ml_parnter_info = sta_ctx->ml_partner_info;
-	mlo_allocate_and_copy_ies(&conn_req, sta_ctx->copied_conn_req);
 
 	status = wlan_cm_start_connect(vdev, &conn_req);
 	if (QDF_IS_STATUS_SUCCESS(status))
 		mlo_update_connected_links(vdev, 1);
 
+out:
 	wlan_cm_free_connect_req_param(&conn_req);
 
-out:
 	if (QDF_IS_STATUS_ERROR(status)) {
 		mlo_err("VDEV %d link switch connect request failed",
 			wlan_vdev_get_id(vdev));

@@ -946,9 +946,9 @@ QDF_STATUS mlo_connect(struct wlan_objmgr_vdev *vdev,
 						  req);
 			copied_conn_req_lock_release(sta_ctx);
 		} else {
-			mlo_err("Failed to allocate orig connect req");
 			copied_conn_req_lock_release(sta_ctx);
 			mlo_dev_lock_release(mlo_dev_ctx);
+			mlo_err("Failed to allocate orig connect req");
 
 			return QDF_STATUS_E_NOMEM;
 		}
@@ -1015,11 +1015,16 @@ mlo_prepare_and_send_connect(struct wlan_objmgr_vdev *vdev,
 		  QDF_MAC_ADDR_REF(link_info.link_addr.bytes),
 		  wlan_vdev_get_id(vdev));
 
-	if (sta_ctx->copied_conn_req)
+	copied_conn_req_lock_acquire(sta_ctx);
+	if (sta_ctx->copied_conn_req) {
 		qdf_mem_copy(&req, sta_ctx->copied_conn_req,
 			     sizeof(struct wlan_cm_connect_req));
-	else
+		mlo_allocate_and_copy_ies(&req, sta_ctx->copied_conn_req);
+		copied_conn_req_lock_release(sta_ctx);
+	} else {
+		copied_conn_req_lock_release(sta_ctx);
 		mlo_err("Invalid copied_conn_req");
+	}
 
 	mlo_update_connect_req_chan_info(&req);
 
@@ -1036,9 +1041,6 @@ mlo_prepare_and_send_connect(struct wlan_objmgr_vdev *vdev,
 	qdf_mem_copy(&req.ssid.ssid, &ssid.ssid, ssid.length);
 	if (mld_addr)
 		qdf_copy_macaddr(&req.mld_addr, mld_addr);
-
-	if (sta_ctx->copied_conn_req)
-		mlo_allocate_and_copy_ies(&req, sta_ctx->copied_conn_req);
 
 	if (!req.assoc_ie.ptr)
 		mlo_err("Failed to allocate assoc IEs");
