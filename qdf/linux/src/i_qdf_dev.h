@@ -29,6 +29,7 @@
 #include <qdf_types.h>
 #include "qdf_util.h"
 #include <linux/irq.h>
+#include <linux/version.h>
 #ifdef CONFIG_SCHED_CORE_CTL
 #include <linux/sched/core_ctl.h>
 #endif
@@ -42,8 +43,13 @@ struct qdf_dev;
 #define __qdf_for_each_online_cpu(cpu) for_each_online_cpu(cpu)
 #define __qdf_for_each_cpu(cpu, maskp) \
 for_each_cpu(cpu, maskp)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+#define __qdf_for_each_cpu_not(cpu, maskp) \
+for_each_cpu_andnot(cpu, cpu_possible_mask, maskp)
+#else
 #define __qdf_for_each_cpu_not(cpu, maskp) \
 for_each_cpu_not(cpu, maskp)
+#endif
 
 /**
  * __qdf_dev_alloc_mem() - allocate memory

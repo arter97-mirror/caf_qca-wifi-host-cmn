@@ -35,7 +35,7 @@ qdf_net_if_create_dummy_if(struct qdf_net_if *nif)
 	if (!nif)
 		return QDF_STATUS_E_INVAL;
 
-	ret = init_dummy_netdev((struct net_device *)nif);
+	ret = __qdf_init_dummy_netdev((struct net_device *)nif);
 
 	return qdf_status_from_os_return(ret);
 }

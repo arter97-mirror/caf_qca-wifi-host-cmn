@@ -96,7 +96,6 @@ wlan_wifi_radar_pdev_obj_destroy_handler(
 struct wlan_objmgr_pdev *pdev, void *arg)
 {
 	struct pdev_wifi_radar *pa = NULL;
-	uint32_t idx;
 
 	if (!pdev) {
 		wifi_radar_err("PDEV is NULL\n");
@@ -226,7 +225,7 @@ QDF_STATUS wifi_radar_streamfs_init(struct wlan_objmgr_pdev *pdev)
 	}
 
 	if (wlan_wifi_radar_is_feature_disabled(pdev)) {
-		wifi_radr_info("WiFi Radar is disabled");
+		wifi_radar_info("WiFi Radar is disabled");
 		return QDF_STATUS_COMP_DISABLED;
 	}
 
@@ -300,9 +299,8 @@ QDF_STATUS wifi_radar_streamfs_remove(struct wlan_objmgr_pdev *pdev)
 	return QDF_STATUS_SUCCESS;
 }
 
-QDF_STATUS wifi_radar_streamfs_write(
-struct pdev_wifi_radar *pa, const void *write_data,
-size_t write_len)
+QDF_STATUS wifi_radar_streamfs_write(struct pdev_wifi_radar *pa,
+				     const void *write_data, size_t write_len)
 {
 	if (pa->chan_ptr) {
 	/* write to channel buffer */

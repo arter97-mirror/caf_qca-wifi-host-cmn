@@ -24,11 +24,30 @@
 #ifndef __I_QDF_STR_H
 #define __I_QDF_STR_H
 
+#include <linux/version.h>
 #include "linux/string.h"
+
+/*
+ * strlcpy() was removed in Linux 6.18. qdf_str_lcopy() retains its
+ * strlcpy-compatible source-length return contract on both old and new
+ * kernels.
+ */
+static inline size_t qdf_linux_strlcpy(char *dest, const char *src,
+				       size_t dest_size)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	ssize_t copied = strscpy(dest, src, dest_size);
+
+	return copied < 0 ? strlen(src) : copied;
+#else
+	return strlcpy(dest, src, dest_size);
+#endif
+}
 
 #define __qdf_is_space(c) isspace(c)
 #define __qdf_str_cmp(left, right) strcmp(left, right)
-#define __qdf_str_lcopy(dest, src, dest_size) strlcpy(dest, src, dest_size)
+#define __qdf_str_lcopy(dest, src, dest_size) \
+	qdf_linux_strlcpy(dest, src, dest_size)
 #define __qdf_str_left_trim(str) skip_spaces(str)
 #define __qdf_str_len(str) strlen(str)
 #define __qdf_str_trim(str) strim(str)

@@ -29,6 +29,7 @@
 #include "wifi_pos_api.h"
 #include "wifi_pos_main_i.h"
 #include "wifi_pos_ucfg_i.h"
+#include "qdf_str.h"
 #include "wlan_objmgr_cmn.h"
 #include "wlan_objmgr_global_obj.h"
 #include "wlan_objmgr_psoc_obj.h"
@@ -1262,9 +1263,8 @@ QDF_STATUS wifi_pos_populate_caps(struct wlan_objmgr_psoc *psoc,
 	if (!ch_list)
 		return QDF_STATUS_E_NOMEM;
 
-	strlcpy(caps->oem_target_signature,
-		OEM_TARGET_SIGNATURE,
-		OEM_TARGET_SIGNATURE_LEN);
+	qdf_str_lcopy(caps->oem_target_signature, OEM_TARGET_SIGNATURE,
+                      sizeof(caps->oem_target_signature));
 	caps->oem_target_type = wifi_pos_obj->oem_target_type;
 	caps->oem_fw_version = wifi_pos_obj->oem_fw_version;
 	caps->driver_version.major = wifi_pos_obj->driver_version.major;

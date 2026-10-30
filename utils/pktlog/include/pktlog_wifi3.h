@@ -17,6 +17,8 @@
 #include "pktlog_ac_i.h"
 #include "wlan_logging_sock_svc.h"
 
+struct cdp_pdev;
+
 #ifndef REMOVE_PKT_LOG
 /**
  * process_offload_pktlog_wifi3() - Process full pktlog events

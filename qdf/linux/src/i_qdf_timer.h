@@ -46,10 +46,44 @@ struct __qdf_timer_t {
 #define __qdf_scaled_msecs_to_jiffies(msec) \
 	(qdf_timer_get_multiplier() * msecs_to_jiffies(msec))
 
+/*
+ * Linux 6.18 renamed the timer deletion APIs.  Keep this host-common
+ * interface buildable with the kernel-5.15 products that still expose the
+ * legacy names, while using the 6.18 API for Kalama LE.
+ */
+static inline int qdf_linux_timer_delete(struct timer_list *timer)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	return timer_delete(timer);
+#else
+	return del_timer(timer);
+#endif
+}
+
+static inline int qdf_linux_timer_delete_sync(struct timer_list *timer)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	return timer_delete_sync(timer);
+#else
+	return del_timer_sync(timer);
+#endif
+}
+
+static inline void qdf_linux_timer_destroy_on_stack(struct timer_list *timer)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	timer_destroy_on_stack(timer);
+#else
+	destroy_timer_on_stack(timer);
+#endif
+}
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0)
 static inline void __os_timer_shim(struct timer_list *os_timer)
 {
-	struct __qdf_timer_t *timer = from_timer(timer, os_timer, os_timer);
+	struct __qdf_timer_t *timer = container_of(os_timer,
+						      struct __qdf_timer_t,
+						      os_timer);
 
 	timer->callback(timer->context);
 }
@@ -156,22 +190,22 @@ static inline bool __qdf_timer_mod(struct __qdf_timer_t *timer, uint32_t msec)
 
 static inline bool __qdf_timer_stop(struct __qdf_timer_t *timer)
 {
-	return !!del_timer(&timer->os_timer);
+	return !!qdf_linux_timer_delete(&timer->os_timer);
 }
 
 static inline void __qdf_timer_free(struct __qdf_timer_t *timer)
 {
 	struct timer_list *os_timer = &timer->os_timer;
 
-	del_timer_sync(os_timer);
+	qdf_linux_timer_delete_sync(os_timer);
 
 	if (object_is_on_stack(os_timer))
-		destroy_timer_on_stack(os_timer);
+		qdf_linux_timer_destroy_on_stack(os_timer);
 }
 
 static inline bool __qdf_timer_sync_cancel(struct __qdf_timer_t *timer)
 {
-	return del_timer_sync(&timer->os_timer);
+	return qdf_linux_timer_delete_sync(&timer->os_timer);
 }
 
 #endif /* _I_QDF_TIMER_H */

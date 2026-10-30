@@ -25,6 +25,9 @@
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/skbuff.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+#include <linux/skbuff_ref.h>
+#endif
 #include <linux/module.h>
 #include <linux/proc_fs.h>
 #include <linux/inetdevice.h>

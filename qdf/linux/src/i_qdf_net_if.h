@@ -29,8 +29,40 @@
 #include <qdf_types.h>
 #include <qdf_util.h>
 #include <linux/netdevice.h>
+#include <linux/mutex.h>
+#include <net/net_namespace.h>
 
 struct qdf_net_if;
+
+/**
+ * __qdf_init_dummy_netdev() - initialize an embedded dummy netdev
+ * @dev: dummy netdev storage owned by the caller
+ *
+ * Compatibility initialization for fresh, caller-owned embedded storage.
+ * The private kernel setup callback assumes alloc_netdev_mqs() has already
+ * initialized the device. Restore the old NAPI list and namespace setup and
+ * initialize the device mutex required by the current NAPI wrappers.
+ * Never call this on a live device or pass this embedded object to free_netdev().
+ * Long-term, migrate callers to alloc_netdev_dummy()/free_netdev().
+ *
+ * Return: 0 on success
+ */
+static inline int __qdf_init_dummy_netdev(struct net_device *dev)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0))
+	memset(dev, 0, sizeof(*dev));
+	INIT_LIST_HEAD(&dev->napi_list);
+	dev_net_set(dev, &init_net);
+	mutex_init(&dev->lock);
+	dev->reg_state = NETREG_DUMMY;
+	set_bit(__LINK_STATE_PRESENT, &dev->state);
+	set_bit(__LINK_STATE_START, &dev->state);
+
+	return 0;
+#else
+	return init_dummy_netdev(dev);
+#endif
+}
 
 /**
  * __qdf_net_if_create_dummy_if() - create dummy interface
@@ -45,7 +77,7 @@ __qdf_net_if_create_dummy_if(struct qdf_net_if *nif)
 {
 	int ret;
 
-	ret = init_dummy_netdev((struct net_device *)nif);
+	ret = __qdf_init_dummy_netdev((struct net_device *)nif);
 
 	return qdf_status_from_os_return(ret);
 }

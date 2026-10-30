@@ -15,7 +15,6 @@
  */
 
 #include <wlan_wifi_radar_utils_api.h>
-#include <wlan_wifi_radar_tgt_api.h>
 #include <qdf_module.h>
 #include <wifi_radar_defs_i.h>
 #include <wlan_objmgr_global_obj.h>

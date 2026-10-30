@@ -188,5 +188,15 @@ qdf_netif_napi_del(struct napi_struct *napi)
  *
  * Return: netdevice name
  */
+#ifdef ENHANCED_OS_ABSTRACTION
 char *qdf_net_if_get_devname(struct qdf_net_if *nif);
+#else
+static inline char *qdf_net_if_get_devname(struct qdf_net_if *nif)
+{
+	if (!nif)
+		return NULL;
+
+	return ((struct net_device *)nif)->name;
+}
+#endif
 #endif /* __QDF_NET_IF_H */

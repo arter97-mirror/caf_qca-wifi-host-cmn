@@ -158,6 +158,8 @@ void host_diag_log_submit(void *plog_hdr_ptr)
 void host_diag_log_wlock(uint32_t reason, const char *wake_lock_name,
 		uint32_t timeout, uint32_t status)
 {
+	ssize_t name_len;
+
 	WLAN_HOST_DIAG_EVENT_DEF(wlan_diag_event,
 			struct host_event_wlan_wake_lock);
 
@@ -168,10 +170,10 @@ void host_diag_log_wlock(uint32_t reason, const char *wake_lock_name,
 	wlan_diag_event.status = status;
 	wlan_diag_event.reason = reason;
 	wlan_diag_event.timeout = timeout;
-	wlan_diag_event.name_len = strlen(wake_lock_name);
-	strlcpy(&wlan_diag_event.name[0],
-			wake_lock_name,
-			wlan_diag_event.name_len+1);
+	name_len = strscpy(wlan_diag_event.name, wake_lock_name,
+			   sizeof(wlan_diag_event.name));
+	wlan_diag_event.name_len = name_len < 0 ?
+				     sizeof(wlan_diag_event.name) - 1 : name_len;
 
 	WLAN_HOST_DIAG_EVENT_REPORT(&wlan_diag_event, EVENT_WLAN_WAKE_LOCK);
 }

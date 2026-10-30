@@ -26,6 +26,7 @@
 #include <qdf_threads.h>
 #include <qdf_types.h>
 #include <qdf_trace.h>
+#include <qdf_mem.h>
 #include <linux/jiffies.h>
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 11, 0)
 #include <linux/sched.h>
@@ -46,7 +47,21 @@
 #include <linux/cpumask.h>
 /* Function declarations and documentation */
 
-typedef int (*qdf_thread_os_func)(void *data);
+struct qdf_thread_context {
+	qdf_thread_func callback;
+	void *context;
+};
+
+static int qdf_thread_handler(void *data)
+{
+	struct qdf_thread_context *thread_context = data;
+	QDF_STATUS status;
+
+	status = thread_context->callback(thread_context->context);
+	qdf_mem_free(thread_context);
+
+	return status;
+}
 
 /**
  *  qdf_sleep() - sleep
@@ -150,11 +165,21 @@ static uint16_t qdf_thread_id;
 qdf_thread_t *qdf_thread_run(qdf_thread_func callback, void *context)
 {
 	struct task_struct *thread;
+	struct qdf_thread_context *thread_context;
 
-	thread = kthread_create((qdf_thread_os_func)callback, context,
-				"qdf %u", qdf_thread_id++);
-	if (IS_ERR(thread))
+	thread_context = qdf_mem_malloc(sizeof(*thread_context));
+	if (!thread_context)
 		return NULL;
+
+	thread_context->callback = callback;
+	thread_context->context = context;
+
+	thread = kthread_create(qdf_thread_handler, thread_context,
+				"qdf %u", qdf_thread_id++);
+	if (IS_ERR(thread)) {
+		qdf_mem_free(thread_context);
+		return NULL;
+	}
 
 	get_task_struct(thread);
 	wake_up_process(thread);
@@ -352,7 +377,7 @@ qdf_export_symbol(qdf_cpumask_equal);
 void
 qdf_cpumask_complement(qdf_cpu_mask *dstp, const qdf_cpu_mask *srcp)
 {
-	cpumask_complement(dstp, srcp);
+	bitmap_complement(cpumask_bits(dstp), cpumask_bits(srcp), nr_cpu_ids);
 }
 
 qdf_export_symbol(qdf_cpumask_complement);

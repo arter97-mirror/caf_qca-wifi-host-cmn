@@ -164,8 +164,12 @@ static inline void  __qdf_hrtimer_init(__qdf_hrtimer_data_t *timer,
 		mode |= HRTIMER_MODE_SOFT;
 
 	hrt_mode = __qdf_hrtimer_get_mode(mode);
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0))
+	hrtimer_setup(hrtimer, __qdf_hrtimer_cb, clock, hrt_mode);
+#else
 	hrtimer_init(hrtimer, clock, hrt_mode);
 	hrtimer->function = __qdf_hrtimer_cb;
+#endif
 }
 #else
 static inline void  __qdf_hrtimer_init(__qdf_hrtimer_data_t *timer,
