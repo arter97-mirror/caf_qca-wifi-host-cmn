@@ -7756,6 +7756,36 @@ mlo_mgr_link_recfg_req_cmd_handler(
 }
 #endif
 #ifdef WLAN_FEATURE_11BN_SMD
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+static int8_t smd_get_security_profile_num(const uint8_t *ie);
+
+static void
+mlo_uhr_link_recfg_update_sec_profile_num(
+		struct wlan_mlo_link_recfg_rsp *link_recfg_rsp,
+		const uint8_t *sta_prof, qdf_size_t sta_prof_len)
+{
+	const uint8_t *sec_profile_ie;
+
+	if (!link_recfg_rsp || !sta_prof ||
+	    link_recfg_rsp->sec_profile_num >= 0)
+		return;
+
+	sec_profile_ie = wlan_get_ext_ie_ptr_from_ext_id(
+		(uint8_t[]){WLAN_EXTN_ELEMID_SECURITY_PROFILE},
+		1, sta_prof, sta_prof_len);
+	if (sec_profile_ie && sec_profile_ie[1] >= 4)
+		link_recfg_rsp->sec_profile_num =
+			smd_get_security_profile_num(sec_profile_ie);
+}
+#else
+static inline void
+mlo_uhr_link_recfg_update_sec_profile_num(
+		struct wlan_mlo_link_recfg_rsp *link_recfg_rsp,
+		const uint8_t *sta_prof, qdf_size_t sta_prof_len)
+{
+}
+#endif
+
 static void
 mlo_uhr_link_recfg_update_sta_profile_status(
 		struct mlo_link_recfg_context *ctx,
@@ -7802,6 +7832,15 @@ mlo_uhr_link_recfg_update_sta_profile_status(
 				qdf_le16_to_cpu(status_code);
 			if (link_recfg_rsp->recfg_status_list[i].status_code ==
 			    STATUS_SUCCESS) {
+				/*
+				 * Security Profile is an MLD-level advertisement.  The
+				 * first accepted Complete Profile carries it; save the
+				 * profile number while parsing the ST prep response so
+				 * SMD prepared-target state sees it before it is updated.
+				 */
+				mlo_uhr_link_recfg_update_sec_profile_num(
+					link_recfg_rsp, sta_prof, sta_prof_len);
+
 				/* The AID is part of the association-response fixed
 				 * fields in the per-STA profile, not the SMD BSS
 				 * Transition Parameters element. It is common to all
@@ -7958,6 +7997,7 @@ mlo_uhr_link_recfg_parse_st_prep_rsp(
 	link_recfg_rsp->status_code =
 		(enum wlan_status_code)qdf_le16_to_cpu(*(uint16_t *)link_recfg_action_frm);
 	link_recfg_rsp->assigned_aid = 0;
+	link_recfg_rsp->sec_profile_num = -1;
 	mlo_debug("Overall Status Code %d", link_recfg_rsp->status_code);
 	link_recfg_action_frm += 2;
 
@@ -8181,6 +8221,152 @@ end:
 	return status;
 }
 
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+static int8_t
+smd_get_security_profile_num(const uint8_t *ie)
+{
+	uint8_t bitmap_octets;
+	uint8_t bitmap_idx;
+	uint8_t bitmap;
+	uint8_t profile_num;
+
+	if (!ie || ie[1] < 4 ||
+	    ie[2] != WLAN_EXTN_ELEMID_SECURITY_PROFILE)
+		return -1;
+
+	bitmap_octets = WLAN_SP_IE_NUM_BITMAP_OCTETS(ie);
+	if (!bitmap_octets || ie[1] < (uint8_t)(3 + bitmap_octets))
+		return -1;
+
+	for (bitmap_idx = 0; bitmap_idx < bitmap_octets; bitmap_idx++) {
+		bitmap = ie[WLAN_SP_IE_DATA_OFFSET +
+				 WLAN_SP_IE_BITMAP_OFFSET + bitmap_idx];
+		if (!bitmap)
+			continue;
+
+		for (profile_num = 0; profile_num < 8; profile_num++) {
+			if (bitmap & BIT(profile_num))
+				return (int8_t)(bitmap_idx * 8 + profile_num);
+		}
+	}
+
+	return -1;
+}
+
+static QDF_STATUS
+smd_extract_security_profile(const uint8_t *sta_prof,
+				     qdf_size_t sta_prof_len,
+				     const uint8_t *frame_body,
+				     qdf_size_t frame_len,
+				     struct smd_target_ap_link_caps *link_cap,
+				     struct smd_target_ap_caps *target_caps)
+{
+	const uint8_t *ie_ptr;
+	uint8_t ie_len;
+
+	ie_ptr = sta_prof ? wlan_get_ext_ie_ptr_from_ext_id(
+				(uint8_t[]){WLAN_EXTN_ELEMID_SECURITY_PROFILE}, 1,
+				sta_prof, sta_prof_len) : NULL;
+	if (!ie_ptr)
+		ie_ptr = wlan_get_ext_ie_ptr_from_ext_id(
+			(uint8_t[]){WLAN_EXTN_ELEMID_SECURITY_PROFILE}, 1,
+			frame_body, frame_len);
+	if (!ie_ptr || ie_ptr[1] < 4)
+		return QDF_STATUS_SUCCESS;
+
+	ie_len = ie_ptr[1] - 1;
+	link_cap->security_profile.ptr = qdf_mem_malloc(ie_len);
+	if (!link_cap->security_profile.ptr)
+		return QDF_STATUS_E_NOMEM;
+
+	qdf_mem_copy(link_cap->security_profile.ptr, ie_ptr + 3, ie_len);
+	link_cap->security_profile.len = ie_len;
+	link_cap->security_profile_present = true;
+	link_cap->sec_profile_num = smd_get_security_profile_num(ie_ptr);
+	if (target_caps->sec_profile_num < 0 &&
+	    link_cap->sec_profile_num >= 0)
+		target_caps->sec_profile_num = link_cap->sec_profile_num;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/*
+ * The Security Profile element is an MLD-level advertisement.  The AP is
+ * required to include it only in the first Complete Profile carried in the
+ * ST Prep response.  Make that first element the template for every target
+ * link so that each generated link Association Response carries the same
+ * Security Profile element.
+ */
+static QDF_STATUS
+smd_inherit_security_profile(struct smd_target_ap_caps *target_caps)
+{
+	struct element_info *src_profile = NULL;
+	uint8_t src_idx = 0;
+	uint8_t i;
+
+	for (i = 0; i < target_caps->num_links; i++) {
+		if (target_caps->link_caps[i].security_profile_present &&
+		    target_caps->link_caps[i].security_profile.ptr &&
+		    target_caps->link_caps[i].security_profile.len) {
+			src_profile = &target_caps->link_caps[i].security_profile;
+			src_idx = i;
+			break;
+		}
+	}
+
+	if (!src_profile)
+		return QDF_STATUS_SUCCESS;
+
+	for (i = 0; i < target_caps->num_links; i++) {
+		struct smd_target_ap_link_caps *link_cap;
+
+		if (i == src_idx)
+			continue;
+
+		link_cap = &target_caps->link_caps[i];
+		qdf_mem_free(link_cap->security_profile.ptr);
+		link_cap->security_profile.ptr = qdf_mem_malloc(src_profile->len);
+		if (!link_cap->security_profile.ptr) {
+			link_cap->security_profile.len = 0;
+			link_cap->security_profile_present = false;
+			return QDF_STATUS_E_NOMEM;
+		}
+
+		qdf_mem_copy(link_cap->security_profile.ptr,
+			     src_profile->ptr, src_profile->len);
+		link_cap->security_profile.len = src_profile->len;
+		link_cap->security_profile_present = true;
+		link_cap->sec_profile_num =
+			target_caps->link_caps[src_idx].sec_profile_num;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static inline int8_t
+smd_get_security_profile_num(const uint8_t *ie)
+{
+	return -1;
+}
+
+static inline QDF_STATUS
+smd_extract_security_profile(const uint8_t *sta_prof,
+				     qdf_size_t sta_prof_len,
+				     const uint8_t *frame_body,
+				     qdf_size_t frame_len,
+				     struct smd_target_ap_link_caps *link_cap,
+				     struct smd_target_ap_caps *target_caps)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+smd_inherit_security_profile(struct smd_target_ap_caps *target_caps)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 /**
  * extract_target_ap_capabilities() - Extract target AP capabilities
  * @mlo_ie: Pointer to the ST Prep response ML IE data
@@ -8188,8 +8374,9 @@ end:
  * @target_caps: Output structure to store extracted capabilities
  * @ctx: Link reconfiguration context (to access scan cache)
  *
- * All Capability/Operation IEs (HT, VHT, HE, EHT, UHR) are preferentially
- * taken from the ST Prep response's per-STA profile in @mlo_ie, since it is
+ * All Capability/Operation IEs (HT, VHT, HE, EHT, UHR) and the Security Profile
+ * IE are preferentially taken from the ST Prep response's per-STA profile in
+ * @mlo_ie, since it is
  * the freshest and most authoritative source for the target link. If a
  * given IE is not present in the per-STA profile (e.g. not a Complete
  * Profile, or that element was omitted), the scan cache entry for the
@@ -8211,6 +8398,7 @@ extract_target_ap_capabilities(uint8_t *mlo_ie,
 	uint8_t i;
 	const uint8_t *ie_ptr;
 	uint8_t ie_len;
+	QDF_STATUS security_profile_status;
 
 	/* Validate inputs */
 	if (!target_caps || !ctx) {
@@ -8232,6 +8420,7 @@ extract_target_ap_capabilities(uint8_t *mlo_ie,
 
 	/* Initialize output structure */
 	qdf_mem_zero(target_caps, sizeof(*target_caps));
+	target_caps->sec_profile_num = -1;
 
 	recfg_req = &ctx->curr_recfg_req;
 	add_link_info = &recfg_req->add_link_info;
@@ -8259,6 +8448,7 @@ extract_target_ap_capabilities(uint8_t *mlo_ie,
 
 		/* Store link ID */
 		link_cap->link_id = add_link_info->link[i].link_id;
+		link_cap->sec_profile_num = -1;
 
 		/* Get scan entry for this link */
 		scan_entry = wlan_scan_get_entry_by_bssid(pdev, ap_link_addr);
@@ -8566,6 +8756,15 @@ extract_target_ap_capabilities(uint8_t *mlo_ie,
 			link_cap->ext_cap_present = true;
 		}
 
+		security_profile_status = smd_extract_security_profile(
+			sta_prof, sta_prof_len, frame_body, frame_len,
+			link_cap, target_caps);
+		if (QDF_IS_STATUS_ERROR(security_profile_status)) {
+			qdf_mem_free(payload_copy);
+			util_scan_free_cache_entry(scan_entry);
+			goto err_release_pdev;
+		}
+
 		qdf_mem_free(payload_copy);
 		util_scan_free_cache_entry(scan_entry);
 
@@ -8586,6 +8785,10 @@ extract_target_ap_capabilities(uint8_t *mlo_ie,
 			 link_cap->uhr_op_present,
 			 link_cap->ext_cap_present);
 	}
+
+	security_profile_status = smd_inherit_security_profile(target_caps);
+	if (QDF_IS_STATUS_ERROR(security_profile_status))
+		goto err_release_pdev;
 
 	wlan_objmgr_pdev_release_ref(pdev, WLAN_LINK_RECFG_ID);
 
@@ -8678,6 +8881,8 @@ mlo_uhr_link_recfg_gen_link_assoc_rsp(
 		qdf_mem_free(target_caps);
 		return status;
 	}
+
+	rsp->sec_profile_num = target_caps->sec_profile_num;
 
 	mlo_info("Extracted capabilities for %d links from target AP",
 		 target_caps->num_links);

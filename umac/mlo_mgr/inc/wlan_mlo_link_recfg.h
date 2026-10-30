@@ -259,6 +259,7 @@ struct mlo_link_recfg_status_list {
  * @diffie_hellman_param: Diffie-Hellman Parameter element (SMD per-PTK mode only)
  * @nonce: Nonce element (SMD per-PTK mode only)
  * @mic: MIC element (SMD per-PTK mode only)
+ * @sec_profile_num: Security Profile number advertised by the target AP
  */
 struct wlan_mlo_link_recfg_rsp {
 	bool is_valid;
@@ -271,6 +272,7 @@ struct wlan_mlo_link_recfg_rsp {
 #ifdef WLAN_FEATURE_11BN_SMD
 	uint8_t type;
 	enum wlan_status_code status_code;
+	int8_t sec_profile_num;
 	struct element_info smd_bss_trans_params;
 	uint16_t assigned_aid;
 	/* Per-PTK mode optional elements */
@@ -1669,6 +1671,9 @@ mlo_link_recfg_get_curr_tran_req(struct mlo_link_recfg_context *recfg_ctx)
  * @uhr_op_present: Whether UHR operation was extracted
  * @ext_cap: Extended Capabilities element
  * @ext_cap_present: Whether extended capabilities were extracted
+ * @security_profile: Security Profile element
+ * @security_profile_present: Whether Security Profile was extracted
+ * @sec_profile_num: Security Profile number
  *
  * Structure to hold extracted capabilities for a single link from the target
  * AP's per-STA profile in Basic ML IE, with scan-cache fallback data.
@@ -1701,6 +1706,9 @@ struct smd_target_ap_link_caps {
 	bool uhr_op_present;
 	struct element_info ext_cap;
 	bool ext_cap_present;
+	struct element_info security_profile;
+	bool security_profile_present;
+	int8_t sec_profile_num;
 };
 
 /**
@@ -1709,6 +1717,7 @@ struct smd_target_ap_link_caps {
  * @link_caps: Array of per-link capabilities
  * @mld_capabilities: MLD-level capabilities (EMLSR, max links, etc.)
  * @mld_cap_present: Whether MLD capabilities were extracted
+ * @sec_profile_num: Security Profile number advertised by the target AP
  */
 struct smd_target_ap_caps {
 	uint8_t num_links;
@@ -1719,6 +1728,7 @@ struct smd_target_ap_caps {
 		uint8_t max_simultaneous_links;
 	} mld_capabilities;
 	bool mld_cap_present;
+	int8_t sec_profile_num;
 };
 
 #ifdef WLAN_FEATURE_11BN_SMD
@@ -1768,6 +1778,10 @@ wlan_mlo_cleanup_smd_target_ap_caps(struct smd_target_ap_caps *caps)
 		link_cap->uhr_op.ptr = NULL;
 		qdf_mem_free(link_cap->ext_cap.ptr);
 		link_cap->ext_cap.ptr = NULL;
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+		qdf_mem_free(link_cap->security_profile.ptr);
+		link_cap->security_profile.ptr = NULL;
+#endif
 	}
 
 	qdf_mem_zero(caps, sizeof(*caps));
