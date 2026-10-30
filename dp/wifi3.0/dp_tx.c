@@ -11898,6 +11898,10 @@ void dp_tx_set_metadata_passthru(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	} else {
 		if (txd->is_unicast) {
 			msdu_info->tid = txd->tid;
+			if (QDF_NBUF_CB_TX_PASSTHRU_AMSDU(nbuf)) {
+				msdu_info->bank_id_override = vdev->aux_bank_id;
+				msdu_info->is_bank_id_override_valid = true;
+			}
 		} else {
 			msdu_info->custom_txpt_classify_info_sel =
 					DP_TXPT_CLASSIFY_INFO_SEL_MCBC_QUEUE;

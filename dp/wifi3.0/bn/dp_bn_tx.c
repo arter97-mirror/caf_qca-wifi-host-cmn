@@ -233,6 +233,40 @@ static inline void dp_tx_dump_tcl_desc(uint8_t *cached_desc)
 }
 #endif /* QCA_WIFI_EMULATION */
 
+#ifdef DRIVER_PASSTHRU_MODE
+#define DP_TX_NWIFI_ENCAP_LEN 24
+
+static inline
+void dp_tx_set_bank_id_n_encap_len(uint32_t *hal_tx_desc_cached,
+				   struct dp_vdev *vdev,
+				   struct dp_tx_msdu_info_s *msdu_info)
+{
+	if (vdev->opmode != wlan_op_mode_passthru) {
+		hal_tx_desc_set_bank_id(hal_tx_desc_cached, vdev->bank_id);
+		return;
+	}
+
+	if (qdf_likely(msdu_info->is_bank_id_override_valid)) {
+		hal_tx_desc_set_bank_id(hal_tx_desc_cached,
+					msdu_info->bank_id_override);
+		hal_tx_desc_set_encap_length(hal_tx_desc_cached,
+					     DP_TX_NWIFI_ENCAP_LEN);
+		hal_tx_desc_is_encap_len_descreased(hal_tx_desc_cached, 1);
+		hal_tx_desc_set_encap_length_override(hal_tx_desc_cached, 1);
+	} else {
+		hal_tx_desc_set_bank_id(hal_tx_desc_cached, vdev->bank_id);
+	}
+}
+#else
+static inline
+void dp_tx_set_bank_id_n_encap_len(uint32_t *hal_tx_desc_cached,
+				   struct dp_vdev *vdev,
+				   struct dp_tx_msdu_info_s *msdu_info)
+{
+	hal_tx_desc_set_bank_id(hal_tx_desc_cached, vdev->bank_id);
+}
+#endif
+
 QDF_STATUS
 dp_tx_gen_hw_desc_bn(struct dp_soc *soc, struct dp_vdev *vdev,
 		     struct dp_tx_desc_s *tx_desc, uint16_t fw_metadata,
@@ -282,7 +316,7 @@ dp_tx_gen_hw_desc_bn(struct dp_soc *soc, struct dp_vdev *vdev,
 		hal_tx_desc_set_l4_checksum_en(hal_tx_desc_cached, 1);
 	}
 
-	hal_tx_desc_set_bank_id(hal_tx_desc_cached, vdev->bank_id);
+	dp_tx_set_bank_id_n_encap_len(hal_tx_desc_cached, vdev, msdu_info);
 	dp_tx_vdev_id_set_hal_tx_desc(hal_tx_desc_cached, vdev, msdu_info);
 
 	if (qdf_likely(QDF_NBUF_CB_PEER_SEARCH_IDX_VALID(tx_desc->nbuf))) {
