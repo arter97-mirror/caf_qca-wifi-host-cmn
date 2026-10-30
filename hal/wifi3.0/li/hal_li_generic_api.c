@@ -621,6 +621,7 @@ hal_rx_tlv_csum_err_get_li(uint8_t *rx_tlv_hdr, uint32_t *ip_csum_err,
 {
 	*ip_csum_err = hal_rx_attn_ip_cksum_fail_get(rx_tlv_hdr);
 	*tcp_udp_csum_err = hal_rx_attn_tcp_udp_cksum_fail_get(rx_tlv_hdr);
+	*ip_frag = hal_rx_msdu_start_ip_frag_get(rx_tlv_hdr);
 }
 
 static uint8_t hal_rx_err_status_get_li(hal_ring_desc_t rx_desc)

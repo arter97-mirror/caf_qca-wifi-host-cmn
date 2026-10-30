@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -637,6 +637,32 @@ hal_rx_mpdu_peer_meta_data_set(uint8_t *buf, uint32_t peer_mdata)
 		RX_MSDU_START_1_MSDU_LENGTH_OFFSET)),		\
 		RX_MSDU_START_1_MSDU_LENGTH_MASK,		\
 		RX_MSDU_START_1_MSDU_LENGTH_LSB))
+
+#define HAL_RX_MSDU_START_IP_FRAG_GET(_rx_msdu_start)		\
+	(_HAL_MS((*_OFFSET_TO_WORD_PTR(_rx_msdu_start,		\
+		RX_MSDU_START_2_IP_FRAG_OFFSET)),		\
+		RX_MSDU_START_2_IP_FRAG_MASK,			\
+		RX_MSDU_START_2_IP_FRAG_LSB))
+
+/**
+ * hal_rx_msdu_start_ip_frag_get() - get IP fragment flag
+ *                                   from rx msdu start
+ * @buf: pointer to rx_pkt_tlvs
+ *
+ * Return: ip_frag
+ */
+static inline bool
+hal_rx_msdu_start_ip_frag_get(uint8_t *buf)
+{
+	struct rx_pkt_tlvs *pkt_tlvs = (struct rx_pkt_tlvs *)buf;
+	struct rx_msdu_start *msdu_start =
+				&pkt_tlvs->msdu_start_tlv.rx_msdu_start;
+	uint8_t ip_frag;
+
+	ip_frag = HAL_RX_MSDU_START_IP_FRAG_GET(msdu_start);
+
+	return !!ip_frag;
+}
 
 #define HAL_RX_MSDU_START_BW_GET(_rx_msdu_start)     \
 	(_HAL_MS((*_OFFSET_TO_WORD_PTR((_rx_msdu_start),\
