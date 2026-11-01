@@ -303,6 +303,40 @@ dp_rx_war_peek_msdu_done_bn(struct dp_soc *soc,
 }
 #endif /* DP_RX_PEEK_MSDU_DONE_WAR */
 
+#if defined(QCA_DP_RX_NBUF_NO_MAP_UNMAP) && !defined(BUILD_X86) && \
+	!defined(FEATURE_DAL_DP_SUPPORT)
+/*
+ * With a single replenish ring the refill is one-for-one with the reaped
+ * buffers, so the no-map batch replenish can skip the ring availability
+ * and skip-replenish logic of the generic path.
+ */
+static inline void
+dp_bn_rx_replenish(struct dp_soc *soc, uint8_t mac_id, uint32_t num_reaped,
+		   union dp_rx_desc_list_elem_t **head,
+		   union dp_rx_desc_list_elem_t **tail)
+{
+	if (qdf_unlikely(soc->num_replenish_rings[mac_id] != 1)) {
+		dp_rx_buffers_replenish_wrapper(soc, mac_id, num_reaped,
+						head, tail, false);
+		return;
+	}
+
+	dp_rx_buffers_replenish_simple(soc, mac_id,
+				       &soc->rx_refill_buf_ring[mac_id],
+				       &soc->rx_desc_buf[mac_id],
+				       num_reaped, head, tail);
+}
+#else
+static inline void
+dp_bn_rx_replenish(struct dp_soc *soc, uint8_t mac_id, uint32_t num_reaped,
+		   union dp_rx_desc_list_elem_t **head,
+		   union dp_rx_desc_list_elem_t **tail)
+{
+	dp_rx_buffers_replenish_wrapper(soc, mac_id, num_reaped, head, tail,
+					false);
+}
+#endif
+
 uint32_t dp_rx_process_bn(struct dp_intr *int_ctx,
 			  hal_ring_handle_t hal_ring_hdl, uint8_t reo_ring_num,
 			  uint32_t quota)
@@ -680,10 +714,8 @@ refill_opt_dp_ctrl:
 	dp_rx_per_core_stats_update(soc, reo_ring_num, num_rx_bufs_reaped);
 
 	if (rx_bufs_reaped[mac_id])
-		dp_rx_buffers_replenish_wrapper(soc, mac_id,
-						rx_bufs_reaped[mac_id],
-						&head[mac_id], &tail[mac_id],
-						false);
+		dp_bn_rx_replenish(soc, mac_id, rx_bufs_reaped[mac_id],
+				   &head[mac_id], &tail[mac_id]);
 
 	/* Peer can be NULL is case of LFR */
 	if (qdf_likely(txrx_peer))
