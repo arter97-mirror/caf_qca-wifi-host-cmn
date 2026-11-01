@@ -10274,6 +10274,34 @@ dp_tx_mcast_reinject_handler(struct dp_soc *soc, struct dp_tx_desc_s *desc)
 }
 #endif
 
+#ifdef QCA_DP_TX_SW_FAST_COMP
+/**
+ * dp_tx_sw_fast_comp_check() - Restrict fast completion to ACKed frames
+ * @soc: core txrx main context
+ * @tx_desc: software descriptor
+ *
+ * Without HW vdev stats offload the fast path skips all per-frame status
+ * handling, so any frame that was not ACKed is moved back to the full
+ * completion path.
+ *
+ * Return: none
+ */
+static inline void
+dp_tx_sw_fast_comp_check(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc)
+{
+	if (qdf_likely(soc->hw_txrx_stats_en ||
+		       tx_desc->tx_status == HAL_TX_TQM_RR_FRAME_ACKED))
+		return;
+
+	tx_desc->flags &= ~DP_TX_DESC_FLAG_FASTPATH_SIMPLE;
+}
+#else
+static inline void
+dp_tx_sw_fast_comp_check(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc)
+{
+}
+#endif
+
 void
 dp_tx_comp_process_desc_list_fast(struct dp_soc *soc,
 				  struct dp_tx_desc_s *head_desc,
@@ -10666,6 +10694,7 @@ more_data:
 			tx_desc->tx_status = tx_status;
 			dp_update_tqm_rsn_cnt(soc, ring_id, tx_desc->tx_status,
 					      buffer_src);
+			dp_tx_sw_fast_comp_check(soc, tx_desc);
 			if (tx_desc->flags & DP_TX_DESC_FLAG_FASTPATH_SIMPLE ||
 			    tx_desc->flags & DP_TX_DESC_FLAG_PPEDS)
 				goto add_to_pool2;

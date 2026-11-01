@@ -17060,7 +17060,7 @@ static QDF_STATUS dp_pdev_init(struct cdp_soc_t *txrx_soc,
 
 	/* Initialize dp tx fast path flag */
 	pdev->tx_fast_flag = DP_TX_DESC_FLAG_SIMPLE;
-	if (soc->hw_txrx_stats_en)
+	if (DP_TX_FASTPATH_SIMPLE_EN(soc))
 		pdev->tx_fast_flag |= DP_TX_DESC_FLAG_FASTPATH_SIMPLE;
 
 	pdev->rx_fast_flag = false;

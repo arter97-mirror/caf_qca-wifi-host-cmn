@@ -103,6 +103,12 @@ void dp_tx_update_eapol_comp_status_stats(struct dp_soc *soc,
 
 #define DP_TX_EXT_DESC_FLAG_METADATA_VALID 0x1
 
+#ifdef QCA_DP_TX_SW_FAST_COMP
+#define DP_TX_FASTPATH_SIMPLE_EN(soc) (1)
+#else
+#define DP_TX_FASTPATH_SIMPLE_EN(soc) ((soc)->hw_txrx_stats_en)
+#endif
+
 #define DP_TX_FREE_SINGLE_BUF(soc, buf)                  \
 do {                                                           \
 	qdf_nbuf_unmap(soc->osdev, buf, QDF_DMA_TO_DEVICE);  \

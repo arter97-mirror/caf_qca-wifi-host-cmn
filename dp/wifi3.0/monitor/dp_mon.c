@@ -1752,7 +1752,7 @@ dp_enable_enhanced_stats(struct cdp_soc_t *soc, uint8_t pdev_id)
 
 	/* reset the tx fast path flag, as enhanced stats are enabled */
 	pdev->tx_fast_flag &= ~DP_TX_DESC_FLAG_SIMPLE;
-	if (dp_soc->hw_txrx_stats_en)
+	if (DP_TX_FASTPATH_SIMPLE_EN(dp_soc))
 		pdev->tx_fast_flag &= ~DP_TX_DESC_FLAG_FASTPATH_SIMPLE;
 
 	return QDF_STATUS_SUCCESS;
@@ -1813,7 +1813,7 @@ dp_disable_enhanced_stats(struct cdp_soc_t *soc, uint8_t pdev_id)
 
 	/* set the tx fast path flag, as enhanced stats are disabled */
 	pdev->tx_fast_flag |= DP_TX_DESC_FLAG_SIMPLE;
-	if (dp_soc->hw_txrx_stats_en)
+	if (DP_TX_FASTPATH_SIMPLE_EN(dp_soc))
 		pdev->tx_fast_flag |= DP_TX_DESC_FLAG_FASTPATH_SIMPLE;
 
 	return QDF_STATUS_SUCCESS;
