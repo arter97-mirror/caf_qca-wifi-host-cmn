@@ -2096,7 +2096,7 @@ struct dp_tx_page_pool {
 	uint32_t grow_attempts;
 	uint32_t grow_successes;
 	uint32_t grow_failures;
-	uint32_t current_buffers_in_use;
+	qdf_atomic_t current_buffers_in_use;
 	uint32_t max_buffer_usage_watermark;
 	uint32_t current_bufs_double_dec;
 	uint64_t last_shrink_eval_time_us;

@@ -392,7 +392,7 @@ dp_tx_page_pool_take_snapshot(
 
 	/* Capture usage metrics atomically */
 	snap->window_peak_usage = tx_pp->max_buffer_usage_watermark;
-	snap->instant_usage = tx_pp->current_buffers_in_use;
+	snap->instant_usage = qdf_atomic_read(&tx_pp->current_buffers_in_use);
 
 	/* Take pool snapshot under lock */
 	qdf_spin_lock_bh(&tx_pp->pp_lock);
@@ -637,7 +637,7 @@ dp_tx_page_pool_create_idle(struct dp_soc *soc, struct dp_tx_page_pool *tx_pp,
 
 	/* Create replacement idle pool */
 	new_pp = qdf_page_pool_create(soc->osdev,
-				      params_copy->pool_size,
+				      params_copy->pp_size,
 				      params_copy->page_size,
 				      QDF_DMA_BIDIRECTIONAL,
 				      NULL);
@@ -746,9 +746,11 @@ dp_tx_page_pool_apply_pool_removal(
 			tx_pp->last_used_pool = &tx_pp->active_pool[j];
 	}
 	tx_pp->active_pool_count--;
+	if (!tx_pp->last_used_pool && tx_pp->active_pool_count > 0)
+		tx_pp->last_used_pool = &tx_pp->active_pool[0];
 
 	/* Check if page pool has pages in use */
-	if (tx_pp->current_buffers_in_use) {
+	if (qdf_atomic_read(&tx_pp->current_buffers_in_use)) {
 		struct dp_tx_pp_params *inactive_params =
 			qdf_mem_malloc(sizeof(struct dp_tx_pp_params));
 		if (!inactive_params) {
@@ -1067,7 +1069,7 @@ dp_tx_page_pool_flush_inactive(struct dp_soc *soc,
 
 	qdf_list_create(&destroy_list, 0);
 	qdf_spin_lock_bh(&tx_pp->pp_lock);
-	if (tx_pp->current_buffers_in_use) {
+	if (qdf_atomic_read(&tx_pp->current_buffers_in_use)) {
 		qdf_spin_unlock_bh(&tx_pp->pp_lock);
 		goto destroy_list;
 	}
@@ -1304,6 +1306,31 @@ dp_tx_page_pool_alloc_from_pool(struct dp_tx_pp_params *pp_params,
 }
 
 /**
+ * dp_tx_page_pool_add_usage() - Add buffer usage for a vdev's pool
+ * @tx_pp: TX page pool handle
+ * @count: Number of buffers allocated
+ *
+ * Called during buffer allocation to track current usage globally.
+ * Uses atomic operations to avoid lock contention on the Tx path.
+ */
+static inline void
+dp_tx_page_pool_add_usage(struct dp_tx_page_pool *tx_pp, uint32_t count)
+{
+	int32_t current_usage;
+
+	if (qdf_unlikely(!count))
+		return;
+
+	/* Add usage counter atomically */
+	qdf_atomic_add(count, &tx_pp->current_buffers_in_use);
+	current_usage = qdf_atomic_read(&tx_pp->current_buffers_in_use);
+
+	if (qdf_unlikely(current_usage >
+			 (int32_t)tx_pp->max_buffer_usage_watermark))
+		tx_pp->max_buffer_usage_watermark = (uint32_t)current_usage;
+}
+
+/**
  * dp_tx_page_pool_inc_usage() - Increment buffer usage for a vdev's pool
  * @tx_pp: TX page pool handle
  *
@@ -1313,13 +1340,7 @@ dp_tx_page_pool_alloc_from_pool(struct dp_tx_pp_params *pp_params,
 static inline void
 dp_tx_page_pool_inc_usage(struct dp_tx_page_pool *tx_pp)
 {
-	uint32_t current_usage;
-
-	/* Increment usage counter atomically */
-	current_usage = ++tx_pp->current_buffers_in_use;
-
-	if (qdf_unlikely(current_usage > tx_pp->max_buffer_usage_watermark))
-		tx_pp->max_buffer_usage_watermark = current_usage;
+	dp_tx_page_pool_add_usage(tx_pp, 1);
 }
 
 /**
@@ -1341,13 +1362,43 @@ dp_tx_page_pool_dec_usage(struct dp_soc *soc, uint8_t vdev_id)
 
 	tx_pp = soc->tx_pp[vdev_id];
 	if (tx_pp && tx_pp->page_pool_init) {
-		qdf_spin_lock_bh(&tx_pp->pp_lock);
 		/* Decrement usage counter atomically, but never below zero */
-		if (tx_pp->current_buffers_in_use > 0)
-			tx_pp->current_buffers_in_use--;
-		else
+		if (qdf_unlikely(qdf_atomic_dec_if_positive(
+					&tx_pp->current_buffers_in_use) < 0))
 			tx_pp->current_bufs_double_dec++;
-		qdf_spin_unlock_bh(&tx_pp->pp_lock);
+	}
+}
+
+/**
+ * dp_tx_page_pool_free_nbuf() - Free nbuf and decrement page pool usage
+ * @tx_pp: TX page pool handle
+ * @nbuf: Network buffer to free
+ */
+static inline void
+dp_tx_page_pool_free_nbuf(struct dp_tx_page_pool *tx_pp, qdf_nbuf_t nbuf)
+{
+	if (tx_pp && tx_pp->page_pool_init && qdf_is_pp_nbuf(nbuf)) {
+		if (qdf_unlikely(qdf_atomic_dec_if_positive(
+					&tx_pp->current_buffers_in_use) < 0))
+			tx_pp->current_bufs_double_dec++;
+	}
+	qdf_nbuf_free(nbuf);
+}
+
+/**
+ * dp_tx_page_pool_free_nbuf_list() - Free nbuf list and decrement usage
+ * @tx_pp: TX page pool handle
+ * @buf: Head of network buffer list to free
+ */
+static inline void
+dp_tx_page_pool_free_nbuf_list(struct dp_tx_page_pool *tx_pp, qdf_nbuf_t buf)
+{
+	qdf_nbuf_t next;
+
+	while (buf) {
+		next = qdf_nbuf_next(buf);
+		dp_tx_page_pool_free_nbuf(tx_pp, buf);
+		buf = next;
 	}
 }
 
@@ -1569,6 +1620,22 @@ dp_tx_trace_attach_idle(struct dp_tx_page_pool *tx_pp,
 }
 
 /**
+ * dp_tx_is_page_pool_avail() - Check if TX page pool has available space
+ * @pp: Page pool handle
+ * @size: Size of buffer to allocate
+ * @is_intrabss: true if packet is an intrabss forwarded packet
+ *
+ * Return: true if pool has recycled pages or remaining space in frag_page
+ */
+static inline bool
+dp_tx_is_page_pool_avail(qdf_page_pool_t pp, size_t size, bool is_intrabss)
+{
+	return !qdf_page_pool_empty(pp) ||
+	       qdf_page_pool_has_frag(pp, size,
+				      dp_tx_get_pp_align(is_intrabss));
+}
+
+/**
  * dp_tx_page_pool_alloc_nbuf() - Allocate nbuf from specific pool
  * @tx_pp: TX page pool handle
  * @soc: SOC handle
@@ -1601,7 +1668,11 @@ dp_tx_page_pool_alloc_nbuf(struct dp_tx_page_pool *tx_pp, struct dp_soc *soc,
 
 	/* FAST PATH: cache check (most common case ~90%) */
 	pp_params = tx_pp->last_used_pool;
-	if (qdf_likely(pp_params && !qdf_page_pool_empty(pp_params->pp))) {
+	if (qdf_likely(pp_params &&
+		       ((pp_params->page_size >= DP_PP_PAGE_SIZE_HIGHER_ORDER &&
+			 !qdf_page_pool_empty(pp_params->pp)) ||
+			qdf_page_pool_has_frag(pp_params->pp, size,
+					       dp_tx_get_pp_align(is_intrabss))))) {
 		nbuf = dp_tx_page_pool_alloc_from_pool(pp_params, osdev,
 						       size, offset,
 						       page, is_intrabss);
@@ -1623,7 +1694,8 @@ dp_tx_page_pool_alloc_nbuf(struct dp_tx_page_pool *tx_pp, struct dp_soc *soc,
 		if (qdf_unlikely(!pp_params->pp))
 			continue;
 
-		if (qdf_likely(!qdf_page_pool_empty(pp_params->pp))) {
+		if (qdf_likely(dp_tx_is_page_pool_avail(pp_params->pp, size,
+							is_intrabss))) {
 			nbuf = dp_tx_page_pool_alloc_from_pool(pp_params, osdev,
 							       size, offset,
 							       page,
@@ -1832,10 +1904,6 @@ dp_tx_release_pp_nbuf(struct dp_tx_desc_s *tx_desc, qdf_nbuf_t nbuf)
 	if (!tx_desc->orig_nbuf)
 		return nbuf;
 
-	pp_buf = qdf_is_pp_nbuf(nbuf);
-	if (pp_buf && tx_desc->pdev)
-		dp_tx_page_pool_dec_usage(tx_desc->pdev->soc, tx_desc->vdev_id);
-
 	/* If the nbuf originates from the software TSO path, return nbuf itself
 	 * instead of orig_nbuf, since the caller is responsible for freeing the
 	 * nbuf returned here. Returning orig_nbuf could lead to the orig_nbuf
@@ -1846,6 +1914,10 @@ dp_tx_release_pp_nbuf(struct dp_tx_desc_s *tx_desc, qdf_nbuf_t nbuf)
 		tx_desc->orig_nbuf = NULL;
 		return nbuf;
 	}
+
+	pp_buf = qdf_is_pp_nbuf(nbuf);
+	if (pp_buf && tx_desc->pdev)
+		dp_tx_page_pool_dec_usage(tx_desc->pdev->soc, tx_desc->vdev_id);
 
 	qdf_nbuf_free(nbuf);
 	orig_nbuf = tx_desc->orig_nbuf;
@@ -6674,7 +6746,6 @@ dp_tx_sw_tso_prepare_nbuf_list(struct dp_soc *soc,
 			if (qdf_unlikely(!new_nbuf))
 				break;
 
-			dp_tx_page_pool_inc_usage(tx_pp);
 			if (!alloc_list_head) {
 				alloc_list_head = new_nbuf;
 				alloc_list_tail = new_nbuf;
@@ -6685,6 +6756,7 @@ dp_tx_sw_tso_prepare_nbuf_list(struct dp_soc *soc,
 				qdf_nbuf_set_next(new_nbuf, NULL);
 			}
 		}
+		dp_tx_page_pool_add_usage(tx_pp, seg_idx);
 		qdf_spin_unlock_bh(&tx_pp->pp_lock);
 	}
 
@@ -6695,7 +6767,7 @@ dp_tx_sw_tso_prepare_nbuf_list(struct dp_soc *soc,
 		if (qdf_unlikely(!new_nbuf)) {
 			dp_err_rl("sw tso: failed to allocate segment %d/%d",
 				  seg_idx, num_seg);
-			qdf_nbuf_list_free(alloc_list_head);
+			dp_tx_page_pool_free_nbuf_list(tx_pp, alloc_list_head);
 			return QDF_STATUS_E_NOMEM;
 		}
 
@@ -6798,7 +6870,8 @@ dp_tx_sw_tso_prepare_nbuf_list(struct dp_soc *soc,
 
 		while (more_frags) {
 			if (unlikely(nbuf_proc == 0)) {
-				qdf_nbuf_list_free(curr_nbuf);
+				dp_tx_page_pool_free_nbuf_list(tx_pp,
+							       curr_nbuf);
 				return QDF_STATUS_SUCCESS;
 			}
 
@@ -6818,15 +6891,19 @@ dp_tx_sw_tso_prepare_nbuf_list(struct dp_soc *soc,
 			} else {
 				if (qdf_nbuf_get_nr_frags(nbuf) == 0) {
 					qdf_assert(0);
-					qdf_nbuf_list_free(curr_nbuf);
-					qdf_nbuf_list_free(*head_nbuf);
+					dp_tx_page_pool_free_nbuf_list(
+						tx_pp, curr_nbuf);
+					dp_tx_page_pool_free_nbuf_list(
+						tx_pp, *head_nbuf);
 					return QDF_STATUS_E_FAILURE;
 				}
 
 				if (i >= qdf_nbuf_get_nr_frags(nbuf)) {
 					qdf_assert(0);
-					qdf_nbuf_list_free(curr_nbuf);
-					qdf_nbuf_list_free(*head_nbuf);
+					dp_tx_page_pool_free_nbuf_list(
+						tx_pp, curr_nbuf);
+					dp_tx_page_pool_free_nbuf_list(
+						tx_pp, *head_nbuf);
 					return QDF_STATUS_E_FAILURE;
 				}
 
@@ -6923,8 +7000,8 @@ dp_tx_sw_tso_handler(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 					      HTT_INVALID_PEER, NULL);
 		if (qdf_unlikely(buff)) {
 			dp_err_rl("sw tso: failed to send msdu");
-			qdf_nbuf_free(buff);
-			qdf_nbuf_list_free(next);
+			dp_tx_page_pool_free_nbuf(tx_pp, buff);
+			dp_tx_page_pool_free_nbuf_list(tx_pp, next);
 
 			return QDF_STATUS_E_FAILURE;
 		}
