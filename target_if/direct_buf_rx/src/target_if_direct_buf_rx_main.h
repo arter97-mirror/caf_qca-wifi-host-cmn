@@ -30,6 +30,12 @@ struct direct_buf_rx_data;
 
 #define DBR_RING_BASE_ALIGN 8
 
+/*
+ * Largest buffer release entry index the WMI extract helpers can take,
+ * since they address entries with a uint8_t index.
+ */
+#define DBR_MAX_BUF_RELEASE_ENTRY 255
+
 #ifdef DBR_MULTI_SRNG_ENABLE
 #define DBR_SRNG_NUM 2
 #define dbr_get_pdev_id(srng_id, pdev_id) (srng_id)
@@ -44,12 +50,18 @@ struct direct_buf_rx_data;
  * @paddr: Physical address pointer for DMA operation
  * @vaddr: Virtual address pointer
  * @offset: Offset of aligned address from unaligned
+ * @in_ring: Buffer is currently posted to the HW source ring. Set when host
+ *           replenishes the buffer, cleared when target hands it back in a
+ *           buffer release event. Used to reject a second replenish of the
+ *           same cookie, which would advance the source ring head pointer
+ *           with no matching target consume and eventually overflow the ring.
  */
 struct direct_buf_rx_buf_info {
 	uint32_t cookie;
 	qdf_dma_addr_t paddr;
 	void *vaddr;
 	uint8_t offset;
+	bool in_ring;
 };
 
 /**
