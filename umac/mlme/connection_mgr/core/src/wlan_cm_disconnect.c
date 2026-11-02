@@ -34,6 +34,7 @@
 #include <wlan_mlo_link_recfg.h>
 #include "wlan_mlo_mgr_roam.h"
 #include <wlan_smd_roam.h>
+#include "wlan_policy_mgr_api.h"
 
 void cm_send_disconnect_resp(struct cnx_mgr *cm_ctx, wlan_cm_id cm_id)
 {
@@ -46,6 +47,91 @@ void cm_send_disconnect_resp(struct cnx_mgr *cm_ctx, wlan_cm_id cm_id)
 		cm_disconnect_complete(cm_ctx, &resp);
 }
 
+static QDF_STATUS cm_activate_cmd_req_flush_cb(struct scheduler_msg *msg)
+{
+	struct wlan_objmgr_vdev *vdev = msg->bodyptr;
+
+	if (!vdev) {
+		mlme_err("Null vdev");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS cm_activate_disconnect_req_sched_cb(struct scheduler_msg *msg)
+{
+	/*
+	 * The serialization cmd can be dequeued and its memory recycled
+	 * before this runs, so only the vdev (ref held by the poster) and
+	 * the cm_id are carried in the message.
+	 */
+	struct wlan_objmgr_vdev *vdev = msg->bodyptr;
+	wlan_cm_id cm_id = msg->bodyval;
+	struct cnx_mgr *cm_ctx;
+	QDF_STATUS ret;
+
+	if (!vdev) {
+		mlme_err("vdev is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	cm_ctx = cm_get_cm_ctx(vdev);
+	if (!cm_ctx) {
+		ret = QDF_STATUS_E_INVAL;
+		goto release_ref;
+	}
+
+	ret = cm_sm_deliver_event(
+			cm_ctx->vdev,
+			WLAN_CM_SM_EV_DISCONNECT_ACTIVE,
+			sizeof(wlan_cm_id),
+			&cm_id);
+
+	/*
+	 * Called from scheduler context hence
+	 * handle failure if posting fails
+	 */
+	if (QDF_IS_STATUS_ERROR(ret))
+		cm_send_disconnect_resp(cm_ctx, cm_id);
+
+release_ref:
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
+	return ret;
+}
+
+static QDF_STATUS
+cm_activate_disconnect_req(struct wlan_serialization_command *cmd)
+{
+	struct wlan_objmgr_vdev *vdev = cmd->vdev;
+	struct scheduler_msg msg = {0};
+	QDF_STATUS ret;
+
+	/* vdev ref taken below is released by the callback or flush callback */
+	msg.bodyptr = vdev;
+	msg.bodyval = cmd->cmd_id;
+	msg.callback = cm_activate_disconnect_req_sched_cb;
+	msg.flush_callback = cm_activate_cmd_req_flush_cb;
+
+	ret = wlan_objmgr_vdev_try_get_ref(vdev, WLAN_MLME_CM_ID);
+	if (QDF_IS_STATUS_ERROR(ret))
+		return ret;
+
+	ret = scheduler_post_message(QDF_MODULE_ID_MLME,
+				     QDF_MODULE_ID_TARGET_IF,
+				     QDF_MODULE_ID_TARGET_IF, &msg);
+
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		mlme_err(CM_PREFIX_FMT "Failed to post scheduler_msg",
+			 CM_PREFIX_REF(wlan_vdev_get_id(vdev), cmd->cmd_id));
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_MLME_CM_ID);
+		return ret;
+	}
+
+	return ret;
+}
+
 static QDF_STATUS
 cm_sm_deliver_disconnect_event(struct cnx_mgr *cm_ctx,
 			       struct wlan_serialization_command *cmd)
@@ -56,9 +142,13 @@ cm_sm_deliver_disconnect_event(struct cnx_mgr *cm_ctx,
 	 * acquired.
 	 */
 	if (cmd->activation_reason == SER_PENDING_TO_ACTIVE)
-		return cm_sm_deliver_event(cmd->vdev,
-					   WLAN_CM_SM_EV_DISCONNECT_ACTIVE,
-					   sizeof(wlan_cm_id), &cmd->cmd_id);
+		if (policy_mgr_is_hwmode_offload_enabled(wlan_vdev_get_psoc(cm_ctx->vdev)))
+			return cm_sm_deliver_event(
+					cmd->vdev,
+					WLAN_CM_SM_EV_DISCONNECT_ACTIVE,
+					sizeof(wlan_cm_id), &cmd->cmd_id);
+		else
+			return cm_activate_disconnect_req(cmd);
 	else
 		return cm_sm_deliver_event_sync(
 					cm_ctx,
