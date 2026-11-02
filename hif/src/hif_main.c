@@ -2670,7 +2670,7 @@ qdf_export_symbol(hif_offld_flush_cb_deregister);
 
 int hif_get_rx_ctx_id(int ctx_id, struct hif_opaque_softc *hif_hdl)
 {
-	if (hif_napi_enabled(hif_hdl, -1))
+	if (hif_napi_created(hif_hdl, ctx_id))
 		return NAPI_PIPE2ID(ctx_id);
 	else
 		return ctx_id;
