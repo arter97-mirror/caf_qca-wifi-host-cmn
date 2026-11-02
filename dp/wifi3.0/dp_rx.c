@@ -536,6 +536,10 @@ __dp_rx_buffers_no_map_lt_replenish(struct dp_soc *soc, uint32_t mac_id,
 			break;
 		}
 
+		/* dp_rx_desc_nbuf_sanity_check() compares the REO paddr with
+		 * QDF_NBUF_CB_PADDR(), so it has to be set on this path too.
+		 */
+		QDF_NBUF_CB_PADDR(nbuf) = paddr;
 		desc_list->rx_desc.nbuf = nbuf;
 		dp_rx_set_reuse_nbuf(&desc_list->rx_desc, nbuf);
 		desc_list->rx_desc.rx_buf_start = nbuf->data;
@@ -850,6 +854,10 @@ QDF_STATUS __dp_pdev_rx_buffers_no_map_attach(struct dp_soc *soc,
 			break;
 		}
 
+		/* dp_rx_desc_nbuf_sanity_check() compares the REO paddr with
+		 * QDF_NBUF_CB_PADDR(), so it has to be set on this path too.
+		 */
+		QDF_NBUF_CB_PADDR(nbuf) = paddr;
 		desc_list->rx_desc.nbuf = nbuf;
 		dp_rx_set_reuse_nbuf(&desc_list->rx_desc, nbuf);
 		desc_list->rx_desc.rx_buf_start = nbuf->data;
