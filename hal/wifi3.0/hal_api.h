@@ -2255,6 +2255,23 @@ void hal_get_sw_hptp(void *hal_soc, hal_ring_handle_t hal_ring_hdl,
 	}
 }
 
+/**
+ * hal_srng_src_reset_hp() - Reset source ring SW head pointer to 0
+ * @hal_ring_hdl: Source ring handle
+ *
+ * Call before a fresh full-ring replenish when the ring was not reset via
+ * the normal hal_srng_setup() path (e.g. a partial recovery that skips
+ * dp_mon_rings_deinit/init).  Must not be called while a concurrent
+ * hal_srng_access_start/access_end pair is in progress on the same ring.
+ */
+static inline void
+hal_srng_src_reset_hp(hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	srng->u.src_ring.hp = 0;
+}
+
 #if defined(CLEAR_SW2TCL_CONSUMED_DESC)
 /**
  * hal_srng_src_get_next_consumed() - Get the next desc if consumed by HW

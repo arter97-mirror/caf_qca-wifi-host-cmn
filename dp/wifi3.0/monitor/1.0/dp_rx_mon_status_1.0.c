@@ -867,6 +867,7 @@ dp_rx_pdev_mon_status_buffers_alloc(struct dp_pdev *pdev, uint32_t mac_id)
 	struct rx_desc_pool *rx_desc_pool;
 	union dp_rx_desc_list_elem_t *desc_list = NULL;
 	union dp_rx_desc_list_elem_t *tail = NULL;
+	uint32_t hp, tp;
 
 	mon_status_ring = &soc->rxdma_mon_status_ring[mac_id];
 
@@ -876,6 +877,26 @@ dp_rx_pdev_mon_status_buffers_alloc(struct dp_pdev *pdev, uint32_t mac_id)
 
 	dp_debug("Mon RX Desc Pool[%d] entries=%u",
 		 pdev_id, num_entries);
+
+	/*
+	 * Guard against a stale HP.  If a recovery path (e.g. SSR or a
+	 * monitor toggle that skips dp_mon_rings_deinit/init) calls this
+	 * function without first resetting the ring via hal_srng_setup(),
+	 * HP can be non-zero while the TP shadow register reads 0.
+	 * dp_rx_mon_status_buffers_replenish then fills only entries
+	 * [HP..N-1], leaving entries [0..HP-1] with paddr=0.  FW
+	 * subsequently accesses those zero-paddr entries and crashes.
+	 * Reset HP to 0 so that the replenish below fills all N entries.
+	 */
+	if (mon_status_ring->hal_srng) {
+		hal_get_sw_hptp(soc->hal_soc, mon_status_ring->hal_srng,
+				&tp, &hp);
+		if (hp != 0 && tp == 0) {
+			dp_err("pdev[%u] mac[%u] rxdma_mon_status_ring: HP=0x%x stale with TP=0, resetting HP",
+			       pdev_id, mac_id, hp);
+			hal_srng_src_reset_hp(mon_status_ring->hal_srng);
+		}
+	}
 
 	return dp_rx_mon_status_buffers_replenish(soc, mac_id, mon_status_ring,
 						  rx_desc_pool, num_entries,
