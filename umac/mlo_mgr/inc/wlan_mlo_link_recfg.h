@@ -803,6 +803,16 @@ mlo_link_recfg_trans_abort_state(struct wlan_mlo_dev_context *mlo_dev_ctx);
 bool mlo_is_link_recfg_in_progress(struct wlan_objmgr_vdev *vdev);
 
 /**
+ * mlo_is_link_recfg_in_progress_by_psoc() - Check in MLO dev context
+ * if the last received link recfg is in progress for any vdev in PSOC.
+ * @psoc: psoc object
+ *
+ * Return: true if any vdev in psoc is doing link reconfig
+ */
+bool
+mlo_is_link_recfg_in_progress_by_psoc(struct wlan_objmgr_psoc *psoc);
+
+/**
  * mlo_link_recfg_notify() - API to notify registered link recfg notify
  * callbacks.
  * @vdev: VDEV object manager
@@ -1586,6 +1596,12 @@ mlo_link_recfg_trans_abort_state(struct wlan_mlo_dev_context *mlo_dev_ctx)
 
 static inline bool
 mlo_is_link_recfg_in_progress(struct wlan_objmgr_vdev *vdev)
+{
+	return false;
+}
+
+static inline bool
+mlo_is_link_recfg_in_progress_by_psoc(struct wlan_objmgr_psoc *psoc)
 {
 	return false;
 }
