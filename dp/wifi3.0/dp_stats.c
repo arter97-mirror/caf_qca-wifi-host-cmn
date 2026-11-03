@@ -94,7 +94,7 @@
 #define DP_MU_GROUP_SHOW 16
 #define DP_RXDMA_ERR_LENGTH (6 * HAL_RXDMA_ERR_MAX)
 #define DP_REO_ERR_LENGTH (6 * HAL_REO_ERR_MAX)
-#define STATS_PROC_TIMEOUT        (HZ / 1000)
+#define STATS_PROC_TIMEOUT_MS     20
 #define DP_RX_ERR_PKT_TYPE_LEN (6 * CDP_RX_ERR_PKT_TYPE_MAX)
 #define REO_RING_ID 1
 #define RXDMA_RING_ID 2
@@ -8903,7 +8903,7 @@ dp_peer_ctrl_frames_stats_get(struct dp_soc *soc,
 	while (!(qdf_atomic_read(&pdev->stats_cmd_complete)) &&
 	       waitcnt < 10) {
 		schedule_timeout_interruptible(
-				STATS_PROC_TIMEOUT);
+				msecs_to_jiffies(STATS_PROC_TIMEOUT_MS));
 		waitcnt++;
 	}
 	qdf_atomic_set(&pdev->stats_cmd_complete, 0);
