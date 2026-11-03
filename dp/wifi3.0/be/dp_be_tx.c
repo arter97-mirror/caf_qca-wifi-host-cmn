@@ -2420,9 +2420,10 @@ qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	tx_desc->dma_addr = paddr;
 
 	hal_tx_desc_cached = (void *)cached_desc;
-	hal_tx_desc_cached[0] = (uint32_t)tx_desc->dma_addr;
-	hal_tx_desc_cached[1] = tx_desc->id <<
-		TCL_DATA_CMD_BUF_ADDR_INFO_SW_BUFFER_COOKIE_LSB;
+	hal_tx_desc_set_buf_addr_be(soc->hal_soc, hal_tx_desc_cached,
+				    tx_desc->dma_addr,
+				    dp_tx_get_rbm_id_be(soc, desc_pool_id),
+				    tx_desc->id, 0);
 
 	/* bank_id */
 	hal_tx_desc_cached[2] = vdev->bank_id << TCL_DATA_CMD_BANK_ID_LSB;
@@ -2475,7 +2476,7 @@ qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	tx_desc->flags |= DP_TX_DESC_FLAG_QUEUED_TX;
 
 	/* Sync cached descriptor with HW */
-	qdf_mem_copy(hal_tx_desc, hal_tx_desc_cached, DP_TX_FAST_DESC_SIZE);
+	qdf_mem_copy(hal_tx_desc, hal_tx_desc_cached, HAL_TX_DESC_LEN_BYTES);
 	qdf_dsb();
 
 	dp_tx_update_proto_stats(vdev, tx_desc->nbuf, desc_pool_id,
@@ -2497,6 +2498,10 @@ ring_access_fail2:
 	return NULL;
 
 release_desc:
+	/* Not sent: clear fast_recycled so the skb does not skip the RX cache
+	 * invalidate when the caller frees it back to the recycler.
+	 */
+	nbuf->fast_recycled = 0;
 	dp_tx_desc_release(soc, tx_desc, desc_pool_id);
 
 	return nbuf;

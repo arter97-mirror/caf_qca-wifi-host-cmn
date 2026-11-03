@@ -4370,6 +4370,8 @@ void dp_initialize_arch_ops_be(struct dp_arch_ops *arch_ops)
 	arch_ops->dp_rx_process = dp_rx_process_be_bn;
 #if defined(CONFIG_BORON) && defined(QCA_DP_TX_NBUF_LIST_FREE)
 	arch_ops->dp_tx_send_fast = dp_tx_fast_send_bn;
+#elif defined(QCA_DP_TX_NBUF_LIST_FREE)
+	arch_ops->dp_tx_send_fast = dp_tx_fast_send_be;
 #else
 	arch_ops->dp_tx_send_fast = dp_tx_send;
 #endif
