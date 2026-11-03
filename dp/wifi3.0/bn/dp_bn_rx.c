@@ -1461,6 +1461,7 @@ dp_rx_err_process_bn(struct dp_intr *int_ctx, struct dp_soc *soc,
 	dp_txrx_ref_handle txrx_ref_handle = NULL;
 	uint32_t num_pending, num_entries;
 	bool near_full;
+	QDF_STATUS status;
 	uint8_t mac_id = 0;
 
 	/* Debug -- Remove later */
@@ -1480,6 +1481,12 @@ more_data:
 	while (qdf_likely(quota-- && (ring_desc =
 				hal_srng_dst_peek(hal_soc,
 						  hal_ring_hdl)))) {
+		status = dp_rx_ring_desc_validate(ring_desc);
+		if (qdf_unlikely(QDF_IS_STATUS_ERROR(status))) {
+			DP_STATS_INC(soc, rx.err.stale_rx_desc, 1);
+			break;
+		}
+
 		DP_STATS_INC(soc, rx.err_ring_pkts, 1);
 		reo_err_status = hal_rx_err_status_get(hal_soc, ring_desc);
 		rxdma_err_status = HAL_RX_RXDMA_ERR_STATUS_GET_BN(ring_desc);
@@ -1768,6 +1775,7 @@ process_rxdma_err:
 			rx_bufs_reaped += count;
 		}
 next_entry:
+		dp_rx_ring_desc_invalidate(ring_desc);
 		hal_srng_dst_get_next(hal_soc, hal_ring_hdl);
 
 		if (dp_rx_reap_loop_pkt_limit_hit(soc, rx_bufs_reaped,
