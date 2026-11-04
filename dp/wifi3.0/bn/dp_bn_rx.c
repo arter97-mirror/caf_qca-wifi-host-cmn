@@ -1497,7 +1497,8 @@ more_data:
 			reo_error_code = hal_rx_get_reo_error_code(
 							hal_soc, ring_desc);
 
-		if (rxdma_err_status == HAL_RXDMA_ERROR_DETECTED)
+		if (rxdma_err_status == HAL_RXDMA_ERROR_DETECTED ||
+		    rxdma_err_status == HAL_RXDMA_RX_FLUSH)
 			rxdma_error_code =
 				HAL_RX_RXDMA_ERR_CODE_GET_BN(ring_desc);
 
@@ -1681,7 +1682,9 @@ more_data:
 				dp_info_rl("Got pkt with REO ERROR: %d",
 					   reo_error_code);
 			goto process_reo_err;
-		} else if (rxdma_err_status == HAL_RXDMA_ERROR_DETECTED) {
+		} else if (rxdma_err_status == HAL_RXDMA_ERROR_DETECTED ||
+			   (rxdma_err_status == HAL_RXDMA_RX_FLUSH &&
+			    rxdma_error_code == HAL_RXDMA_ERR_FLUSH_REQUEST)) {
 			if (!dp_vdev_is_passthru_mode(soc,
 						      mpdu_desc_info.peer_meta_data))
 				dp_info_rl("Got pkt with RXDMA ERROR: %d",
