@@ -1407,8 +1407,12 @@ static QDF_STATUS target_if_dbr_replenish_ring(struct wlan_objmgr_pdev *pdev,
 				  mod_param->mod_id, mod_param->srng_id, cookie);
 		target_if_dbr_qdf_show_ring_debug(pdev, mod_param->mod_id,
 						  mod_param->srng_id);
+		hal_le_srng_access_end_in_cpu_order(hal_soc, srng);
+		qdf_mem_unmap_nbytes_single(dbr_psoc_obj->osdev, paddr,
+					    QDF_DMA_FROM_DEVICE,
+					    dbr_ring_cap->min_buf_size);
+		dbr_buf_pool[cookie].paddr = 0;
 		QDF_BUG(0);
-
 		return QDF_STATUS_E_FAILURE;
 	}
 
@@ -1467,6 +1471,7 @@ static QDF_STATUS target_if_dbr_fill_ring(struct wlan_objmgr_pdev *pdev,
 					      buf_vaddr_unaligned, offset,
 					      dbr_ring_cap->min_buf_align,
 					      mod_param->mod_id);
+			dbr_buf_pool[idx].vaddr = NULL;
 			goto cleanup;
 		}
 	}

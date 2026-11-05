@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -183,6 +183,10 @@ QDF_STATUS target_if_dbr_cookie_lookup(struct wlan_objmgr_pdev *pdev,
  * @paddr: Physical address of buffer for which cookie info is required
  * @cookie: cookie value corresponding to the paddr
  * @srng_id: srng ID
+ *
+ * Ownership of the buffer remains with the direct buffer RX framework after
+ * this call. If reposting fails, the buffer stays in the framework's software
+ * pool, is not DMA mapped, and must not be used or freed by the caller.
  *
  * Return: QDF status of operation
  */
