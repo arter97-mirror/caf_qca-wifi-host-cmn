@@ -386,6 +386,24 @@ dp_rx_update_proto_stats_sent(struct dp_soc *soc,
 }
 #endif /* WLAN_FAST_L2L_RX */
 
+#ifdef WLAN_FAST_L2L_RX
+static inline void
+dp_rx_set_flow_info_be(struct dp_pdev *pdev, qdf_nbuf_t nbuf,
+		       uint8_t *rx_tlv_hdr, uint32_t tid)
+{
+	bool flow_idx_valid = !hal_rx_msdu_flow_idx_invalid_be(rx_tlv_hdr);
+
+	qdf_nbuf_set_rx_flow_idx_valid(nbuf, flow_idx_valid);
+}
+#else
+static inline void
+dp_rx_set_flow_info_be(struct dp_pdev *pdev, qdf_nbuf_t nbuf,
+		       uint8_t *rx_tlv_hdr, uint32_t tid)
+{
+	dp_rx_update_flow_info(pdev, nbuf, rx_tlv_hdr, tid);
+}
+#endif
+
 #ifndef CONFIG_BORON
 uint32_t dp_rx_process_be(struct dp_intr *int_ctx,
 			  hal_ring_handle_t hal_ring_hdl, uint8_t reo_ring_num,
@@ -450,6 +468,7 @@ uint32_t dp_rx_process_be(struct dp_intr *int_ctx,
 	uint8_t rx_pkt_vdev_map = 0;
 
 	DP_HIST_INIT();
+	DP_RX_FAST_LIST_DECL;
 
 	if (!soc || !hal_ring_hdl)
 		return 0;
@@ -473,6 +492,7 @@ more_data:
 	nbuf_tail = NULL;
 	deliver_list_head = NULL;
 	deliver_list_tail = NULL;
+	DP_RX_FAST_LIST_RESET();
 	txrx_peer = NULL;
 	vdev = NULL;
 	num_rx_bufs_reaped = 0;
@@ -796,14 +816,11 @@ done:
 		peer_id = dp_rx_get_peer_id_be(nbuf);
 		dp_rx_set_mpdu_seq_number_be(nbuf, rx_tlv_hdr);
 
-		if (dp_rx_is_list_ready(deliver_list_head, vdev, txrx_peer,
-					peer_id, vdev_id)) {
-			dp_rx_deliver_to_stack(soc, vdev, txrx_peer,
-					       deliver_list_head,
-					       deliver_list_tail);
-			deliver_list_head = NULL;
-			deliver_list_tail = NULL;
-		}
+		dp_rx_deliver_lists_if_ready(soc, vdev, txrx_peer, peer_id,
+					     vdev_id, pkt_capture_offload,
+					     &deliver_list_head,
+					     &deliver_list_tail,
+					     DP_RX_FAST_LIST_PTRS);
 
 		/* Get TID from struct cb->tid_val, save to tid */
 		tid = qdf_nbuf_get_tid_val(nbuf);
@@ -1038,7 +1055,7 @@ done:
 		}
 
 		dp_rx_cksum_offload(vdev->pdev, nbuf, rx_tlv_hdr);
-		dp_rx_update_flow_info(vdev->pdev, nbuf, rx_tlv_hdr, tid);
+		dp_rx_set_flow_info_be(vdev->pdev, nbuf, rx_tlv_hdr, tid);
 
 		if (qdf_unlikely(!rx_pdev->rx_fast_flag)) {
 			/*
@@ -1137,9 +1154,8 @@ done:
 		dp_pkt_add_timestamp(txrx_peer->vdev, QDF_PKT_RX_DRIVER_ENTRY,
 				     qtime, nbuf);
 
-		DP_RX_LIST_APPEND(deliver_list_head,
-				  deliver_list_tail,
-				  nbuf);
+		dp_rx_list_append(vdev, nbuf, &deliver_list_head,
+				  &deliver_list_tail, DP_RX_FAST_LIST_PTRS);
 
 		DP_PEER_TO_STACK_INCC_PKT(txrx_peer, 1,
 					  QDF_NBUF_CB_RX_PKT_LEN(nbuf),
@@ -1162,6 +1178,9 @@ done:
 			       pkt_capture_offload,
 			       deliver_list_head,
 			       deliver_list_tail);
+	dp_rx_deliver_fast_list(soc, vdev, txrx_peer, peer_id,
+				pkt_capture_offload,
+				DP_RX_FAST_LIST_VALS);
 	/*
 	 * If we are processing in near-full condition, there are 3 scenario
 	 * 1) Ring entries has reached critical state

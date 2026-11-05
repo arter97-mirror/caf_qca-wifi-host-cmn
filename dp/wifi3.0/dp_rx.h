@@ -3879,7 +3879,57 @@ dp_rx_ring_record_entry(struct dp_soc *soc, uint8_t ring_num,
 }
 #endif
 
+#ifdef WLAN_FAST_L2L_RX
+#ifdef FEATURE_WLAN_DP_RX_THREADS
+#error "WLAN_FAST_L2L_RX cannot be enabled together with DP RX threads"
+#endif
 #ifdef QCA_SUPPORT_WDS_EXTENDED
+#error "WLAN_FAST_L2L_RX cannot be enabled together with WDS extended"
+#endif
+#ifdef WLAN_FEATURE_PKT_CAPTURE_V2
+#error "WLAN_FAST_L2L_RX cannot be enabled together with pkt capture V2"
+#endif
+
+/* osif_rx_stack is only registered by the OS shim for the fast RX path */
+#define DP_RX_FAST_CBK_READY(vdev) ((vdev)->osif_rx_stack)
+
+/**
+ * dp_rx_deliver_fast_list() - Deliver FSE-hit frames via vdev->osif_rx_stack
+ * @soc: core txrx main context
+ * @vdev: vdev
+ * @txrx_peer: txrx peer
+ * @peer_id: peer id
+ * @pkt_capture_offload: pkt capture offload mode
+ * @head: FSE-hit skb list head
+ * @tail: FSE-hit skb list tail
+ *
+ * Return: None
+ */
+static inline void
+dp_rx_deliver_fast_list(struct dp_soc *soc, struct dp_vdev *vdev,
+			struct dp_txrx_peer *txrx_peer, uint16_t peer_id,
+			uint8_t pkt_capture_offload,
+			qdf_nbuf_t head, qdf_nbuf_t tail)
+{
+	if (!head)
+		return;
+
+	vdev->osif_rx_stack(vdev->osif_vdev, head);
+}
+#else
+#define DP_RX_FAST_CBK_READY(vdev) ((void)(vdev), false)
+
+static inline void
+dp_rx_deliver_fast_list(struct dp_soc *soc, struct dp_vdev *vdev,
+			struct dp_txrx_peer *txrx_peer, uint16_t peer_id,
+			uint8_t pkt_capture_offload,
+			qdf_nbuf_t head, qdf_nbuf_t tail)
+{
+}
+#endif
+
+#ifdef QCA_SUPPORT_WDS_EXTENDED
+
 /**
  * dp_rx_is_list_ready() - Make different lists for 4-address
  *			   and 3-address frames
@@ -3929,6 +3979,105 @@ dp_rx_is_list_ready(qdf_nbuf_t nbuf_head,
 		return true;
 
 	return false;
+}
+#endif
+
+#ifdef WLAN_FAST_L2L_RX
+#define DP_RX_FAST_LIST_DECL qdf_nbuf_t fast_list_head, fast_list_tail
+#define DP_RX_FAST_LIST_RESET() \
+	do { \
+		fast_list_head = NULL; \
+		fast_list_tail = NULL; \
+	} while (0)
+#define DP_RX_FAST_LIST_PTRS &fast_list_head, &fast_list_tail
+#define DP_RX_FAST_LIST_VALS fast_list_head, fast_list_tail
+
+/**
+ * dp_rx_deliver_lists_if_ready() - Deliver pending lists on peer/vdev change
+ * @soc: core txrx main context
+ * @vdev: vdev
+ * @txrx_peer: txrx peer
+ * @peer_id: peer id of new received frame
+ * @vdev_id: vdev_id of new received frame
+ * @pkt_capture_offload: pkt capture offload mode
+ * @deliver_head: regular list head
+ * @deliver_tail: regular list tail
+ * @fast_head: FSE-hit list head
+ * @fast_tail: FSE-hit list tail
+ *
+ * Return: None
+ */
+static inline void
+dp_rx_deliver_lists_if_ready(struct dp_soc *soc, struct dp_vdev *vdev,
+			     struct dp_txrx_peer *txrx_peer, uint16_t peer_id,
+			     uint8_t vdev_id, uint8_t pkt_capture_offload,
+			     qdf_nbuf_t *deliver_head, qdf_nbuf_t *deliver_tail,
+			     qdf_nbuf_t *fast_head, qdf_nbuf_t *fast_tail)
+{
+	if (!dp_rx_is_list_ready(*deliver_head ? *deliver_head : *fast_head,
+				 vdev, txrx_peer, peer_id, vdev_id))
+		return;
+
+	dp_rx_deliver_to_stack(soc, vdev, txrx_peer, *deliver_head,
+			       *deliver_tail);
+	*deliver_head = NULL;
+	*deliver_tail = NULL;
+	dp_rx_deliver_fast_list(soc, vdev, txrx_peer, peer_id,
+				pkt_capture_offload, *fast_head, *fast_tail);
+	*fast_head = NULL;
+	*fast_tail = NULL;
+}
+
+/**
+ * dp_rx_list_append() - Append nbuf to the FSE-hit or regular list
+ * @vdev: vdev
+ * @nbuf: nbuf to append
+ * @deliver_head: regular list head
+ * @deliver_tail: regular list tail
+ * @fast_head: FSE-hit list head
+ * @fast_tail: FSE-hit list tail
+ *
+ * Return: None
+ */
+static inline void
+dp_rx_list_append(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
+		  qdf_nbuf_t *deliver_head, qdf_nbuf_t *deliver_tail,
+		  qdf_nbuf_t *fast_head, qdf_nbuf_t *fast_tail)
+{
+	if (qdf_nbuf_get_rx_flow_idx_valid(nbuf) && DP_RX_FAST_CBK_READY(vdev))
+		DP_RX_LIST_APPEND(*fast_head, *fast_tail, nbuf);
+	else
+		DP_RX_LIST_APPEND(*deliver_head, *deliver_tail, nbuf);
+}
+#else
+#define DP_RX_FAST_LIST_DECL
+#define DP_RX_FAST_LIST_RESET() do { } while (0)
+#define DP_RX_FAST_LIST_PTRS NULL, NULL
+#define DP_RX_FAST_LIST_VALS NULL, NULL
+
+static inline void
+dp_rx_deliver_lists_if_ready(struct dp_soc *soc, struct dp_vdev *vdev,
+			     struct dp_txrx_peer *txrx_peer, uint16_t peer_id,
+			     uint8_t vdev_id, uint8_t pkt_capture_offload,
+			     qdf_nbuf_t *deliver_head, qdf_nbuf_t *deliver_tail,
+			     qdf_nbuf_t *fast_head, qdf_nbuf_t *fast_tail)
+{
+	if (!dp_rx_is_list_ready(*deliver_head, vdev, txrx_peer, peer_id,
+				 vdev_id))
+		return;
+
+	dp_rx_deliver_to_stack(soc, vdev, txrx_peer, *deliver_head,
+			       *deliver_tail);
+	*deliver_head = NULL;
+	*deliver_tail = NULL;
+}
+
+static inline void
+dp_rx_list_append(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
+		  qdf_nbuf_t *deliver_head, qdf_nbuf_t *deliver_tail,
+		  qdf_nbuf_t *fast_head, qdf_nbuf_t *fast_tail)
+{
+	DP_RX_LIST_APPEND(*deliver_head, *deliver_tail, nbuf);
 }
 #endif
 

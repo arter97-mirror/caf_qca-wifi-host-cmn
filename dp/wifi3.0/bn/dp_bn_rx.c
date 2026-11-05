@@ -363,6 +363,7 @@ uint32_t dp_rx_process_bn(struct dp_intr *int_ctx,
 	struct dp_rx_desc *last_sw_desc = NULL;
 
 	DP_HIST_INIT();
+	DP_RX_FAST_LIST_DECL;
 
 	if (!soc || !hal_ring_hdl)
 		return 0;
@@ -386,6 +387,7 @@ more_data:
 	nbuf_tail = NULL;
 	deliver_list_head = NULL;
 	deliver_list_tail = NULL;
+	DP_RX_FAST_LIST_RESET();
 	txrx_peer = NULL;
 	vdev = NULL;
 	num_rx_bufs_reaped = 0;
@@ -682,14 +684,11 @@ refill_opt_dp_ctrl:
 		peer_id = dp_rx_get_peer_id_be(nbuf);
 		dp_rx_set_mpdu_seq_number_be(nbuf, rx_tlv_hdr);
 
-		if (dp_rx_is_list_ready(deliver_list_head, vdev, txrx_peer,
-					peer_id, vdev_id)) {
-			dp_rx_deliver_to_stack(soc, vdev, txrx_peer,
-					       deliver_list_head,
-					       deliver_list_tail);
-			deliver_list_head = NULL;
-			deliver_list_tail = NULL;
-		}
+		dp_rx_deliver_lists_if_ready(soc, vdev, txrx_peer, peer_id,
+					     vdev_id, pkt_capture_offload,
+					     &deliver_list_head,
+					     &deliver_list_tail,
+					     DP_RX_FAST_LIST_PTRS);
 
 		/* Get TID from struct cb->tid_val, save to tid */
 		tid = qdf_nbuf_get_tid_val(nbuf);
@@ -934,9 +933,8 @@ refill_opt_dp_ctrl:
 
 		qdf_nbuf_set_rx_flow_idx_valid(nbuf,
 				!hal_rx_msdu_flow_idx_invalid_be(rx_tlv_hdr));
-		DP_RX_LIST_APPEND(deliver_list_head,
-				  deliver_list_tail,
-				  nbuf);
+		dp_rx_list_append(vdev, nbuf, &deliver_list_head,
+				  &deliver_list_tail, DP_RX_FAST_LIST_PTRS);
 
 		DP_PEER_TO_STACK_INCC_PKT(txrx_peer, 1,
 					  QDF_NBUF_CB_RX_PKT_LEN(nbuf),
@@ -960,6 +958,9 @@ refill_opt_dp_ctrl:
 			       pkt_capture_offload,
 			       deliver_list_head,
 			       deliver_list_tail);
+	dp_rx_deliver_fast_list(soc, vdev, txrx_peer, peer_id,
+				pkt_capture_offload,
+				DP_RX_FAST_LIST_VALS);
 	/*
 	 * If we are processing in near-full condition, there are 3 scenario
 	 * 1) Ring entries has reached critical state
