@@ -5031,8 +5031,8 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	wmi_ssid *ssid = NULL;
 	wmi_mac_addr *bssid;
 	size_t len = sizeof(*cmd);
-	uint16_t extraie_len_with_pad = 0;
-	uint8_t phymode_roundup = 0;
+	size_t extraie_len_with_pad = 0;
+	size_t phymode_roundup = 0;
 	struct probe_req_allowlist_attr *ie_allowlist = &params->ie_allowlist;
 	wmi_hint_freq_short_ssid *s_ssid = NULL;
 	wmi_hint_freq_bssid *hint_bssid = NULL;
@@ -5057,7 +5057,7 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	len += WMI_TLV_HDR_SIZE;
 	if (params->extraie.len)
 		extraie_len_with_pad =
-		roundup(params->extraie.len, sizeof(uint32_t));
+			roundup((size_t)params->extraie.len, sizeof(uint32_t));
 	len += extraie_len_with_pad;
 
 	len += WMI_TLV_HDR_SIZE; /* Length of TLV for array of wmi_vendor_oui */
@@ -5067,8 +5067,8 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	len += WMI_TLV_HDR_SIZE; /* Length of TLV for array of scan phymode */
 	if (params->scan_f_wide_band)
 		phymode_roundup =
-			qdf_roundup(params->chan_list.num_chan * sizeof(uint8_t),
-					sizeof(uint32_t));
+			qdf_roundup((size_t)params->chan_list.num_chan,
+				    sizeof(uint32_t));
 	len += phymode_roundup;
 
 	len += WMI_TLV_HDR_SIZE;
