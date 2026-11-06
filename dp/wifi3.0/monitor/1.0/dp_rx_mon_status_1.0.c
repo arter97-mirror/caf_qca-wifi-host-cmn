@@ -1197,12 +1197,13 @@ QDF_STATUS dp_rx_mon_status_buffers_replenish(struct dp_soc *dp_soc,
  * @pdev: DP pdev
  * @mac_id: mac id
  * @quota: maximum number of ring entries that can be processed
+ * @force_flush: drop all entries, ignoring MON_DROP_REAP_LIMIT
  *
  * Return: Number of ring entries reaped
  */
 static uint32_t
 dp_mon_status_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id,
-				uint32_t quota)
+				uint32_t quota, bool force_flush)
 {
 	struct dp_soc *soc = pdev->soc;
 	void *mon_status_srng;
@@ -1226,7 +1227,7 @@ dp_mon_status_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id,
 
 	while ((ring_desc =
 		hal_srng_src_peek_n_get_next(hal_soc, mon_status_srng)) &&
-		reap_cnt < MON_DROP_REAP_LIMIT && quota--) {
+		(reap_cnt < MON_DROP_REAP_LIMIT || force_flush) && quota--) {
 		uint64_t buf_addr;
 		struct hal_buf_info hbi;
 		struct dp_rx_desc *rx_desc;
@@ -1338,7 +1339,8 @@ uint32_t dp_mon_drop_packets_for_mac(struct dp_pdev *pdev, uint32_t mac_id,
 {
 	uint32_t work_done;
 
-	work_done = dp_mon_status_srng_drop_for_mac(pdev, mac_id, quota);
+	work_done = dp_mon_status_srng_drop_for_mac(pdev, mac_id, quota,
+						    force_flush);
 	dp_mon_dest_srng_drop_for_mac(pdev, mac_id, force_flush);
 
 	return work_done;
