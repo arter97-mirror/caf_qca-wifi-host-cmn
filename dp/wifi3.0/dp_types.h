@@ -979,7 +979,9 @@ struct dp_tx_tso_num_seg_pool_s {
  * @freelist: Chain of free descriptors
  * @desc_pages: multiple page allocation information for actual descriptors
  * @pool_size: Total number of descriptors in the pool
- * @flow_pool_id:
+ * @flow_pool_id: array index of this pool in soc->tx_desc[]
+ * @owner_vdev_id: vdev_id of the vdev that owns this pool; it is independent
+ *                 of the flow_pool_id array index
  * @num_invalid_bin: Deleted pool with pending Tx completions.
  * @avail_desc:
  * @status:
@@ -1014,6 +1016,9 @@ struct dp_tx_desc_pool_s {
 #ifdef QCA_LL_TX_FLOW_CONTROL_V2
 	uint16_t pool_size;
 	uint8_t flow_pool_id;
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+	uint8_t owner_vdev_id;
+#endif
 	uint8_t num_invalid_bin;
 	uint16_t avail_desc;
 	enum flow_pool_status status;
