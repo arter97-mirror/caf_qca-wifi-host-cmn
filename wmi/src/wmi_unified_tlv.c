@@ -91,6 +91,14 @@
 #define TARGET_SET_FLAGS_IN_CHAN_LIST_TLV(buf, flags) \
 			((buf) |= ((flags) << CHAN_LIST_FLAG_MASK_POS))
 
+/*
+ * Maximum spectral capability entries:
+ * FFT   : 2 PHYs * 10 bandwidths = 20
+ * SSCAN : 2 PHYs * 2 spectral scan modes * 10 bandwidths = 40
+ */
+#define WLAN_SPECTRAL_MAX_FFT_SIZE_CAPS	20
+#define WLAN_SPECTRAL_MAX_SSCAN_BW_CAPS	40
+
 /* HTC service ids for WMI for multi-radio */
 static const uint32_t multi_svc_ids[] = {WMI_CONTROL_SVC,
 				WMI_CONTROL_SVC_WMAC1,
@@ -10039,6 +10047,14 @@ extract_spectral_caps_fixed_param_tlv(
 	if (!params) {
 		wmi_err("event parameters is NULL");
 		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (param_buf->num_sscan_bw_caps > WLAN_SPECTRAL_MAX_SSCAN_BW_CAPS ||
+	    param_buf->num_fft_size_caps > WLAN_SPECTRAL_MAX_FFT_SIZE_CAPS) {
+		wmi_err("Invalid spectral capability count: bw:%u fft:%u",
+			param_buf->num_sscan_bw_caps,
+			param_buf->num_fft_size_caps);
+		return QDF_STATUS_E_INVAL;
 	}
 
 	params->num_sscan_bw_caps = param_buf->num_sscan_bw_caps;
