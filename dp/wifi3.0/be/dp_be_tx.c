@@ -2533,7 +2533,6 @@ dp_tx_comp_proto_stats_update(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 #endif
 
 #if defined(QCA_LL_TX_FLOW_CONTROL_V2) && \
-defined(WLAN_FEATURE_MULTI_LINK_SAP) && \
 defined(WLAN_DP_MLO_DEV_CTX) && defined(WLAN_DP_TXPOOL_SHARE)
 /**
  * dp_tx_init_inc_pool_ref_be() - initialize and increment pool ref count
@@ -2624,7 +2623,8 @@ bool dp_mlo_tx_pool_map_be(struct dp_soc *soc,
 		return remap;
 	}
 
-	if (self_vdev->opmode != wlan_op_mode_ap) {
+	if (self_vdev->opmode != wlan_op_mode_ap &&
+	    self_vdev->opmode != wlan_op_mode_sta) {
 		dp_vdev_unref_delete(soc, self_vdev, mod_id);
 		return remap;
 	}
@@ -2702,7 +2702,8 @@ bool dp_mlo_tx_pool_unmap_be(struct dp_soc *soc,
 	if (!vdev)
 		return true;
 
-	if (vdev->opmode != wlan_op_mode_ap) {
+	if (vdev->opmode != wlan_op_mode_ap &&
+	    vdev->opmode != wlan_op_mode_sta) {
 		dp_vdev_unref_delete(soc, vdev, mod_id);
 		return false;
 	}
@@ -2752,8 +2753,8 @@ dp_tx_override_flow_pool_id_be(struct dp_vdev *vdev,
 	uint8_t pool_id = MAX_TXDESC_POOLS;
 	struct dp_vdev_be *be_vdev = dp_get_be_vdev_from_dp_vdev(vdev);
 
-	/* Not applicable for other mode */
-	if (vdev->opmode != wlan_op_mode_ap)
+	if (vdev->opmode != wlan_op_mode_ap &&
+	    vdev->opmode != wlan_op_mode_sta)
 		return;
 
 	/*
