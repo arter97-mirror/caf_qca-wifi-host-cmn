@@ -75,6 +75,30 @@ static inline bool __qdf_page_pool_empty(__qdf_page_pool_t pp)
 }
 
 /**
+ * __qdf_page_pool_has_frag() - Check if frag_page can satisfy allocation size
+ *
+ * @pp: Page Pool Reference
+ * @size: Requested buffer size
+ * @align: Requested alignment
+ *
+ * Return: true if current frag_page has enough remaining space, false otherwise
+ */
+static inline bool __qdf_page_pool_has_frag(__qdf_page_pool_t pp, size_t size,
+					    int align)
+{
+	if (!pp->frag_page)
+		return false;
+
+	if (align)
+		size += (align - 1);
+
+	size = SKB_DATA_ALIGN(size) +
+	       SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
+
+	return pp->frag_offset + size <= (PAGE_SIZE << pp->p.order);
+}
+
+/**
  * __qdf_page_pool_alloc_frag() - Allocate frag buffer from page pool
  *
  * @pp: Page Pool Reference
@@ -242,6 +266,21 @@ static inline dma_addr_t __qdf_page_pool_get_dma_addr(struct page *page)
  * Return: true/false
  */
 static inline bool __qdf_page_pool_empty(__qdf_page_pool_t pp)
+{
+	return false;
+}
+
+/**
+ * __qdf_page_pool_has_frag() - Check if frag_page can satisfy allocation size
+ *
+ * @pp: Page Pool Reference
+ * @size: Requested buffer size
+ * @align: Requested alignment
+ *
+ * Return: true if current frag_page has enough remaining space, false otherwise
+ */
+static inline bool __qdf_page_pool_has_frag(__qdf_page_pool_t pp, size_t size,
+					    int align)
 {
 	return false;
 }

@@ -61,6 +61,21 @@ static inline bool qdf_page_pool_empty(qdf_page_pool_t pp)
 }
 
 /**
+ * qdf_page_pool_has_frag() - Check if frag_page can satisfy allocation size
+ *
+ * @pp: Page Pool Reference
+ * @size: Requested buffer size
+ * @align: Requested alignment
+ *
+ * Return: true if current frag_page has enough remaining space, false otherwise
+ */
+static inline bool qdf_page_pool_has_frag(qdf_page_pool_t pp, size_t size,
+					  int align)
+{
+	return __qdf_page_pool_has_frag(pp, size, align);
+}
+
+/**
  * qdf_page_pool_alloc_frag() - Allocate frag buffer from page pool
  *
  * @pp: Page Pool Reference

@@ -1012,7 +1012,8 @@ static void dp_tx_page_pool_process_destroy_list(struct dp_soc *soc)
 			tx_pp->idle_pool_ho_cnt, tx_pp->idle_pool_lo_cnt);
 
 		/* Compute destroy condition once for both flush functions */
-		can_destroy = force_destroy || !tx_pp->current_buffers_in_use;
+		can_destroy = force_destroy ||
+			      !qdf_atomic_read(&tx_pp->current_buffers_in_use);
 
 		dp_tx_page_pool_flush_inactive_pool(tx_pp, can_destroy);
 		dp_tx_flush_active_pool_list(tx_pp, can_destroy);
@@ -1192,6 +1193,7 @@ static QDF_STATUS dp_tx_page_pool_init(struct dp_soc *soc,
 
 	qdf_spinlock_create(&tx_pp->pp_lock);
 	qdf_atomic_init(&tx_pp->ref_cnt);
+	qdf_atomic_init(&tx_pp->current_buffers_in_use);
 	qdf_atomic_init(&tx_pp->shrink_ref_cnt);
 	qdf_atomic_init(&tx_pp->pending_deinit);
 	qdf_list_create(&tx_pp->inactive_list, 0);
