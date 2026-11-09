@@ -1505,9 +1505,19 @@ void hal_srng_dst_reset_sw_hp_tp(hal_ring_handle_t hal_ring_hdl)
 	SRNG_LOCK(&srng->lock);
 	srng->u.dst_ring.cached_hp = 0;
 	srng->u.dst_ring.tp = 0;
-	if (srng->flags & HAL_SRNG_LMAC_RING)
+	if (srng->flags & HAL_SRNG_LMAC_RING) {
+		/*
+		 * hal_srng_access_start() re-reads cached_hp from hp_addr, so
+		 * a stale HP left there by the previous session makes SW
+		 * reprocess the already consumed entries [0, HP) once TP is
+		 * reset (e.g. from the monitor vdev timer or status ring
+		 * processing). Clear it, as hal_srng_setup() does at init.
+		 * The caller must ensure HW/FW is not updating this ring.
+		 */
+		*srng->u.dst_ring.hp_addr = 0;
 		*srng->u.dst_ring.tp_addr =
 				qdf_cpu_to_le32(srng->u.dst_ring.tp);
+	}
 
 	SRNG_UNLOCK(&srng->lock);
 }

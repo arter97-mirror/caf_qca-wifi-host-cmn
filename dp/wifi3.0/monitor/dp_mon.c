@@ -121,9 +121,17 @@ static void dp_mon_dest_ring_enable(struct dp_pdev *pdev, bool is_enable)
 	for (mac_id = 0; mac_id <
 		soc->wlan_cfg_ctx->num_rxdma_dst_rings_per_pdev; mac_id++) {
 		/* Reset host SW HP/TP to 0 */
-		if (is_enable)
+		if (is_enable) {
+			uint32_t hp, tp;
+
+			hal_get_sw_hptp(soc->hal_soc,
+					soc->rxdma_err_dst_ring[mac_id].hal_srng,
+					&tp, &hp);
+			dp_info("Mon dest ring %u reset: HP %u TP %u -> 0",
+				mac_id, hp, tp);
 			hal_srng_dst_reset_sw_hp_tp(
 				soc->rxdma_err_dst_ring[mac_id].hal_srng);
+		}
 
 		hal_srng_flag_update(soc->rxdma_err_dst_ring[mac_id].hal_srng,
 				     HAL_SRNG_HOST_MEM_BASE_DISABLE,
