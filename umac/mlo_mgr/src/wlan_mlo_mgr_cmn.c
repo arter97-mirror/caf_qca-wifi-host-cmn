@@ -783,6 +783,8 @@ mlo_link_set_active_resp_vdev_handler(struct wlan_objmgr_psoc *psoc,
 	struct mlo_link_set_active_req *req;
 	struct wlan_objmgr_vdev *vdev = obj;
 	struct mlo_link_set_active_resp *event = arg;
+	struct mlo_mgr_context *mlo_ctx;
+	struct mlo_link_switch_params params = {0};
 
 	if (event->evt_handled)
 		return;
@@ -791,6 +793,20 @@ mlo_link_set_active_resp_vdev_handler(struct wlan_objmgr_psoc *psoc,
 						WLAN_SER_CMD_SET_MLO_LINK);
 	if (!req)
 		return;
+
+	if (!event->status && event->use_ieee_link_id &&
+	    vdev->mlo_dev_ctx && vdev->mlo_dev_ctx->sta_ctx) {
+		mlo_ctx = wlan_objmgr_get_mlo_ctx();
+		if (mlo_ctx) {
+			params.active_link_bitmap =
+				event->curr_active_linkid_bitmap;
+			mlo_debug("active link bitmap %0x",
+				  params.active_link_bitmap);
+			mlo_mgr_update_links_current_active_state(psoc,
+						mlo_ctx, vdev->mlo_dev_ctx,
+						&params, false);
+		}
+	}
 
 	if (req->ctx.set_mlo_link_cb)
 		req->ctx.set_mlo_link_cb(vdev, req->ctx.cb_arg, event);
