@@ -120,6 +120,30 @@ dp_tx_flow_pool_dump_threshold(struct dp_tx_desc_pool_s *pool)
 }
 
 /**
+ * dp_tx_pool_get_vdev_id() - Return the vdev ID to pass to pause_cb.
+ * @pool: flow pool
+ *
+ * The pool index (flow_pool_id) is not always the ID of the vdev that owns
+ * the pool, so the callbacks get the owner vdev ID where it is tracked
+ * separately.
+ *
+ * Return: vdev ID for pause/unpause callbacks
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static inline uint8_t
+dp_tx_pool_get_vdev_id(struct dp_tx_desc_pool_s *pool)
+{
+	return pool->owner_vdev_id;
+}
+#else
+static inline uint8_t
+dp_tx_pool_get_vdev_id(struct dp_tx_desc_pool_s *pool)
+{
+	return pool->flow_pool_id;
+}
+#endif
+
+/**
  * dp_tx_flow_ctrl_reset_subqueues() - Reset subqueues to original state
  * @soc: dp soc
  * @pool: flow pool
@@ -134,25 +158,25 @@ dp_tx_flow_ctrl_reset_subqueues(struct dp_soc *soc,
 {
 	switch (pool_status) {
 	case FLOW_POOL_ACTIVE_PAUSED:
-		soc->pause_cb(pool->flow_pool_id,
+		soc->pause_cb(dp_tx_pool_get_vdev_id(pool),
 			      WLAN_NETIF_PRIORITY_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_PRI);
 		fallthrough;
 
 	case FLOW_POOL_VO_PAUSED:
-		soc->pause_cb(pool->flow_pool_id,
+		soc->pause_cb(dp_tx_pool_get_vdev_id(pool),
 			      WLAN_NETIF_VO_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_VO);
 		fallthrough;
 
 	case FLOW_POOL_VI_PAUSED:
-		soc->pause_cb(pool->flow_pool_id,
+		soc->pause_cb(dp_tx_pool_get_vdev_id(pool),
 			      WLAN_NETIF_VI_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_VI);
 		fallthrough;
 
 	case FLOW_POOL_BE_BK_PAUSED:
-		soc->pause_cb(pool->flow_pool_id,
+		soc->pause_cb(dp_tx_pool_get_vdev_id(pool),
 			      WLAN_NETIF_BE_BK_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_BE_BK);
 		fallthrough;
@@ -1441,6 +1465,32 @@ dp_tx_page_pool_destroy_work_deinit(struct dp_soc *soc)
 #endif /* DP_FEATURE_TX_PAGE_POOL */
 
 /**
+ * dp_tx_pool_set_vdev_owner() - Record the vdev that owns this pool.
+ * @pool: flow pool
+ * @vdev_id: owning vdev ID
+ *
+ * Where the pool index (flow_pool_id) is not the vdev ID, the owner is kept
+ * in owner_vdev_id. Otherwise flow_pool_id is set to the vdev ID.
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static inline void
+dp_tx_pool_set_vdev_owner(struct dp_tx_desc_pool_s *pool, uint8_t vdev_id)
+{
+	/*
+	 * flow_pool_id already holds the array index (set by
+	 * dp_tx_create_flow_pool); record the vdev ownership separately.
+	 */
+	pool->owner_vdev_id = vdev_id;
+}
+#else
+static inline void
+dp_tx_pool_set_vdev_owner(struct dp_tx_desc_pool_s *pool, uint8_t vdev_id)
+{
+	pool->flow_pool_id = vdev_id;
+}
+#endif
+
+/**
  * dp_tx_flow_pool_vdev_map() - Map flow_pool with vdev
  * @pdev: Handle to struct dp_pdev
  * @pool: flow_pool
@@ -1470,7 +1520,7 @@ static void dp_tx_flow_pool_vdev_map(struct dp_pdev *pdev,
 	vdev->pool = pool;
 	qdf_spin_lock_bh(&pool->flow_pool_lock);
 	pool->pool_owner_ctx = soc;
-	pool->flow_pool_id = vdev_id;
+	dp_tx_pool_set_vdev_owner(pool, vdev_id);
 	if (is_ndp_bw_flow_ctrl) {
 		dp_tx_flow_pool_set_vdev_opmode(pool, vdev->opmode);
 		dp_tx_ndp_init_bw_thresholds(pool);
@@ -1793,6 +1843,112 @@ QDF_STATUS dp_txrx_register_pause_cb(struct cdp_soc_t *handle,
 	return QDF_STATUS_SUCCESS;
 }
 
+/**
+ * dp_tx_flow_pool_id_alloc() - Scan soc->tx_desc[] for a free slot.
+ * @soc: DP SOC handle
+ * @vdev_id: vdev whose pool map is being set up (used for diagnostics only)
+ *
+ * Must be called with soc->flow_pool_array_lock held. Scans up to
+ * wlan_cfg_get_num_tx_desc_pool entries for a FLOW_POOL_INACTIVE slot that
+ * is not reserved, and reserves the slot found.
+ *
+ * Return: index of a free slot, or num_pool on failure.
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static uint8_t
+dp_tx_flow_pool_id_alloc(struct dp_soc *soc, uint8_t vdev_id)
+{
+	uint8_t i;
+	uint8_t num_pool = wlan_cfg_get_num_tx_desc_pool(soc->wlan_cfg_ctx);
+
+	for (i = 0; i < num_pool; i++) {
+		if (soc->tx_desc[i].status == FLOW_POOL_INACTIVE &&
+		    !qdf_test_bit(i, &soc->flow_pool_reserved)) {
+			qdf_set_bit(i, &soc->flow_pool_reserved);
+			return i;
+		}
+	}
+	dp_err("no free flow pool slot for vdev_id %d", vdev_id);
+	return num_pool;
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
+/**
+ * dp_tx_flow_pool_id_get() - Get the flow pool ID for a new vdev mapping
+ * @soc: DP SOC handle
+ * @vdev_id: vdev whose pool is being mapped
+ *
+ * Where the flow pool slots are allocated dynamically, take the first free
+ * slot of soc->tx_desc[] under soc->flow_pool_array_lock and reserve it.
+ * Otherwise the vdev ID is the flow pool ID.
+ *
+ * Return: flow pool ID
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static uint8_t
+dp_tx_flow_pool_id_get(struct dp_soc *soc, uint8_t vdev_id)
+{
+	uint8_t flow_pool_id;
+
+	qdf_spin_lock_bh(&soc->flow_pool_array_lock);
+	flow_pool_id = dp_tx_flow_pool_id_alloc(soc, vdev_id);
+	qdf_spin_unlock_bh(&soc->flow_pool_array_lock);
+	return flow_pool_id;
+}
+
+/**
+ * dp_tx_flow_pool_id_put() - Release the reservation of a flow pool ID
+ * @soc: DP SOC handle
+ * @flow_pool_id: flow pool ID got from dp_tx_flow_pool_id_get()
+ *
+ * Call it once the map is done, whether the pool was created or not. A
+ * created pool is no longer FLOW_POOL_INACTIVE.
+ */
+static void
+dp_tx_flow_pool_id_put(struct dp_soc *soc, uint8_t flow_pool_id)
+{
+	if (flow_pool_id >= MAX_TXDESC_POOLS)
+		return;
+
+	qdf_spin_lock_bh(&soc->flow_pool_array_lock);
+	qdf_clear_bit(flow_pool_id, &soc->flow_pool_reserved);
+	qdf_spin_unlock_bh(&soc->flow_pool_array_lock);
+}
+#else
+static uint8_t
+dp_tx_flow_pool_id_get(struct dp_soc *soc, uint8_t vdev_id)
+{
+	return vdev_id;
+}
+
+static void
+dp_tx_flow_pool_id_put(struct dp_soc *soc, uint8_t flow_pool_id)
+{
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
+/**
+ * dp_tx_flow_pool_unmap_on_vdev_delete() - Unmap the flow pool of a vdev
+ *	that is being deleted
+ * @pdev: DP PDEV
+ * @vdev: DP vdev being deleted
+ * @vdev_id: vdev ID
+ *
+ * Unmap the flow pool recorded in the vdev. A vdev that never mapped a
+ * flow pool, such as a NAN discovery or monitor vdev, is skipped so that
+ * the pool of another vdev is not unmapped.
+ */
+void dp_tx_flow_pool_unmap_on_vdev_delete(struct dp_pdev *pdev,
+					  struct dp_vdev *vdev,
+					  uint8_t vdev_id)
+{
+	if (!vdev->pool)
+		return;
+
+	dp_tx_flow_pool_unmap_handler(pdev, vdev_id, FLOW_TYPE_VDEV,
+				      vdev->pool->flow_pool_id);
+}
+
 QDF_STATUS dp_tx_flow_pool_map(struct cdp_soc_t *handle, uint8_t pdev_id,
 			       uint8_t vdev_id)
 {
@@ -1801,14 +1957,21 @@ QDF_STATUS dp_tx_flow_pool_map(struct cdp_soc_t *handle, uint8_t pdev_id,
 		dp_get_pdev_from_soc_pdev_id_wifi3(soc, pdev_id);
 	int tx_ring_size = wlan_cfg_get_num_tx_desc(soc->wlan_cfg_ctx,
 						    DP_TXDESC_POOL_ANY);
+	uint8_t flow_pool_id;
+	QDF_STATUS status;
 
 	if (!pdev) {
 		dp_err("pdev is NULL");
 		return QDF_STATUS_E_INVAL;
 	}
 
-	return dp_tx_flow_pool_map_handler(pdev, vdev_id, FLOW_TYPE_VDEV,
-					   vdev_id, tx_ring_size);
+	flow_pool_id = dp_tx_flow_pool_id_get(soc, vdev_id);
+
+	status = dp_tx_flow_pool_map_handler(pdev, vdev_id, FLOW_TYPE_VDEV,
+					     flow_pool_id, tx_ring_size);
+	dp_tx_flow_pool_id_put(soc, flow_pool_id);
+
+	return status;
 }
 
 void dp_tx_flow_pool_unmap(struct cdp_soc_t *handle, uint8_t pdev_id,
@@ -1817,12 +1980,24 @@ void dp_tx_flow_pool_unmap(struct cdp_soc_t *handle, uint8_t pdev_id,
 	struct dp_soc *soc = cdp_soc_t_to_dp_soc(handle);
 	struct dp_pdev *pdev =
 		dp_get_pdev_from_soc_pdev_id_wifi3(soc, pdev_id);
+	struct dp_vdev *vdev;
 
 	if (!pdev) {
 		dp_err("pdev is NULL");
 		return;
 	}
 
-	return dp_tx_flow_pool_unmap_handler(pdev, vdev_id,
-					     FLOW_TYPE_VDEV, vdev_id);
+	vdev = dp_vdev_get_ref_by_id(soc, vdev_id, DP_MOD_ID_CDP);
+	if (!vdev)
+		return;
+
+	if (vdev->pool)
+		dp_tx_flow_pool_unmap_handler(pdev, vdev_id, FLOW_TYPE_VDEV,
+					      vdev->pool->flow_pool_id);
+
+	/*
+	 * Release the vdev reference last. The unmap handler clears
+	 * vdev->pool, so the vdev delete path does not unmap the pool again.
+	 */
+	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
 }

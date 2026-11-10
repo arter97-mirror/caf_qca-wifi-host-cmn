@@ -7386,8 +7386,7 @@ void dp_vdev_unref_delete(struct dp_soc *soc, struct dp_vdev *vdev,
 	}
 
 	/* all peers are gone, go ahead and delete it */
-	dp_tx_flow_pool_unmap_handler(pdev, vdev_id,
-			FLOW_TYPE_VDEV, vdev_id);
+	dp_tx_flow_pool_unmap_on_vdev_delete(pdev, vdev, vdev_id);
 	dp_tx_vdev_detach(vdev);
 	dp_monitor_vdev_detach(vdev);
 

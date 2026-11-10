@@ -117,14 +117,22 @@ do {                                                           \
 
 #ifdef TX_PER_PDEV_DESC_POOL
 #ifdef QCA_LL_TX_FLOW_CONTROL_V2
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+#define DP_TX_GET_DESC_POOL_ID(vdev) (vdev->pool->flow_pool_id)
+#else
 #define DP_TX_GET_DESC_POOL_ID(vdev) (vdev->vdev_id)
+#endif
 #else /* QCA_LL_TX_FLOW_CONTROL_V2 */
 #define DP_TX_GET_DESC_POOL_ID(vdev) (vdev->pdev->pdev_id)
 #endif /* QCA_LL_TX_FLOW_CONTROL_V2 */
 	#define DP_TX_GET_RING_ID(vdev) (vdev->pdev->pdev_id)
 #else
 	#ifdef TX_PER_VDEV_DESC_POOL
+		#ifdef WLAN_FEATURE_DP_MEM_OPT
+		#define DP_TX_GET_DESC_POOL_ID(vdev) (vdev->pool->flow_pool_id)
+		#else
 		#define DP_TX_GET_DESC_POOL_ID(vdev) (vdev->vdev_id)
+		#endif
 		#define DP_TX_GET_RING_ID(vdev) (vdev->pdev->pdev_id)
 	#endif /* TX_PER_VDEV_DESC_POOL */
 #endif /* TX_PER_PDEV_DESC_POOL */
