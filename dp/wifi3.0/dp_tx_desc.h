@@ -327,6 +327,32 @@ void dp_tx_ext_desc_pool_free(struct dp_soc *soc, uint8_t num_pool);
 void dp_tx_ext_desc_pool_deinit_by_id(struct dp_soc *soc, uint8_t pool_id);
 
 /**
+ * dp_tx_flow_pool_ext_tso_desc_alloc() - allocate and initialize the ext and
+ *	TSO descriptor pools of a TX flow pool
+ * @soc: Handle to DP SoC structure
+ * @pool_id: flow pool ID
+ *
+ * Does nothing when the pools are created at soc attach.
+ *
+ * Return - QDF_STATUS_SUCCESS
+ *	    QDF_STATUS_E_NOMEM
+ */
+QDF_STATUS dp_tx_flow_pool_ext_tso_desc_alloc(struct dp_soc *soc,
+					      uint8_t pool_id);
+
+/**
+ * dp_tx_flow_pool_ext_tso_desc_free() - de-initialize and free the ext and
+ *	TSO descriptor pools of a TX flow pool
+ * @soc: Handle to DP SoC structure
+ * @pool_id: flow pool ID
+ *
+ * Does nothing for a pool that was not created.
+ *
+ * Return: None
+ */
+void dp_tx_flow_pool_ext_tso_desc_free(struct dp_soc *soc, uint8_t pool_id);
+
+/**
  * dp_tx_ext_desc_pool_deinit() -  deinit Tx extension Descriptor pool(s)
  * @soc: Handle to DP SoC structure
  * @num_pool: Number of pools to de-initialize

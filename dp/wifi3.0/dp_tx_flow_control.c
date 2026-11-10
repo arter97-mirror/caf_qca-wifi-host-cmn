@@ -509,6 +509,7 @@ struct dp_tx_desc_pool_s *dp_tx_create_flow_pool(struct dp_soc *soc,
 	struct dp_tx_desc_pool_s *pool;
 	uint32_t stop_threshold;
 	uint32_t start_threshold;
+	QDF_STATUS status;
 
 	if (flow_pool_id >= MAX_TXDESC_POOLS) {
 		dp_err("invalid flow_pool_id %d", flow_pool_id);
@@ -536,6 +537,16 @@ struct dp_tx_desc_pool_s *dp_tx_create_flow_pool(struct dp_soc *soc,
 		qdf_spin_unlock_bh(&pool->flow_pool_lock);
 		dp_err("dp_tx_desc_pool_init failed flow_pool_id: %d",
 			flow_pool_id);
+		return NULL;
+	}
+
+	status = dp_tx_flow_pool_ext_tso_desc_alloc(soc, flow_pool_id);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		dp_tx_desc_pool_deinit(soc, flow_pool_id, false);
+		dp_tx_desc_pool_free(soc, flow_pool_id, false);
+		qdf_spin_unlock_bh(&pool->flow_pool_lock);
+		dp_err("ext/TSO desc pool alloc failed flow_pool_id: %d",
+		       flow_pool_id);
 		return NULL;
 	}
 
@@ -673,6 +684,7 @@ int dp_tx_delete_flow_pool(struct dp_soc *soc, struct dp_tx_desc_pool_s *pool,
 	}
 
 	/* We have all the descriptors for the pool, we can delete the pool */
+	dp_tx_flow_pool_ext_tso_desc_free(soc, pool->flow_pool_id);
 	dp_tx_desc_pool_deinit(soc, pool->flow_pool_id, false);
 	dp_tx_desc_pool_free(soc, pool->flow_pool_id, false);
 	qdf_spin_unlock_bh(&pool->flow_pool_lock);
@@ -1740,6 +1752,7 @@ static inline void dp_tx_desc_pool_dealloc(struct dp_soc *soc)
 		if (!tx_desc_pool->desc_pages.num_pages)
 			continue;
 
+		dp_tx_flow_pool_ext_tso_desc_free(soc, i);
 		dp_tx_desc_pool_deinit(soc, i, false);
 		dp_tx_desc_pool_free(soc, i, false);
 	}
