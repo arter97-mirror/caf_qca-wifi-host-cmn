@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -304,7 +304,7 @@ hal_reo_cmd_queue_stats_li(hal_ring_handle_t  hal_ring_hdl,
 	if (!reo_desc) {
 		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_DEBUG,
 			  "%s: Out of cmd ring entries", __func__);
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
 		return -EBUSY;
 	}
 
@@ -330,21 +330,8 @@ hal_reo_cmd_queue_stats_li(hal_ring_handle_t  hal_ring_hdl,
 	HAL_DESC_SET_FIELD(reo_desc, REO_GET_QUEUE_STATS_2, CLEAR_STATS,
 			   cmd->u.stats_params.clear);
 
-	if (hif_rtpm_get(HIF_RTPM_GET_ASYNC, HIF_RTPM_ID_HAL_REO_CMD) == 0) {
-		if (hif_system_pm_state_check(hal_soc->hif_handle)) {
-			hal_srng_access_end_reap(hal_soc_hdl, hal_ring_hdl);
-			hal_srng_set_event(hal_ring_hdl, HAL_SRNG_FLUSH_EVENT);
-			hal_srng_inc_flush_cnt(hal_ring_hdl);
-		} else {
-			hal_srng_access_end(hal_soc_hdl, hal_ring_hdl);
-		}
-
-		hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_HAL_REO_CMD);
-	} else {
-		hal_srng_access_end_reap(hal_soc_hdl, hal_ring_hdl);
-		hal_srng_set_event(hal_ring_hdl, HAL_SRNG_FLUSH_EVENT);
-		hal_srng_inc_flush_cnt(hal_ring_hdl);
-	}
+	hal_srng_access_end_v1(hal_soc_hdl, hal_ring_hdl,
+			       HIF_RTPM_ID_HAL_REO_CMD);
 
 	val = reo_desc[CMD_HEADER_DW_OFFSET];
 	return HAL_GET_FIELD(UNIFORM_REO_CMD_HEADER_0, REO_CMD_NUMBER,
@@ -364,7 +351,7 @@ hal_reo_cmd_flush_queue_li(hal_ring_handle_t hal_ring_hdl,
 	if (!reo_desc) {
 		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_DEBUG,
 			  "%s: Out of cmd ring entries", __func__);
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
 		return -EBUSY;
 	}
 
@@ -396,7 +383,8 @@ hal_reo_cmd_flush_queue_li(hal_ring_handle_t hal_ring_hdl,
 				   cmd->u.fl_queue_params.index);
 	}
 
-	hal_srng_access_end(hal_soc, hal_ring_hdl);
+	hal_srng_access_end_v1(hal_soc_hdl, hal_ring_hdl,
+			       HIF_RTPM_ID_HAL_REO_CMD);
 	val = reo_desc[CMD_HEADER_DW_OFFSET];
 	return HAL_GET_FIELD(UNIFORM_REO_CMD_HEADER_0, REO_CMD_NUMBER,
 			     val);
@@ -424,7 +412,7 @@ hal_reo_cmd_flush_cache_li(hal_ring_handle_t hal_ring_hdl,
 		index = hal_find_zero_bit(hal_soc->reo_res_bitmap);
 		if (index > 3) {
 			qdf_print("No blocking resource available!");
-			hal_srng_access_end(hal_soc, hal_ring_hdl);
+			hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
 			return -EBUSY;
 		}
 		hal_soc->index = index;
@@ -432,7 +420,7 @@ hal_reo_cmd_flush_cache_li(hal_ring_handle_t hal_ring_hdl,
 
 	reo_desc = hal_srng_src_get_next(hal_soc, hal_ring_hdl);
 	if (!reo_desc) {
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
 		hal_srng_dump(hal_ring_handle_to_hal_srng(hal_ring_hdl));
 		return -EBUSY;
 	}
@@ -478,21 +466,8 @@ hal_reo_cmd_flush_cache_li(hal_ring_handle_t hal_ring_hdl,
 	HAL_DESC_SET_FIELD(reo_desc, REO_FLUSH_CACHE_2, FLUSH_ENTIRE_CACHE,
 			   cp->flush_entire_cache);
 
-	if (hif_rtpm_get(HIF_RTPM_GET_ASYNC, HIF_RTPM_ID_HAL_REO_CMD) == 0) {
-		if (hif_system_pm_state_check(hal_soc->hif_handle)) {
-			hal_srng_access_end_reap(hal_soc_hdl, hal_ring_hdl);
-			hal_srng_set_event(hal_ring_hdl, HAL_SRNG_FLUSH_EVENT);
-			hal_srng_inc_flush_cnt(hal_ring_hdl);
-		} else {
-			hal_srng_access_end(hal_soc_hdl, hal_ring_hdl);
-		}
-
-		hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_HAL_REO_CMD);
-	} else {
-		hal_srng_access_end_reap(hal_soc_hdl, hal_ring_hdl);
-		hal_srng_set_event(hal_ring_hdl, HAL_SRNG_FLUSH_EVENT);
-		hal_srng_inc_flush_cnt(hal_ring_hdl);
-	}
+	hal_srng_access_end_v1(hal_soc_hdl, hal_ring_hdl,
+			       HIF_RTPM_ID_HAL_REO_CMD);
 
 	val = reo_desc[CMD_HEADER_DW_OFFSET];
 	return HAL_GET_FIELD(UNIFORM_REO_CMD_HEADER_0, REO_CMD_NUMBER,
@@ -524,7 +499,7 @@ hal_reo_cmd_unblock_cache_li(hal_ring_handle_t hal_ring_hdl,
 	if (!reo_desc) {
 		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_DEBUG,
 			  "%s: Out of cmd ring entries", __func__);
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
 		return -EBUSY;
 	}
 
@@ -571,7 +546,7 @@ hal_reo_cmd_flush_timeout_list_li(hal_ring_handle_t hal_ring_hdl,
 	if (!reo_desc) {
 		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_DEBUG,
 			  "%s: Out of cmd ring entries", __func__);
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
 		return -EBUSY;
 	}
 
@@ -623,7 +598,7 @@ hal_reo_cmd_update_rx_queue_li(hal_ring_handle_t hal_ring_hdl,
 	if (!reo_desc) {
 		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_DEBUG,
 			  "%s: Out of cmd ring entries", __func__);
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
 		return -EBUSY;
 	}
 
@@ -806,21 +781,8 @@ hal_reo_cmd_update_rx_queue_li(hal_ring_handle_t hal_ring_hdl,
 	HAL_DESC_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE_8,
 			   PN_127_96, p->pn_127_96);
 
-	if (hif_rtpm_get(HIF_RTPM_GET_ASYNC, HIF_RTPM_ID_HAL_REO_CMD) == 0) {
-		if (hif_system_pm_state_check(hal_soc->hif_handle)) {
-			hal_srng_access_end_reap(hal_soc_hdl, hal_ring_hdl);
-			hal_srng_set_event(hal_ring_hdl, HAL_SRNG_FLUSH_EVENT);
-			hal_srng_inc_flush_cnt(hal_ring_hdl);
-		} else {
-			hal_srng_access_end(hal_soc_hdl, hal_ring_hdl);
-		}
-
-		hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_HAL_REO_CMD);
-	} else {
-		hal_srng_access_end_reap(hal_soc_hdl, hal_ring_hdl);
-		hal_srng_set_event(hal_ring_hdl, HAL_SRNG_FLUSH_EVENT);
-		hal_srng_inc_flush_cnt(hal_ring_hdl);
-	}
+	hal_srng_access_end_v1(hal_soc_hdl, hal_ring_hdl,
+			       HIF_RTPM_ID_HAL_REO_CMD);
 
 	val = reo_desc[CMD_HEADER_DW_OFFSET];
 	return HAL_GET_FIELD(UNIFORM_REO_CMD_HEADER_0, REO_CMD_NUMBER,
