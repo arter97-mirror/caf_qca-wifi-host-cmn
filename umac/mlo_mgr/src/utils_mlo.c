@@ -6359,6 +6359,368 @@ util_get_pav_mlie_link_info(uint8_t *mlieseq,
 	return QDF_STATUS_SUCCESS;
 }
 
+/**
+ * util_assocreq_parse_persta_caps() - Walk Link Info subelements and fill
+ * caps->persta[] with auto-aligned per-link caps
+ * @linkinfo: Start of the Link Info field (defragmented Multi-Link element
+ * payload, right after Common Info)
+ * @linkinfo_len: Length of linkinfo
+ * @caps: caps->persta[]/num_persta/persta_truncated are filled in
+ *
+ * Mirrors the subelement walk and in-place defrag bookkeeping already
+ * proven in util_parse_partner_info_from_linkinfo(). For each Per-STA
+ * Profile subelement found, delegates to the existing
+ * util_parse_bvmlie_perstaprofile_stactrl() to auto-align the nested STA
+ * Profile field (using the STA Info Length byte), then recursively runs
+ * util_assocreq_walk_phy_cap_ies() on it.
+ */
+static void
+util_assocreq_parse_persta_caps(uint8_t *linkinfo, qdf_size_t linkinfo_len,
+				struct wlan_assocreq_phy_caps *caps)
+{
+	uint8_t *linkinfo_currpos = linkinfo;
+	qdf_size_t linkinfo_remlen = linkinfo_len;
+	uint8_t subelemid;
+	bool is_subelemfragseq;
+	qdf_size_t subelemseqtotallen, subelemseqpayloadlen, defragpayload_len;
+	QDF_STATUS ret;
+
+	while (linkinfo_remlen >= sizeof(struct subelem_header)) {
+		subelemid = linkinfo_currpos[ID_POS];
+		is_subelemfragseq = false;
+		subelemseqtotallen = 0;
+		subelemseqpayloadlen = 0;
+
+		ret = wlan_get_subelem_fragseq_info(WLAN_ML_LINFO_SUBELEMID_FRAGMENT,
+						    linkinfo_currpos,
+						    linkinfo_remlen,
+						    &is_subelemfragseq,
+						    &subelemseqtotallen,
+						    &subelemseqpayloadlen);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			mlo_err_rl("Failed to get subelement fragment sequence info while parsing Link Info for PHY caps");
+			break;
+		}
+
+		if (is_subelemfragseq) {
+			if (!subelemseqpayloadlen)
+				break;
+
+			ret = wlan_defrag_subelem_fragseq(true,
+							  WLAN_ML_LINFO_SUBELEMID_FRAGMENT,
+							  linkinfo_currpos,
+							  linkinfo_remlen,
+							  NULL, 0,
+							  &defragpayload_len);
+			if (QDF_IS_STATUS_ERROR(ret) ||
+			    defragpayload_len != subelemseqpayloadlen)
+				break;
+
+			linkinfo_remlen -= (subelemseqtotallen -
+					    subelemseqpayloadlen -
+					    sizeof(struct subelem_header));
+		} else {
+			if (linkinfo_remlen < (sizeof(struct subelem_header) +
+					       linkinfo_currpos[TAG_LEN_POS]))
+				break;
+
+			subelemseqpayloadlen = linkinfo_currpos[TAG_LEN_POS];
+		}
+
+		if (subelemid == WLAN_ML_LINFO_SUBELEMID_PERSTAPROFILE) {
+			if (caps->num_persta >= WLAN_ASSOCREQ_MAX_MLO_LINKS) {
+				caps->persta_truncated = true;
+			} else {
+				struct wlan_assocreq_mlo_persta_caps *persta =
+					&caps->persta[caps->num_persta];
+				uint8_t link_id = 0;
+				uint8_t *staprof = NULL;
+				qdf_size_t staprof_len = 0;
+
+				persta->payload = linkinfo_currpos +
+						  sizeof(struct subelem_header);
+				persta->payload_len = subelemseqpayloadlen;
+
+				ret = util_parse_bvmlie_perstaprofile_stactrl(
+						persta->payload,
+						persta->payload_len,
+						&link_id,
+						NULL, NULL, NULL, NULL, NULL,
+						NULL, NULL,
+						true, &staprof, &staprof_len,
+						NULL, NULL, NULL, NULL);
+				if (QDF_IS_STATUS_SUCCESS(ret) && staprof &&
+				    staprof_len >= WLAN_CAPABILITYINFO_LEN) {
+					persta->link_id = link_id;
+					persta->sta_profile = staprof;
+					persta->sta_profile_len = staprof_len;
+					util_assocreq_walk_phy_cap_ies(
+						staprof + WLAN_CAPABILITYINFO_LEN,
+						staprof_len - WLAN_CAPABILITYINFO_LEN,
+						&persta->caps);
+					caps->num_persta++;
+				} else {
+					mlo_err_rl("Failed to parse STA Control field of per-STA profile, skipping");
+				}
+			}
+		}
+
+		linkinfo_remlen -= (sizeof(struct subelem_header) +
+				    subelemseqpayloadlen);
+		linkinfo_currpos += (sizeof(struct subelem_header) +
+				     subelemseqpayloadlen);
+	}
+}
+
+/**
+ * util_assocreq_defrag_mlo_ie() - Defragment the Multi-Link element and
+ * recursively parse its Common Info / Link Info / Per-STA Profiles
+ * @ptr: Start of the lead Multi-Link element
+ * @remaining: Bytes remaining in the frame's IE list from ptr onward
+ * @caps: caps->mlo_ie/mlo_payload(_len)/common_info_len and caps->persta[]
+ * are filled in
+ *
+ * Mirrors the util_find_mlie()/util_get_mlie_variant()/
+ * wlan_get_elem_fragseq_info()/wlan_defrag_elem_fragseq() sequence already
+ * proven elsewhere in this file (e.g. util_get_bvmlie_persta_partner_info()).
+ */
+static QDF_STATUS
+util_assocreq_defrag_mlo_ie(uint8_t *ptr, qdf_size_t remaining,
+			    struct wlan_assocreq_phy_caps *caps)
+{
+	uint8_t *mlieseq;
+	qdf_size_t mlieseqlen;
+	int variant;
+	bool is_fragseq;
+	qdf_size_t fragseqlen, payloadlen, defraglen;
+	uint8_t *payload_copy;
+	QDF_STATUS ret;
+
+	ret = util_find_mlie(ptr, remaining, &mlieseq, &mlieseqlen);
+	if (QDF_IS_STATUS_ERROR(ret) || !mlieseq) {
+		mlo_err_rl("Failed to find Multi-Link element at expected offset in Association Request");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = util_get_mlie_variant(mlieseq, mlieseqlen, &variant);
+	if (QDF_IS_STATUS_ERROR(ret))
+		return ret;
+
+	if (variant != WLAN_ML_VARIANT_BASIC) {
+		mlo_err_rl("Unexpected Multi-Link element variant %d in Association Request",
+			   variant);
+		return QDF_STATUS_E_PROTO;
+	}
+
+	ret = wlan_get_elem_fragseq_info(mlieseq, mlieseqlen, &is_fragseq,
+					 &fragseqlen, &payloadlen);
+	if (QDF_IS_STATUS_ERROR(ret))
+		return ret;
+
+	if (!is_fragseq) {
+		/*
+		 * wlan_get_elem_fragseq_info() only populates payloadlen for
+		 * an actual fragment sequence -- for a single, unfragmented
+		 * element (the common case for an Association Request's
+		 * Multi-Link element), it reports payloadlen as 0. Derive it
+		 * directly here instead: the lead (and only) element's
+		 * declared length includes the 1-byte ID-extension field,
+		 * which is not part of the Multi-Link element's own content.
+		 */
+		payloadlen = mlieseq[TAG_LEN_POS] - 1;
+	}
+
+	if (!payloadlen) {
+		mlo_err_rl("Multi-Link element payload length is zero");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	payload_copy = qdf_mem_malloc(payloadlen);
+	if (!payload_copy)
+		return QDF_STATUS_E_NOMEM;
+
+	if (is_fragseq) {
+		ret = wlan_defrag_elem_fragseq(false, mlieseq, mlieseqlen,
+					       payload_copy, payloadlen,
+					       &defraglen);
+		if (QDF_IS_STATUS_ERROR(ret) || defraglen != payloadlen) {
+			qdf_mem_free(payload_copy);
+			return QDF_STATUS_E_FAILURE;
+		}
+	} else {
+		qdf_mem_copy(payload_copy,
+			     mlieseq + sizeof(struct ie_header) + 1,
+			     payloadlen);
+	}
+
+	caps->mlo_ie = (struct wlan_ie_multilink *)mlieseq;
+	caps->mlo_payload = payload_copy;
+	caps->mlo_payload_len = payloadlen;
+	caps->mlo_span = mlieseqlen;
+
+	if (payloadlen >= WLAN_ML_BV_CINFO_LENGTH_SIZE +
+			  WLAN_ML_CTRL_SIZE)
+		caps->common_info_len = payload_copy[WLAN_ML_CTRL_SIZE];
+
+	if (caps->common_info_len &&
+	    payloadlen > WLAN_ML_CTRL_SIZE + caps->common_info_len) {
+		uint8_t *linkinfo = payload_copy + WLAN_ML_CTRL_SIZE +
+				    caps->common_info_len;
+		qdf_size_t linkinfo_len = payloadlen - WLAN_ML_CTRL_SIZE -
+					  caps->common_info_len;
+
+		util_assocreq_parse_persta_caps(linkinfo, linkinfo_len, caps);
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+util_assocreq_parse_mlo_phy_caps_from_body(uint8_t *ies, qdf_size_t ies_len,
+					   struct wlan_assocreq_phy_caps *caps)
+{
+	uint8_t *mlo_ie;
+	QDF_STATUS ret;
+
+	mlo_ie = util_find_extn_eid(WLAN_ELEMID_EXTN_ELEM,
+				    WLAN_EXTN_ELEMID_MULTI_LINK,
+				    ies, ies_len);
+	if (mlo_ie) {
+		ret = util_assocreq_defrag_mlo_ie(mlo_ie,
+						  ies_len - (mlo_ie - ies),
+						  caps);
+		if (QDF_IS_STATUS_ERROR(ret))
+			mlo_err_rl("Failed to defragment Multi-Link element in Association Request, continuing with HT/VHT/HE/EHT caps already parsed");
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+void util_free_assocreq_phy_mlo_caps(struct wlan_assocreq_phy_caps *caps)
+{
+	if (!caps)
+		return;
+
+	if (caps->mlo_payload)
+		qdf_mem_free(caps->mlo_payload);
+
+	qdf_mem_zero(caps, sizeof(*caps));
+}
+
+QDF_STATUS
+util_assocreq_build_mlo_ie(struct wlan_assocreq_phy_caps *caps,
+			   uint8_t *outbuf, qdf_size_t outbuf_maxsize,
+			   qdf_size_t *outlen)
+{
+	uint8_t *rebuilt = NULL;
+	qdf_size_t rebuilt_maxsize, rebuilt_len;
+	qdf_size_t linkinfo_off;
+	uint8_t i;
+	bool frag_required;
+	qdf_size_t required_size;
+	QDF_STATUS ret;
+
+	if (!caps || !caps->mlo_ie || !caps->mlo_payload || !outbuf || !outlen)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	linkinfo_off = WLAN_ML_CTRL_SIZE + caps->common_info_len;
+	if (linkinfo_off > caps->mlo_payload_len)
+		return QDF_STATUS_E_PROTO;
+
+	rebuilt_maxsize = linkinfo_off;
+	for (i = 0; i < caps->num_persta; i++) {
+		ret = wlan_get_subelem_fragseq_requirements(
+				WLAN_ML_LINFO_SUBELEMID_PERSTAPROFILE,
+				caps->persta[i].payload_len,
+				&frag_required, &required_size);
+		if (QDF_IS_STATUS_ERROR(ret))
+			return ret;
+
+		rebuilt_maxsize += frag_required ? required_size :
+			sizeof(struct subelem_header) +
+			caps->persta[i].payload_len;
+	}
+
+	rebuilt = qdf_mem_malloc(rebuilt_maxsize);
+	if (!rebuilt)
+		return QDF_STATUS_E_NOMEM;
+
+	qdf_mem_copy(rebuilt, caps->mlo_payload, linkinfo_off);
+	rebuilt_len = linkinfo_off;
+
+	for (i = 0; i < caps->num_persta; i++) {
+		struct wlan_assocreq_mlo_persta_caps *persta =
+			&caps->persta[i];
+		qdf_size_t fragseqlen;
+
+		ret = wlan_get_subelem_fragseq_requirements(
+				WLAN_ML_LINFO_SUBELEMID_PERSTAPROFILE,
+				persta->payload_len,
+				&frag_required, &required_size);
+		if (QDF_IS_STATUS_ERROR(ret))
+			goto free_rebuilt;
+
+		if (frag_required) {
+			ret = wlan_create_subelem_fragseq(
+					false,
+					WLAN_ML_LINFO_SUBELEMID_PERSTAPROFILE,
+					WLAN_ML_LINFO_SUBELEMID_FRAGMENT,
+					persta->payload, persta->payload_len,
+					persta->payload_len,
+					rebuilt + rebuilt_len,
+					rebuilt_maxsize - rebuilt_len,
+					&fragseqlen);
+			if (QDF_IS_STATUS_ERROR(ret))
+				goto free_rebuilt;
+
+			rebuilt_len += fragseqlen;
+		} else {
+			rebuilt[rebuilt_len] =
+				WLAN_ML_LINFO_SUBELEMID_PERSTAPROFILE;
+			rebuilt[rebuilt_len + 1] =
+				(uint8_t)persta->payload_len;
+			qdf_mem_copy(rebuilt + rebuilt_len +
+				     sizeof(struct subelem_header),
+				     persta->payload, persta->payload_len);
+			rebuilt_len += sizeof(struct subelem_header) +
+				       persta->payload_len;
+		}
+	}
+
+	ret = wlan_get_elem_fragseq_requirements(WLAN_ELEMID_EXTN_ELEM,
+						 rebuilt_len, &frag_required,
+						 &required_size);
+	if (QDF_IS_STATUS_ERROR(ret))
+		goto free_rebuilt;
+
+	if (frag_required) {
+		ret = wlan_create_elem_fragseq(false, WLAN_ELEMID_EXTN_ELEM,
+					       WLAN_EXTN_ELEMID_MULTI_LINK,
+					       rebuilt, rebuilt_maxsize,
+					       rebuilt_len, outbuf,
+					       outbuf_maxsize, outlen);
+	} else {
+		qdf_size_t total = sizeof(struct extn_ie_header) +
+				   rebuilt_len;
+
+		if (total > outbuf_maxsize) {
+			ret = QDF_STATUS_E_NOMEM;
+			goto free_rebuilt;
+		}
+
+		outbuf[0] = WLAN_ELEMID_EXTN_ELEM;
+		outbuf[1] = (uint8_t)(rebuilt_len + 1);
+		outbuf[2] = WLAN_EXTN_ELEMID_MULTI_LINK;
+		qdf_mem_copy(outbuf + sizeof(struct extn_ie_header),
+			     rebuilt, rebuilt_len);
+		*outlen = total;
+		ret = QDF_STATUS_SUCCESS;
+	}
+
+free_rebuilt:
+	qdf_mem_free(rebuilt);
+	return ret;
+}
 #endif
 
 #ifdef WLAN_FEATURE_11BE

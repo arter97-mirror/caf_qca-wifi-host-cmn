@@ -33,8 +33,8 @@
 #ifdef WLAN_FEATURE_11BN_SMD
 #include "wlan_mlo_link_recfg.h"
 #include <wlan_cmn_ieee80211.h>
-#include <utils_mlo.h>
 #endif
+#include <utils_mlo.h>
 
 /* CRC polynomial 0xedb88320 */
 static unsigned long const wlan_shortssid_table[] = {
@@ -606,6 +606,12 @@ wlan_create_elemsubelem_fragseq(bool inline_frag,
 	 /* The lead bytes that occur before the payload */
 	qdf_size_t prepayload_leadbytes;
 
+	/* Extra octets (beyond elemunit_hdrlen) in prepayload_leadbytes, i.e.
+	 * the idext octet for an element with an Element ID Extension field,
+	 * else 0.
+	 */
+	qdf_size_t lead_extra;
+
 	 /* used for inline copy, the extra bytes needed in the payload buffer
 	  * due to difference in destination and source.
 	  * Note that the caller should ensure there is enough bytes beyond
@@ -727,6 +733,17 @@ wlan_create_elemsubelem_fragseq(bool inline_frag,
 
 	extrahdrbytes_remaining = extrahdrbytes;
 
+	/* For an element with an Element ID Extension field, the lead
+	 * fragment's content capacity is 1 octet less than
+	 * elemunit_maxpayloadlen (the idext octet occupies that slot
+	 * instead), which is why prepayload_leadbytes is hdrlen + 1 for that
+	 * case. This same 1-octet reduction must be reflected when computing
+	 * where each fragment's content lies within payloadbuff -- otherwise
+	 * the content position drifts by that same amount for every fragment
+	 * from the lead fragment onward.
+	 */
+	lead_extra = prepayload_leadbytes - elemunit_hdrlen;
+
 	/* We need to accommodate elemunit_hdrlen bytes for each non-leading
 	 * fragment by moving the non-leading fragment to a higher location.
 	 * Shift bytes and form fragment elements/subelements starting with the
@@ -736,11 +753,18 @@ wlan_create_elemsubelem_fragseq(bool inline_frag,
 	/* First move/copy the smaller sized fragment if present */
 	if (smallerfrag_size) {
 		/* The source for the copy/move is just after the end of all the
-		 * max sized fragments (including the lead fragment). The
-		 * element unit header is present for the lead fragment alone.
+		 * max sized fragments (including the lead fragment). For
+		 * inline fragmentation, payloadbuff already has the lead
+		 * element unit's header (and idext, if applicable) physically
+		 * present at its start, hence the prepayload_leadbytes skip;
+		 * for non-inline fragmentation, payloadbuff holds pure content
+		 * with no such bytes, hence no skip. lead_extra accounts for
+		 * the lead fragment's content capacity being reduced by the
+		 * idext octet, if applicable.
 		 */
-		src = payloadbuff + elemunit_hdrlen +
-				(num_maxsizefrags * elemunit_maxpayloadlen);
+		src = payloadbuff + (inline_frag ? prepayload_leadbytes : 0) +
+				(num_maxsizefrags * elemunit_maxpayloadlen) -
+				lead_extra;
 
 		/* The destination for the copy/move is computed to reflect a
 		 * shift by extrahdrbytes_remaining to accommodate the headers
@@ -801,11 +825,11 @@ wlan_create_elemsubelem_fragseq(bool inline_frag,
 
 		/* The source for the copy/move is just after the end of all the
 		 * previous max-sized fragments (including the lead fragment).
-		 * The element unit header is present for the lead fragment
-		 * alone.
+		 * See the lead_extra/prepayload_leadbytes comment above the
+		 * smaller-fragment source computation.
 		 */
-		src = payloadbuff + elemunit_hdrlen +
-			((i - 1) * elemunit_maxpayloadlen);
+		src = payloadbuff + (inline_frag ? prepayload_leadbytes : 0) +
+			((i - 1) * elemunit_maxpayloadlen) - lead_extra;
 
 		/* The destination for the copy/move is computed to reflect a
 		 * shift by extrahdrbytes_remaining to accommodate the headers
@@ -868,9 +892,16 @@ wlan_create_elemsubelem_fragseq(bool inline_frag,
 	if (inline_frag) {
 		curr_elemunit_ptr = payloadbuff;
 	} else {
-		qdf_mem_copy(fragbuff + elemunit_hdrlen,
-			     payloadbuff + elemunit_hdrlen,
-			     elemunit_maxpayloadlen);
+		/* payloadbuff holds pure content (no header, no idext) for
+		 * non-inline fragmentation; content lands right after where
+		 * the header and idext (if applicable) will be written, and
+		 * is lead_extra octets short of elemunit_maxpayloadlen to
+		 * leave room for idext within the lead fragment's declared
+		 * length.
+		 */
+		qdf_mem_copy(fragbuff + prepayload_leadbytes,
+			     payloadbuff,
+			     elemunit_maxpayloadlen - lead_extra);
 		curr_elemunit_ptr = fragbuff;
 	}
 
@@ -1545,6 +1576,209 @@ QDF_STATUS wlan_defrag_subelem_fragseq(bool inline_defrag,
 					       defragbuff,
 					       defragbuff_maxsize,
 					       defragpayload_len);
+}
+
+#ifdef WLAN_FEATURE_11AX
+/**
+ * util_assocreq_parse_he_mcs_map() - Auto-align the HE MCS/NSS map region
+ * @ie: Start of the HE Capabilities element (elem_id onward)
+ * @ie_total: Total length of the element, including its 2-byte header
+ * @caps: caps->he_cap and caps->he_mcs_bw_map(_len) are filled in
+ *
+ * The HE MCS/NSS map region always carries one 4-byte {rx_mcs_map,
+ * tx_mcs_map} block for <=80 MHz, plus one more such block per channel-width
+ * bit set in supported_ch_width_set (160 MHz, 80+80 MHz) -- see
+ * WLAN_HE_PHYCAP_160_SUPPORT/WLAN_HE_PHYCAP_80_80_SUPPORT. This mirrors the
+ * COUNTIS chan_width_2/chan_width_3 logic in the generated
+ * dot11f_unpack_ie_he_cap().
+ */
+static void
+util_assocreq_parse_he_mcs_map(uint8_t *ie, qdf_size_t ie_total,
+			       struct wlan_assocreq_basic_caps *caps)
+{
+	struct wlan_ie_hecaps *he;
+	uint8_t ch_width;
+	qdf_size_t avail, n_maps, want;
+	qdf_size_t fixed_prefix = offsetof(struct wlan_ie_hecaps, mcs_bw_map);
+
+	if (ie_total < fixed_prefix)
+		return;
+
+	he = (struct wlan_ie_hecaps *)ie;
+	caps->he_cap = he;
+
+	ch_width = he->he_phy_cap.supported_ch_width_set;
+	n_maps = 1;
+	if (ch_width & WLAN_HE_PHYCAP_160_SUPPORT)
+		n_maps++;
+	if (ch_width & WLAN_HE_PHYCAP_80_80_SUPPORT)
+		n_maps++;
+
+	avail = ie_total - fixed_prefix;
+	want = n_maps * (2 * WLAN_HE_MCS_MAP_LEN);
+
+	caps->he_mcs_bw_map = (uint8_t *)he + fixed_prefix;
+	caps->he_mcs_bw_map_len = (want < avail) ? want : avail;
+}
+#else
+static inline void
+util_assocreq_parse_he_mcs_map(uint8_t *ie, qdf_size_t ie_total,
+			       struct wlan_assocreq_basic_caps *caps)
+{
+}
+#endif
+
+/**
+ * util_assocreq_parse_eht_mcs_map() - Auto-align the EHT MCS/NSS map region
+ * @ie: Start of the EHT Capabilities element (elem_id onward)
+ * @ie_total: Total length of the element, including its 2-byte header
+ * @caps: caps->ht_cap/vht_cap/he_cap must already be filled in (if present)
+ * before this is called -- the EHT MCS/NSS map format decision depends on
+ * them. caps->eht_cap and caps->eht_mcs_bw_map(_len)/eht_mcs_20mhz_only_fmt
+ * are filled in here.
+ *
+ * Unlike HE, the EHT MCS/NSS region's format is not self-contained in the
+ * EHT Capabilities element: the "20 MHz-only" determination that picks the
+ * 4-byte 20-MHz-only format vs. the <=80/160/320 3-byte-block format chains
+ * through HT, VHT, and HE -- a STA is 20-MHz-only only if VHT is absent, HT
+ * is absent or 20-MHz-only, and HE is absent or 20-MHz-only. The 160 MHz
+ * block's presence comes from HE's channel-width bits, and the 320 MHz
+ * block from EHT's own support_320mhz_6ghz bit (EHTCAP_PHY_320MHZIN6GHZ_IDX).
+ */
+#ifdef WLAN_FEATURE_11BE
+static void
+util_assocreq_parse_eht_mcs_map(uint8_t *ie, qdf_size_t ie_total,
+				struct wlan_assocreq_basic_caps *caps)
+{
+	struct wlan_ie_ehtcaps *eht;
+	bool is_20mhz_only, he_160, support_320;
+	qdf_size_t avail, n_blocks, want;
+	qdf_size_t fixed_prefix = offsetof(struct wlan_ie_ehtcaps,
+					   mcs_nss_map_bytes);
+
+	if (ie_total < fixed_prefix)
+		return;
+
+	eht = (struct wlan_ie_ehtcaps *)ie;
+	caps->eht_cap = eht;
+
+	is_20mhz_only = !caps->vht_cap &&
+			(!caps->ht_cap ||
+			 !(caps->ht_cap->ie.hc_cap & WLAN_HTCAP_CHWIDTH_SUPPORT)) &&
+			(!caps->he_cap ||
+			 !caps->he_cap->he_phy_cap.supported_ch_width_set);
+
+	he_160 = caps->he_cap &&
+		 (caps->he_cap->he_phy_cap.supported_ch_width_set &
+		  WLAN_HE_PHYCAP_160_SUPPORT);
+	support_320 = !!(eht->eht_phy_cap.phy_cap_bytes[0] &
+			 BIT(EHTCAP_PHY_320MHZIN6GHZ_IDX));
+
+	caps->eht_mcs_20mhz_only_fmt = is_20mhz_only;
+
+	if (is_20mhz_only) {
+		n_blocks = 1;
+		want = sizeof(struct eht_basic_mcs_nss_set);
+	} else {
+		n_blocks = 1 + (he_160 ? 1 : 0) + (support_320 ? 1 : 0);
+		want = n_blocks * 3;
+	}
+
+	avail = ie_total - fixed_prefix;
+	caps->eht_mcs_bw_map = (uint8_t *)eht + fixed_prefix;
+	caps->eht_mcs_bw_map_len = (want < avail) ? want : avail;
+}
+#else
+static inline void
+util_assocreq_parse_eht_mcs_map(uint8_t *ie, qdf_size_t ie_total,
+				struct wlan_assocreq_basic_caps *caps)
+{
+}
+#endif /* WLAN_FEATURE_11BE */
+
+void util_assocreq_walk_phy_cap_ies(uint8_t *ies, qdf_size_t ies_len,
+				    struct wlan_assocreq_basic_caps *caps)
+{
+	uint8_t *ie;
+	qdf_size_t ie_total;
+
+	qdf_mem_zero(caps, sizeof(*caps));
+
+	ie = (uint8_t *)wlan_get_ie_ptr_from_eid(WLAN_ELEMID_HTCAP_ANA,
+						 ies, ies_len);
+	if (ie) {
+		ie_total = ie[TAG_LEN_POS] + MIN_IE_LEN;
+		if (ie_total >= sizeof(struct htcap_ie))
+			caps->ht_cap = (struct htcap_ie *)ie;
+	}
+
+	ie = (uint8_t *)wlan_get_ie_ptr_from_eid(WLAN_ELEMID_VHTCAP,
+						 ies, ies_len);
+	if (ie) {
+		ie_total = ie[TAG_LEN_POS] + MIN_IE_LEN;
+		if (ie_total >= sizeof(struct wlan_ie_vhtcaps))
+			caps->vht_cap = (struct wlan_ie_vhtcaps *)ie;
+	}
+
+	ie = (uint8_t *)wlan_get_ext_ie_ptr_from_ext_id(WLAN_HECAP_OUI_TYPE,
+							WLAN_HECAP_OUI_SIZE,
+							ies, ies_len);
+	if (ie) {
+		ie_total = ie[TAG_LEN_POS] + MIN_IE_LEN;
+		util_assocreq_parse_he_mcs_map(ie, ie_total, caps);
+	}
+
+	ie = (uint8_t *)wlan_get_ext_ie_ptr_from_ext_id(WLAN_EHTCAP_OUI_TYPE,
+							WLAN_EHTCAP_OUI_SIZE,
+							ies, ies_len);
+	if (ie) {
+		ie_total = ie[TAG_LEN_POS] + MIN_IE_LEN;
+		util_assocreq_parse_eht_mcs_map(ie, ie_total, caps);
+	}
+}
+
+static QDF_STATUS
+util_assocreq_parse_phy_caps_from_body(uint8_t *ies, qdf_size_t ies_len,
+				       struct wlan_assocreq_phy_caps *caps)
+{
+	QDF_STATUS ret;
+
+	qdf_mem_zero(caps, sizeof(*caps));
+
+	util_assocreq_walk_phy_cap_ies(ies, ies_len, &caps->caps);
+
+	ret = util_assocreq_parse_mlo_phy_caps_from_body(ies, ies_len, caps);
+	if (QDF_IS_STATUS_ERROR(ret) && ret != QDF_STATUS_E_NOSUPPORT)
+		return ret;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+util_parse_assocreq_phy_caps_body(uint8_t *body, qdf_size_t body_len,
+				  bool is_reassoc,
+				  struct wlan_assocreq_phy_caps *caps)
+{
+	uint8_t *ies;
+	qdf_size_t ies_len;
+	qdf_size_t fixed_fields_len = is_reassoc ?
+		WLAN_REASSOCREQ_FIXED_FIELDS_LEN : WLAN_ASSOCREQ_FIXED_FIELDS_LEN;
+
+	if (!body || !caps) {
+		mlo_err("Frame body or caps pointer is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (body_len <= fixed_fields_len) {
+		mlo_err_rl("Association/Reassociation Request frame body length %zu too small",
+			   body_len);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	ies = body + fixed_fields_len;
+	ies_len = body_len - fixed_fields_len;
+
+	return util_assocreq_parse_phy_caps_from_body(ies, ies_len, caps);
 }
 
 bool wlan_is_emulation_platform(uint32_t phy_version)
