@@ -548,7 +548,9 @@ struct twt_wake_dur_and_wake_intvl {
 	uint16_t max_wake_intvl;
 };
 
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 /**
  * struct device_nan_capabilities - NAN capabilities from firmware
  * @vht_phy_mode: Support for VHT PHY mode
@@ -706,7 +708,10 @@ struct wlan_psoc_host_service_ext2_param {
 #ifdef FEATURE_WLAN_TX_POWERBOOST
 	bool tx_powerboost;
 #endif
-#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+
+#if defined(WLAN_FEATURE_NAN) && \
+	(defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE) || \
+	 defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE))
 	struct device_nan_capabilities nan_caps;
 #endif
 };
