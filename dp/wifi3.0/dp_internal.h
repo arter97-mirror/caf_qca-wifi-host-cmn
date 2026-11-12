@@ -26,6 +26,12 @@
 
 #define RX_BUFFER_SIZE_PKTLOG_LITE 1024
 
+#ifdef CONFIG_IO_COHERENCY
+#define DP_DSB
+#else
+#define DP_DSB qdf_dsb()
+#endif
+
 #define DP_PEER_WDS_COUNT_INVALID UINT_MAX
 
 #define DP_BLOCKMEM_SIZE 4096
@@ -361,6 +367,11 @@ static const enum cdp_packet_type hal_2_dp_pkt_type_map[HAL_DOT11_MAX] = {
 #endif
 	[HAL_DOT11AZ] = DOT11_MAX,
 	[HAL_DOT11N_GF] = DOT11_MAX,
+#ifdef WLAN_FEATURE_11BN
+	[HAL_DOT11BN] = DOT11_BN,
+#else
+	[HAL_DOT11BN] = DOT11_MAX,
+#endif
 };
 
 #ifdef GLOBAL_ASSERT_AVOIDANCE
@@ -391,7 +402,7 @@ static inline bool __dp_assert_always_internal(bool expr)
 				dp_assert_always_internal(_expr)
 #endif
 
-#ifdef WLAN_FEATURE_11BE
+#if defined(WLAN_FEATURE_11BN)
 /**
  * dp_get_mcs_array_index_by_pkt_type_mcs() - get the destination mcs index
  *					      in array
@@ -401,6 +412,47 @@ static inline bool __dp_assert_always_internal(bool expr)
  * Return: succeeded - valid index in mcs array
  *	   fail - same value as MCS_MAX
  */
+static inline uint8_t
+dp_get_mcs_array_index_by_pkt_type_mcs(uint32_t pkt_type, uint32_t mcs)
+{
+	uint8_t dst_mcs_idx = MCS_INVALID_ARRAY_INDEX;
+
+	switch (pkt_type) {
+	case DOT11_A:
+		dst_mcs_idx =
+			mcs >= MAX_MCS_11A ? (MAX_MCS - 1) : mcs;
+		break;
+	case DOT11_B:
+		dst_mcs_idx =
+			mcs >= MAX_MCS_11B ? (MAX_MCS - 1) : mcs;
+		break;
+	case DOT11_N:
+		dst_mcs_idx =
+			mcs >= MAX_MCS_11N ? (MAX_MCS - 1) : mcs;
+		break;
+	case DOT11_AC:
+		dst_mcs_idx =
+			mcs >= MAX_MCS_11AC ? (MAX_MCS - 1) : mcs;
+		break;
+	case DOT11_AX:
+		dst_mcs_idx =
+			mcs >= MAX_MCS_11AX ? (MAX_MCS - 1) : mcs;
+		break;
+	case DOT11_BE:
+		dst_mcs_idx =
+			mcs >= MAX_MCS_11BE ? (MAX_MCS - 1) : mcs;
+		break;
+	case DOT11_BN:
+		dst_mcs_idx = (mcs >= UHR_STATS_MCS_MAX) ?
+				(MAX_MCS - 1) : uhr_stats_mcs_to_idx[mcs];
+		break;
+	default:
+		break;
+	}
+
+	return dst_mcs_idx;
+}
+#elif defined(WLAN_FEATURE_11BE)
 static inline uint8_t
 dp_get_mcs_array_index_by_pkt_type_mcs(uint32_t pkt_type, uint32_t mcs)
 {
@@ -564,12 +616,6 @@ static inline QDF_STATUS dp_monitor_peer_detach(struct dp_soc *soc,
 	return QDF_STATUS_E_FAILURE;
 }
 
-static inline struct cdp_peer_rate_stats_ctx*
-dp_monitor_peer_get_peerstats_ctx(struct dp_soc *soc, struct dp_peer *peer)
-{
-	return NULL;
-}
-
 static inline
 void dp_monitor_peer_reset_stats(struct dp_soc *soc, struct dp_peer *peer)
 {
@@ -612,17 +658,6 @@ static inline QDF_STATUS dp_monitor_pdev_init(struct dp_pdev *pdev)
 static inline QDF_STATUS dp_monitor_pdev_deinit(struct dp_pdev *pdev)
 {
 	return QDF_STATUS_SUCCESS;
-}
-
-static inline QDF_STATUS dp_monitor_soc_cfg_init(struct dp_soc *soc)
-{
-	return QDF_STATUS_SUCCESS;
-}
-
-static inline QDF_STATUS dp_monitor_config_debug_sniffer(struct dp_pdev *pdev,
-							 int val)
-{
-	return QDF_STATUS_E_FAILURE;
 }
 
 static inline void
@@ -771,29 +806,6 @@ void dp_monitor_set_atf_stats_enable(struct dp_pdev *pdev, bool value)
 }
 
 static inline
-void dp_monitor_set_bsscolor(struct dp_pdev *pdev, uint8_t bsscolor)
-{
-}
-
-static inline
-bool dp_monitor_pdev_get_filter_mcast_data(struct cdp_pdev *pdev_handle)
-{
-	return false;
-}
-
-static inline
-bool dp_monitor_pdev_get_filter_non_data(struct cdp_pdev *pdev_handle)
-{
-	return false;
-}
-
-static inline
-bool dp_monitor_pdev_get_filter_ucast_data(struct cdp_pdev *pdev_handle)
-{
-	return false;
-}
-
-static inline
 int dp_monitor_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 				bool enable)
 {
@@ -802,12 +814,6 @@ int dp_monitor_set_pktlog_wifi3(struct dp_pdev *pdev, uint32_t event,
 
 static inline void dp_monitor_pktlogmod_exit(struct dp_pdev *pdev)
 {
-}
-
-static inline
-QDF_STATUS dp_monitor_vdev_set_monitor_mode_buf_rings(struct dp_pdev *pdev)
-{
-	return QDF_STATUS_E_FAILURE;
 }
 
 static inline
@@ -1231,14 +1237,6 @@ dp_mon_mode_local_pkt_capture(struct dp_soc *soc)
 	return false;
 }
 
-static inline QDF_STATUS
-dp_mon_config_mon_fcs_cap(struct dp_soc *soc,
-			  struct dp_pdev *pdev,
-			  uint8_t value)
-{
-	return QDF_STATUS_E_FAILURE;
-}
-
 static inline void
 dp_monitor_update_mac_vdev_map(struct dp_vdev *vdev)
 {
@@ -1252,9 +1250,6 @@ dp_mon_rx_config_packet_type_subtype(struct dp_soc *soc,
 {
 }
 
-static inline void
-dp_set_monitor_version(struct dp_pdev *pdev, uint8_t version) {
-}
 
 static inline bool
 dp_is_local_pkt_capture_allowed(struct dp_soc *soc)
@@ -2247,7 +2242,7 @@ void dp_update_vdev_stats_on_peer_unmap(struct dp_vdev *vdev,
 #define DP_UPDATE_PROTOCOL_STATS(_tgtobj, _srcobj)
 #endif /* QCA_DP_PROTOCOL_STATS */
 
-#ifdef WLAN_FEATURE_11BE
+#if defined(WLAN_FEATURE_11BE) || defined(WLAN_FEATURE_11BN)
 #define DP_UPDATE_11BE_STATS(_tgtobj, _srcobj) \
 	do { \
 		uint8_t i, mu_type; \
@@ -2512,7 +2507,8 @@ void dp_update_vdev_stats_on_peer_unmap(struct dp_vdev *vdev,
 		_tgtobj->tx.pream_punct_cnt += _srcobj->tx.pream_punct_cnt; \
 		_tgtobj->tx.ru_start = _srcobj->tx.ru_start; \
 		_tgtobj->tx.ru_tones = _srcobj->tx.ru_tones; \
-		_tgtobj->tx.last_ack_rssi = _srcobj->tx.last_ack_rssi; \
+		if (_srcobj->tx.last_ack_rssi) \
+		    _tgtobj->tx.last_ack_rssi = _srcobj->tx.last_ack_rssi; \
 		_tgtobj->tx.avg_ack_rssi = _srcobj->tx.avg_ack_rssi; \
 		_tgtobj->tx.nss_info = _srcobj->tx.nss_info; \
 		_tgtobj->tx.mcs_info = _srcobj->tx.mcs_info; \
@@ -3757,6 +3753,7 @@ QDF_STATUS dp_h2t_3tuple_config_send(struct dp_pdev *pdev, uint32_t tuple_mask,
 #endif
 
 #ifdef IPA_OFFLOAD
+#if defined(ATH_SUPPORT_EXT_STAT)
 /**
  * dp_peer_update_tid_stats_from_reo() - update rx pkt and byte count from reo
  * @soc: soc handle
@@ -3770,6 +3767,7 @@ void dp_peer_update_tid_stats_from_reo(struct dp_soc *soc, void *cb_ctxt,
 
 int dp_peer_get_rxtid_stats_ipa(struct dp_peer *peer,
 				dp_rxtid_stats_cmd_cb dp_stats_cmd_cb);
+#endif /* ATH_SUPPORT_EXT_STAT */
 #ifdef IPA_OPT_WIFI_DP
 void dp_ipa_wdi_opt_dpath_notify_flt_rlsd(int flt0_rslt,
 					  int flt1_rslt);
@@ -3960,6 +3958,16 @@ void dp_print_tx_rates(struct dp_pdev *pdev);
  */
 void dp_print_peer_stats(struct dp_peer *peer,
 			 struct cdp_peer_stats *peer_stats);
+
+/**
+ * dp_print_common_ppdu_rates_info(): Print ppdu rate for tx or rx
+ * @pkt_type_array: rate type array contains rate info
+ * @pkt_type: packet type
+ *
+ * Return: void
+ */
+void dp_print_common_ppdu_rates_info(struct cdp_pkt_type *pkt_type_array,
+				     enum cdp_packet_type pkt_type);
 
 /**
  * dp_print_pdev_tx_stats(): Print Pdev level TX stats
@@ -4317,7 +4325,10 @@ static inline bool dp_is_subtype_data(uint16_t frame_ctrl)
 	return false;
 }
 
-#ifdef WDI_EVENT_ENABLE
+#if (defined(WDI_EVENT_ENABLE) && !defined(REMOVE_PKT_LOG)) || \
+	defined(QCA_ENHANCED_STATS_SUPPORT) || \
+	defined(QCA_TX_CAPTURE_SUPPORT) || \
+	defined(QCA_SUPPORT_BPR)
 /**
  * dp_h2t_cfg_stats_msg_send(): function to construct HTT message to pass to FW
  * @pdev: DP PDEV handle
@@ -4329,7 +4340,17 @@ static inline bool dp_is_subtype_data(uint16_t frame_ctrl)
 QDF_STATUS dp_h2t_cfg_stats_msg_send(struct dp_pdev *pdev,
 				uint32_t stats_type_upload_mask,
 				uint8_t mac_id);
+#else
+static inline
+QDF_STATUS dp_h2t_cfg_stats_msg_send(struct dp_pdev *pdev,
+				     uint32_t stats_type_upload_mask,
+				     uint8_t mac_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
 
+#ifdef WDI_EVENT_ENABLE
 /**
  * dp_wdi_event_unsub() - WDI event unsubscribe
  * @soc: soc handle
@@ -4440,12 +4461,6 @@ static inline int dp_wdi_event_detach(struct dp_pdev *txrx_pdev)
 	return 0;
 }
 
-static inline QDF_STATUS dp_h2t_cfg_stats_msg_send(struct dp_pdev *pdev,
-		uint32_t stats_type_upload_mask, uint8_t mac_id)
-{
-	return 0;
-}
-
 static inline void
 dp_hif_update_pipe_callback(struct dp_soc *dp_soc, void *cb_context,
 			    QDF_STATUS (*callback)(void *, qdf_nbuf_t, uint8_t),
@@ -4548,6 +4563,13 @@ void dp_tx_ndp_update_bw_thresholds(struct dp_txrx_peer *peer,
 #endif
 #else
 static inline void dp_tx_dump_flow_pool_info_compact(struct dp_soc *soc)
+{
+}
+
+static inline
+void dp_tx_ndp_update_bw_thresholds(struct dp_txrx_peer *peer,
+				    enum cdp_peer_bw old_bw,
+				    enum cdp_peer_bw new_bw)
 {
 }
 #endif /* QCA_LL_TX_FLOW_CONTROL_V2 */
@@ -4661,6 +4683,14 @@ static inline void *dp_srng_dst_get_next(struct dp_soc *dp_soc,
 	return hal_srng_dst_get_next_cached(hal_soc, hal_ring_hdl);
 }
 
+#ifdef CONFIG_IO_COHERENCY
+static inline void *dp_srng_dst_inv_cached_descs(struct dp_soc *dp_soc,
+						 hal_ring_handle_t hal_ring_hdl,
+						 uint32_t num_entries)
+{
+	return NULL;
+}
+#else
 /**
  * dp_srng_dst_inv_cached_descs() - Wrapper function to invalidate cached
  * descriptors
@@ -4679,6 +4709,7 @@ static inline void *dp_srng_dst_inv_cached_descs(struct dp_soc *dp_soc,
 	return hal_srng_dst_inv_cached_descs(hal_soc, hal_ring_hdl,
 					     num_entries);
 }
+#endif
 #else
 static inline void *dp_srng_dst_get_next(struct dp_soc *dp_soc,
 					 hal_ring_handle_t hal_ring_hdl)

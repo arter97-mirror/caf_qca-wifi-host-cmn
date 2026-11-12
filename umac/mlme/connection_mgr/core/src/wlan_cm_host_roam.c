@@ -152,6 +152,9 @@ static QDF_STATUS cm_connect_prepare_scan_filter_for_roam(
 		wlan_crypto_get_param(vdev, WLAN_CRYPTO_PARAM_MGMT_CIPHER);
 
 	filter->mrsno_gen = wlan_vdev_get_rsno_gen_supported(vdev);
+	filter->security_profile =
+		wlan_vdev_get_security_profile_enabled(vdev);
+	filter->eppke_allowed = wlan_vdev_is_eppke_allowed(vdev);
 
 	return cm_update_roam_scan_filter(vdev, cm_req, filter,
 					  security_valid_for_6ghz);
@@ -276,11 +279,20 @@ cm_update_per_peer_crypto_params_for_roam(struct wlan_objmgr_vdev *vdev,
 	 */
 	neg_sec_info = &roam_req->cur_candidate->entry->neg_sec_info;
 	rsn_caps = roam_req->req.crypto.rsn_caps;
+
 	if (!(neg_sec_info->rsn_caps & WLAN_CRYPTO_RSN_CAP_MFP_ENABLED &&
 	     rsn_caps & WLAN_CRYPTO_RSN_CAP_MFP_ENABLED)) {
 		rsn_caps &= ~WLAN_CRYPTO_RSN_CAP_MFP_ENABLED;
 		rsn_caps &= ~WLAN_CRYPTO_RSN_CAP_MFP_REQUIRED;
 		rsn_caps &= ~WLAN_CRYPTO_RSN_CAP_OCV_SUPPORTED;
+	}
+
+	if ((WLAN_CRYPTO_IS_AKM_SAE(neg_sec_info->key_mgmt) &&
+	     (neg_sec_info->rsn_caps & WLAN_CRYPTO_RSN_CAP_MFP_REQUIRED)) ||
+	    (neg_sec_info->sec_profile_num >= 0 &&
+	     neg_sec_info->sec_profile_valid)) {
+		rsn_caps |= WLAN_CRYPTO_RSN_CAP_MFP_REQUIRED;
+		rsn_caps |= WLAN_CRYPTO_RSN_CAP_MFP_ENABLED;
 	}
 
 	/* Update the new rsn caps */

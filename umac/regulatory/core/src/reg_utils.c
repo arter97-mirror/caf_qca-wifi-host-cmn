@@ -1256,6 +1256,8 @@ static void reg_change_pdev_for_config(struct wlan_objmgr_psoc *psoc,
 		psoc_priv_obj->sta_sap_scc_on_indoor_channel;
 	pdev_priv_obj->p2p_indoor_ch_support =
 		psoc_priv_obj->p2p_indoor_ch_support;
+	pdev_priv_obj->enable_social_channels_on_2g_disable =
+		psoc_priv_obj->enable_social_channels_on_2g_disable;
 
 	reg_compute_pdev_current_chan_list(pdev_priv_obj);
 
@@ -1320,6 +1322,8 @@ QDF_STATUS reg_set_config_vars(struct wlan_objmgr_psoc *psoc,
 		config_vars.sta_sap_scc_on_indoor_channel;
 	psoc_priv_obj->p2p_indoor_ch_support =
 		config_vars.p2p_indoor_ch_support;
+	psoc_priv_obj->enable_social_channels_on_2g_disable =
+		config_vars.enable_social_channels_on_2g_disable;
 
 	reg_set_afc_vars(psoc_priv_obj, &config_vars);
 
@@ -1427,6 +1431,13 @@ QDF_STATUS reg_set_curr_country(struct wlan_regulatory_psoc_priv_obj *soc_reg,
 	uint8_t phy_num;
 	struct set_country country_code;
 	QDF_STATUS status;
+
+	/* Validate firmware num_phy to prevent out-of-bounds writes. */
+	if (regulat_info->num_phy > PSOC_MAX_PHY_REG_CAP) {
+		reg_err("psoc %u: num_phy %u exceeds PSOC_MAX_PHY_REG_CAP",
+			wlan_psoc_get_id(psoc), regulat_info->num_phy);
+		return QDF_STATUS_E_INVAL;
+	}
 
 	/*
 	 * During SSR/WLAN restart ignore master channel list
@@ -1638,4 +1649,43 @@ bool reg_get_disable_unii_1_2a(struct wlan_objmgr_pdev *pdev)
 	}
 
 	return pdev_priv_obj->disable_unii_1_2a;
+}
+
+#ifdef WLAN_FEATURE_11BE
+static enum behav_limit
+reg_get_behav_limit_from_11be_phymode(enum wlan_phymode phymode)
+{
+	switch (phymode) {
+	case WLAN_PHYMODE_11BEG_EHT40PLUS:
+		return BEHAV_BW40_LOW_PRIMARY;
+	case WLAN_PHYMODE_11BEG_EHT40MINUS:
+		return BEHAV_BW40_HIGH_PRIMARY;
+	default:
+		return BEHAV_NONE;
+	}
+}
+#else
+static enum behav_limit
+reg_get_behav_limit_from_11be_phymode(enum wlan_phymode phymode)
+{
+	return BEHAV_NONE;
+}
+#endif
+
+enum behav_limit
+reg_get_behav_limit_from_phymode(enum wlan_phymode phymode)
+{
+	switch (phymode) {
+	case WLAN_PHYMODE_11NG_HT40PLUS:
+	case WLAN_PHYMODE_11AC_VHT40PLUS_2G:
+	case WLAN_PHYMODE_11AXG_HE40PLUS:
+		return BEHAV_BW40_LOW_PRIMARY;
+	case WLAN_PHYMODE_11NG_HT40MINUS:
+	case WLAN_PHYMODE_11AC_VHT40MINUS_2G:
+	case WLAN_PHYMODE_11AC_VHT80_80:
+	case WLAN_PHYMODE_11AXA_HE80_80:
+		return BEHAV_BW80_PLUS;
+	default:
+		return reg_get_behav_limit_from_11be_phymode(phymode);
+	}
 }

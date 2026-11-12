@@ -38,11 +38,225 @@
 #endif
 #include "host_diag_core_event.h"
 #include "lim_types.h"
+#include "wlan_smd_roam.h"
+#include "parser_api.h"
 
 #define LINK_RECFG_RSP_TIMEOUT 5000
 
-static struct mlo_link_recfg_state_tran *
-mlo_link_recfg_get_curr_tran_req(struct mlo_link_recfg_context *recfg_ctx);
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * parse_smd_bss_transition_params() - Parse SMD BSS Transition Parameters IE
+ * @ie_buf: IE buffer
+ * @ie_buf_len: IE buffer length
+ * @smd_params: Output structure for element info
+ * @out_aid: Output parameter for extracted AID
+ *
+ * Parse SMD BSS Transition Parameters element for ST Preparation Response
+ * as defined in IEEE 802.11bn Section 9.4.2.357.
+ * Format for ST Prep Response per IEEE 802.11bn Section 9.4.2.359.3:
+ * Extension IE Header:
+ * +-------------+--------+---------------+
+ * | Element ID  | Length | Extension ID  |
+ * | (1 octet)   |(1 oct) | (1 octet)     |
+ * +-------------+--------+---------------+
+ * | 0xFF (255)  | varies | 0x6b (107)    |
+ * +-------------+--------+---------------+
+ *
+ * ST Info Field:
+ * +-------------+------------------+
+ * | ST Control  | Optional Fields  |
+ * | (1 octet)   | (variable)       |
+ * +-------------+------------------+
+ *
+ * ST Control Field (2 octets):
+ * - Bit 0: AID Present
+ * - Bit 1: DL BA Info Present
+ * - Bit 2: UL BA Info Present
+ * - Bit 3: SCS List Present
+ * - Bits 4-15: Reserved
+ *
+ * Optional Fields (based on ST Control bits):
+ * - AID (2 octets) if bit 0 set - CRITICAL for Work Item 3
+ * - DL BA Info (variable) if bit 1 set
+ * - UL BA Info (variable) if bit 2 set
+ * - SCS List (variable) if bit 3 set
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+static QDF_STATUS
+parse_smd_bss_transition_params(
+	uint8_t *ie_buf,
+	uint32_t ie_buf_len,
+	struct element_info *smd_params,
+	uint16_t *out_aid)
+{
+	uint8_t *ptr = ie_buf;
+	uint8_t elem_id, elem_len, ext_id;
+	uint8_t smd_info;
+	bool aid_present;
+	uint16_t aid = 0;
+	uint8_t tid_bitmap;
+	uint8_t tid;
+	uint8_t num_scs_ids;
+	uint8_t i;
+	bool dl_ba_present, ul_ba_present, scs_list_present;
+
+	if (!ie_buf || !smd_params || ie_buf_len < MIN_IE_LEN) {
+		mlo_err("Invalid parameters: ie_buf=%pK smd_params=%pK len=%u",
+			ie_buf, smd_params, ie_buf_len);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* Bug 3 fix: extended elements always have EID=0xff;
+	 * identity is in the Extension ID byte, not EID itself.
+	 */
+	elem_id = *ptr++;
+	if (elem_id != WLAN_ELEMID_EXTN_ELEM) {
+		mlo_debug("Not an extended element, ID=%d", elem_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	elem_len = *ptr++;
+	if (elem_len < SMD_BSS_TRANS_PARAMS_MIN_LEN) {
+		mlo_err("SMD BSS Transition Params too short: %d (min %d)",
+			elem_len, SMD_BSS_TRANS_PARAMS_MIN_LEN);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (ie_buf_len < (uint32_t)(elem_len + 2)) {
+		mlo_err("Buffer too small: have %u need %u",
+			ie_buf_len, elem_len + 2);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	smd_params->ptr = ie_buf;
+	smd_params->len = elem_len + 2;
+
+	ext_id = *ptr++;
+	if (ext_id != WLAN_ELEMID_EXTN_ELEM_SMD_BSS_TRANSITION) {
+		mlo_debug("Not SMD BSS Trans Params elem, ext_id=0x%02x",
+			  ext_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* Bug 2 fix: SMD BSS Transition Info is 1 octet (D1.4 §9.4.2.359),
+	 * not 2.  Reading 2 bytes consumed an AID byte, leaving the bounds
+	 * check short and returning before AID was extracted.
+	 */
+	smd_info = *ptr++;
+	aid_present      = (smd_info >> 0) & 1;
+	dl_ba_present    = (smd_info >> 1) & 1;
+	ul_ba_present    = (smd_info >> 2) & 1;
+	scs_list_present = (smd_info >> 3) & 1;
+
+	mlo_debug("SMD BSS Trans Info: 0x%02x (AID:%d DL:%d UL:%d SCS:%d)",
+		  smd_info, aid_present, dl_ba_present, ul_ba_present,
+		  scs_list_present);
+
+	/* ================================================================
+	 * Parse Optional Fields
+	 * ================================================================
+	 */
+
+	if (aid_present) {
+		if ((ptr - ie_buf) + SMD_BSS_TRANS_PARAMS_AID_LEN >
+		    ie_buf_len) {
+			mlo_err("Buffer overflow parsing AID");
+			return QDF_STATUS_E_FAILURE;
+		}
+		aid = (ptr[0] | (ptr[1] << 8)) & 0x3FFF;
+		ptr += SMD_BSS_TRANS_PARAMS_AID_LEN;
+		mlo_info("AID assigned by target AP MLD: %d", aid);
+		if (out_aid)
+			*out_aid = aid;
+	} else {
+		mlo_debug("AID not present in response");
+		if (out_aid)
+			*out_aid = 0;
+	}
+
+	if (dl_ba_present) {
+		if ((ptr - ie_buf) + 1 > ie_buf_len) {
+			mlo_err("Buffer overflow parsing DL BA TID bitmap");
+			return QDF_STATUS_E_FAILURE;
+		}
+		tid_bitmap = *ptr++;
+		mlo_debug("DL BA TID Bitmap: 0x%02x", tid_bitmap);
+		for (tid = 0; tid < MAX_BA_TIDS; tid++) {
+			if (!(tid_bitmap & BIT(tid)))
+				continue;
+			if ((ptr - ie_buf) + SMD_BSS_TRANS_PARAMS_BA_PARAM_LEN >
+			    ie_buf_len) {
+				mlo_err("Buf ovfl parsing DL BA param TID %d",
+					tid);
+				return QDF_STATUS_E_FAILURE;
+			}
+			mlo_debug("DL BA TID %d: param=0x%04x to=%u ssc=0x%04x",
+				  tid,
+				  ptr[0] | (ptr[1] << 8),
+				  ptr[2] | (ptr[3] << 8),
+				  ptr[4] | (ptr[5] << 8));
+			ptr += SMD_BSS_TRANS_PARAMS_BA_PARAM_LEN;
+		}
+	}
+
+	if (ul_ba_present) {
+		if ((ptr - ie_buf) + 1 > ie_buf_len) {
+			mlo_err("Buffer overflow parsing UL BA TID bitmap");
+			return QDF_STATUS_E_FAILURE;
+		}
+		tid_bitmap = *ptr++;
+		mlo_debug("UL BA TID Bitmap: 0x%02x", tid_bitmap);
+		for (tid = 0; tid < MAX_BA_TIDS; tid++) {
+			if (!(tid_bitmap & BIT(tid)))
+				continue;
+			if ((ptr - ie_buf) + SMD_BSS_TRANS_PARAMS_BA_PARAM_LEN >
+			    ie_buf_len) {
+				mlo_err("Buf ovfl parsing UL BA param TID %d",
+					tid);
+				return QDF_STATUS_E_FAILURE;
+			}
+			mlo_debug("UL BA TID %d: param=0x%04x to=%u ssc=0x%04x",
+				  tid,
+				  ptr[0] | (ptr[1] << 8),
+				  ptr[2] | (ptr[3] << 8),
+				  ptr[4] | (ptr[5] << 8));
+			ptr += SMD_BSS_TRANS_PARAMS_BA_PARAM_LEN;
+		}
+	}
+
+	if (scs_list_present) {
+		if ((ptr - ie_buf) + 1 > ie_buf_len) {
+			mlo_err("Buffer overflow parsing SCS List count");
+			return QDF_STATUS_E_FAILURE;
+		}
+		num_scs_ids = *ptr++;
+		mlo_debug("SCS List count: %d", num_scs_ids);
+		if ((ptr - ie_buf) + num_scs_ids > ie_buf_len) {
+			mlo_err("Buffer overflow parsing SCS IDs");
+			return QDF_STATUS_E_FAILURE;
+		}
+		for (i = 0; i < num_scs_ids && i < MLO_LINK_RECFG_MAX_SCS_IDS;
+		     i++)
+			mlo_debug("SCS ID[%d]: %d", i, *ptr++);
+		if (num_scs_ids > MLO_LINK_RECFG_MAX_SCS_IDS) {
+			mlo_warn("Skipping %d SCS IDs beyond max %d",
+				 num_scs_ids - MLO_LINK_RECFG_MAX_SCS_IDS,
+				 MLO_LINK_RECFG_MAX_SCS_IDS);
+			ptr += (num_scs_ids - MLO_LINK_RECFG_MAX_SCS_IDS);
+		}
+	}
+
+	if ((ptr - ie_buf) != (elem_len + 2))
+		mlo_warn("Consumed %ld bytes, expected %d",
+			 (long)(ptr - ie_buf), elem_len + 2);
+
+	mlo_info("SMD BSS Transition Params parsed: smd_info=0x%02x aid=%d",
+		 smd_info, aid);
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
 
 static enum wlan_status_code
 mlo_link_recfg_find_link_status(uint8_t link_id,
@@ -53,22 +267,25 @@ mlo_link_recfg_response_received(struct mlo_link_recfg_context *recfg_ctx,
 				 struct link_recfg_rx_rsp *recfg_resp_data,
 				 uint16_t event_data_len);
 
-static QDF_STATUS
+QDF_STATUS
 mlo_link_recfg_tranistion_to_next_state(
 			struct mlo_link_recfg_context *recfg_ctx);
 
-static void
-mlo_link_recfg_update_state_req_from_rsp(
-			struct mlo_link_recfg_context *recfg_ctx,
-			struct mlo_link_recfg_state_tran *tran);
+#ifdef WLAN_FEATURE_11BN_SMD
+static QDF_STATUS
+mlo_uhr_link_recfg_gen_link_assoc_rsp(
+	struct wlan_objmgr_vdev *vdev,
+	struct mlo_link_recfg_context *ctx,
+	struct wlan_mlo_link_recfg_req *link_recfg_req);
+#endif
 
-static struct wlan_mlo_dev_context *
+struct wlan_mlo_dev_context *
 mlo_link_recfg_get_mlo_ctx(struct mlo_link_recfg_context *recfg_ctx)
 {
 	return recfg_ctx->ml_dev;
 }
 
-static struct wlan_objmgr_psoc *
+struct wlan_objmgr_psoc *
 mlo_link_recfg_get_psoc(struct mlo_link_recfg_context *recfg_ctx)
 {
 	return recfg_ctx->psoc;
@@ -300,7 +517,7 @@ mlo_link_recfg_sm_deliver_event(struct wlan_mlo_dev_context *mlo_dev_ctx,
 	return status;
 }
 
-static void
+void
 mlo_link_recfg_sm_transition_to(struct mlo_link_recfg_context *recfg_ctx,
 				enum wlan_link_recfg_sm_state state)
 {
@@ -448,6 +665,29 @@ mlo_ser_link_recfg_cb(struct wlan_serialization_command *cmd,
 }
 
 #define MLO_LINK_RECFG_MAX_TIMEOUT 35000
+
+static QDF_STATUS
+mlo_copy_recfg_req(struct mlo_link_recfg_context *recfg_ctx,
+		   struct wlan_mlo_link_recfg_req *recfg_req)
+{
+	struct wlan_mlo_dev_context *mlo_dev_ctx;
+
+	if (!recfg_ctx || !recfg_req)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	mlo_dev_ctx = mlo_link_recfg_get_mlo_ctx(recfg_ctx);
+	if (!mlo_dev_ctx) {
+		mlo_err("mlo_ctx null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	mlo_dev_lock_acquire(mlo_dev_ctx);
+	qdf_mem_copy(&recfg_ctx->curr_recfg_req, recfg_req,
+		     sizeof(*recfg_req));
+	mlo_dev_lock_release(mlo_dev_ctx);
+
+	return QDF_STATUS_SUCCESS;
+}
 
 /**
  * mlo_ser_link_recfg_cmd() - The API will serialize link reconfig
@@ -807,6 +1047,14 @@ QDF_STATUS
 mlo_link_recfg_validate_request(struct wlan_objmgr_vdev *vdev,
 				struct wlan_mlo_link_recfg_req *req)
 {
+#ifdef WLAN_FEATURE_11BN_SMD
+	/* [G2] Block AP-initiated link reconfig while SMD cleanup is pending */
+	if (cm_is_vdev_smd_roam_sync_in_progress(vdev)) {
+		mlo_warn("vdev %d: reject link reconfig — SMD_ROAM_SYNC in progress",
+			 wlan_vdev_get_id(vdev));
+		return QDF_STATUS_E_BUSY;
+	}
+#endif
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -823,7 +1071,7 @@ QDF_STATUS mlo_link_recfg_request_params(struct wlan_objmgr_psoc *psoc,
 	return status;
 }
 
-static QDF_STATUS
+QDF_STATUS
 mlo_link_recfg_get_link_bitmap(struct mlo_link_recfg_context *recfg_ctx,
 			       struct wlan_mlo_link_recfg_req *recfg_req,
 			       uint32_t *add_link_set,
@@ -848,7 +1096,7 @@ mlo_link_recfg_get_link_bitmap(struct mlo_link_recfg_context *recfg_ctx,
 	}
 
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++) {
-		link_info = &mlo_dev_ctx->link_ctx->links_info[i];
+		link_info = &mlo_dev_ctx->sta_ctx->links_info[i];
 		if (qdf_is_macaddr_zero(&link_info->ap_link_addr))
 			continue;
 
@@ -936,7 +1184,7 @@ mlo_link_recfg_has_idle_vdev_for_add_link(
 			continue;
 		}
 		for (j = 0; j < WLAN_MAX_ML_BSS_LINKS; j++) {
-			link_info = &mlo_dev_ctx->link_ctx->links_info[j];
+			link_info = &mlo_dev_ctx->sta_ctx->links_info[j];
 
 			if (link_info->link_id != link_add->link_id)
 				continue;
@@ -993,7 +1241,7 @@ mlo_link_recfg_has_idle_vdev_for_add_link(
 	 */
 	if (link_add_reject && link_add_accept) {
 		for (j = 0; j < WLAN_MAX_ML_BSS_LINKS; j++) {
-			link_info = &mlo_dev_ctx->link_ctx->links_info[j];
+			link_info = &mlo_dev_ctx->sta_ctx->links_info[j];
 
 			if (link_info->vdev_id == WLAN_INVALID_VDEV_ID)
 				continue;
@@ -1058,7 +1306,7 @@ mlo_link_recfg_find_link_info_with_active_vdev(
 	uint8_t j;
 
 	for (j = 0; j < WLAN_MAX_ML_BSS_LINKS; j++) {
-		link_info = &mlo_dev_ctx->link_ctx->links_info[j];
+		link_info = &mlo_dev_ctx->sta_ctx->links_info[j];
 
 		if (link_info->link_id != link_add->link_id)
 			continue;
@@ -1196,7 +1444,7 @@ mlo_link_recfg_has_active_vdev_for_add_link(
 	 */
 	if (link_add_reject && link_add_accept) {
 		for (j = 0; j < WLAN_MAX_ML_BSS_LINKS; j++) {
-			link_info = &mlo_dev_ctx->link_ctx->links_info[j];
+			link_info = &mlo_dev_ctx->sta_ctx->links_info[j];
 
 			if (link_info->vdev_id == WLAN_INVALID_VDEV_ID)
 				continue;
@@ -1327,7 +1575,7 @@ mlo_link_recfg_is_standby_link_present_for_link_switch(
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_LINK_RECFG_ID);
 
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++) {
-		link_info = &mlo_dev_ctx->link_ctx->links_info[i];
+		link_info = &mlo_dev_ctx->sta_ctx->links_info[i];
 
 		if (qdf_is_macaddr_zero(&link_info->ap_link_addr))
 			continue;
@@ -1394,7 +1642,7 @@ mlo_link_recfg_is_link_switch_in_progress(
 	return false;
 }
 
-static void
+void
 mlo_link_recfg_update_scan_mlme(struct wlan_objmgr_vdev *vdev,
 				struct qdf_mac_addr *ap_link_addr,
 				enum scan_entry_connection_state
@@ -1775,7 +2023,7 @@ mlo_link_recfg_update_partner_info(struct mlo_link_recfg_context *recfg_ctx)
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++) {
 		if (idx >= QDF_ARRAY_SIZE(ml_partner_info->partner_link_info))
 			break;
-		link_info = &mlo_dev_ctx->link_ctx->links_info[i];
+		link_info = &mlo_dev_ctx->sta_ctx->links_info[i];
 
 		if (qdf_is_macaddr_zero(&link_info->ap_link_addr))
 			continue;
@@ -2787,7 +3035,9 @@ mlo_link_recfg_del_link_by_inact(
 				force_active_bitmap,
 				force_inactive_bitmap,
 				link_ctrl_f_dont_reschedule_workqueue |
-				link_ctrl_f_link_recfg |
+				(smd_roam_in_progress(recfg_ctx) ?
+				 link_ctrl_f_smd_link_recfg :
+				 link_ctrl_f_link_recfg) |
 				link_ctrl_f_overwrite_active_bitmap |
 				link_ctrl_f_overwrite_inactive_bitmap);
 	else
@@ -2800,7 +3050,9 @@ mlo_link_recfg_del_link_by_inact(
 				force_inactive_bitmap,
 				0,
 				link_ctrl_f_dont_reschedule_workqueue |
-				link_ctrl_f_link_recfg);
+				(smd_roam_in_progress(recfg_ctx) ?
+				 link_ctrl_f_smd_link_recfg :
+				 link_ctrl_f_link_recfg));
 
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_MLO_MGR_ID);
 
@@ -2918,7 +3170,7 @@ mlo_link_recfg_assign_self_link_addr(
 	 */
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS &&
 	     idx < recfg_req->add_link_info.num_links; i++) {
-		link_info = &mlo_dev_ctx->link_ctx->links_info[i];
+		link_info = &mlo_dev_ctx->sta_ctx->links_info[i];
 		if (allocated_bitmap & (1 << i))
 			continue;
 
@@ -2972,7 +3224,7 @@ mlo_link_recfg_assign_self_link_addr(
 		/* only checking the first one is enough */
 		if (link_add[idx].vdev_id == WLAN_INVALID_VDEV_ID)
 			break;
-		link_info = &mlo_dev_ctx->link_ctx->links_info[i];
+		link_info = &mlo_dev_ctx->sta_ctx->links_info[i];
 		if (allocated_bitmap & (1 << i))
 			continue;
 		if (link_info->vdev_id != link_add[idx].vdev_id)
@@ -3031,7 +3283,7 @@ mlo_link_recfg_assign_self_link_addr(
 	 */
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS &&
 	     idx < recfg_req->add_link_info.num_links; i++) {
-		link_info = &mlo_dev_ctx->link_ctx->links_info[i];
+		link_info = &mlo_dev_ctx->sta_ctx->links_info[i];
 		if (allocated_bitmap & (1 << i))
 			continue;
 
@@ -3098,7 +3350,7 @@ mlo_link_recfg_assign_self_link_addr(
 	 */
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS &&
 	     idx < recfg_req->add_link_info.num_links; i++) {
-		link_info = &mlo_dev_ctx->link_ctx->links_info[i];
+		link_info = &mlo_dev_ctx->sta_ctx->links_info[i];
 		if (allocated_bitmap & (1 << i))
 			continue;
 
@@ -3135,7 +3387,7 @@ mlo_link_recfg_assign_self_link_addr(
 	return status;
 }
 
-static QDF_STATUS
+QDF_STATUS
 mlo_link_recfg_set_tx_link_addr(
 			struct mlo_link_recfg_context *recfg_ctx,
 			struct wlan_mlo_link_recfg_req *recfg_req,
@@ -3172,7 +3424,7 @@ mlo_link_recfg_set_tx_link_addr(
 	}
 
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++) {
-		link_info = &mlo_dev_ctx->link_ctx->links_info[i];
+		link_info = &mlo_dev_ctx->sta_ctx->links_info[i];
 		if (qdf_is_macaddr_zero(&link_info->ap_link_addr))
 			continue;
 
@@ -3469,7 +3721,7 @@ static bool mlo_link_recfg_xmit_req_first(
 	return xmit_first;
 }
 
-static QDF_STATUS
+QDF_STATUS
 mlo_link_recfg_tranistion_to_next_state(
 			struct mlo_link_recfg_context *recfg_ctx)
 {
@@ -3577,6 +3829,13 @@ mlo_link_recfg_create_transition_list(
 		recfg_ctx->link_recfg_bm.num_frames > 1;
 	/* reset num to 0, the num should be configured for each run */
 	recfg_ctx->link_recfg_bm.num_frames = 0;
+
+	if (smd_roam_in_progress(recfg_ctx)) {
+		status = smd_create_link_recfg_transition_list(recfg_ctx,
+							       recfg_req);
+		mlo_debug("SMD create link recfg status %d", status);
+		return status;
+	}
 
 	mlo_link_recfg_get_link_bitmap(recfg_ctx,
 				       recfg_req,
@@ -3997,7 +4256,7 @@ mlo_link_recfg_create_transition_list(
 	return status;
 }
 
-static struct mlo_link_recfg_state_tran *
+struct mlo_link_recfg_state_tran *
 mlo_link_recfg_get_curr_tran_req(struct mlo_link_recfg_context *recfg_ctx)
 {
 	if (recfg_ctx->sm.curr_state_idx >= 0 &&
@@ -4033,7 +4292,7 @@ mlo_link_recfg_del_link_completed(struct mlo_link_recfg_context *recfg_ctx)
 	mlo_link_recfg_tranistion_to_next_state(recfg_ctx);
 }
 
-static void
+void
 mlo_link_recfg_update_state_req_from_rsp(
 			struct mlo_link_recfg_context *recfg_ctx,
 			struct mlo_link_recfg_state_tran *tran)
@@ -4096,13 +4355,119 @@ mlo_link_recfg_send_status(struct mlo_link_recfg_context *recfg_ctx)
 }
 
 static QDF_STATUS
+mlo_link_recfg_handle_rsp(struct mlo_link_recfg_context *recfg_ctx,
+			  struct mlo_link_recfg_state_tran *tran)
+{
+	QDF_STATUS status;
+
+	if (!recfg_ctx || !tran)
+		return QDF_STATUS_E_INVAL;
+
+	/* Handle link recfg link del.
+	 * If deleted link is standby, remove link info from mlo mgr.
+	 * For example:
+	 * L1 L2 L3, del L2, link switch to L3. remove standby L2.
+	 * or L1 L2 L3, del standby L3, then remove standby L3.
+	 */
+	mlo_link_recfg_remove_deleted_standby_in_mlo_mgr(recfg_ctx, &tran->req);
+
+	/* propagate link add status code from ap to "add link" state
+	 * request.
+	 */
+	mlo_link_recfg_update_state_req_from_rsp(recfg_ctx, tran);
+
+	status = mlo_link_recfg_update_added_link_in_mlo_mgr(
+							recfg_ctx, &tran->req);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		mlo_err("RX response failure");
+		return status;
+	}
+
+	mlo_link_recfg_update_partner_info(recfg_ctx);
+	mlo_link_recfg_store_key(recfg_ctx, &tran->req);
+	mlo_link_recfg_send_status(recfg_ctx);
+	/* handle link recfg link add rejected case */
+
+	return status;
+}
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * mlo_link_recfg_smd_gen_link_assoc_rsp() - Generate SMD link assoc responses
+ * @recfg_ctx: Link reconfiguration context
+ *
+ * Check if the received response is a UHR ST prep response (Type=0) with
+ * accepted links during SMD roaming, and if so, generate link-specific
+ * association response frames for the accepted links.
+ *
+ * Return: None
+ */
+static void
+mlo_link_recfg_smd_gen_link_assoc_rsp(struct mlo_link_recfg_context *recfg_ctx)
+{
+	struct wlan_objmgr_vdev *vdev = NULL;
+	struct wlan_objmgr_psoc *psoc;
+	QDF_STATUS status;
+	uint8_t i;
+
+	/* Get vdev for response generation */
+	psoc = mlo_link_recfg_get_psoc(recfg_ctx);
+	if (psoc) {
+		vdev = wlan_objmgr_get_vdev_by_id_from_psoc(
+				psoc, 1,
+				WLAN_MLO_MGR_ID);
+	}
+
+	/* Check if this is UHR ST prep response (Type=0) with accepted links */
+	if (vdev && recfg_ctx->curr_recfg_rsp.type == UHR_LINK_RECONFIG_TYPE_ST_PREP &&
+	    recfg_ctx->curr_recfg_req.add_link_info.num_links > 0) {
+
+		mlo_info("UHR ST prep response: dialog=%d type=%d count=%d aid=%d",
+			 recfg_ctx->curr_recfg_rsp.dialog_token,
+			 recfg_ctx->curr_recfg_rsp.type,
+			 recfg_ctx->curr_recfg_rsp.count,
+			 recfg_ctx->curr_recfg_rsp.assigned_aid);
+
+		/* Log status for each link */
+		for (i = 0; i < recfg_ctx->curr_recfg_rsp.count; i++) {
+			mlo_info("  Link %d: link_id=%d status=%d (%s)",
+				 i,
+				 recfg_ctx->curr_recfg_rsp.recfg_status_list[i].link_id,
+				 recfg_ctx->curr_recfg_rsp.recfg_status_list[i].status_code,
+				 (recfg_ctx->curr_recfg_rsp.recfg_status_list[i].status_code == STATUS_SUCCESS) ?
+				 "ACCEPTED" : "REJECTED");
+		}
+
+		mlo_info("Generating link-specific association responses for accepted links");
+
+		/* Generate link-specific association responses */
+		status = mlo_uhr_link_recfg_gen_link_assoc_rsp(vdev, recfg_ctx,
+							       &recfg_ctx->curr_recfg_req);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			mlo_err("Failed to generate link assoc responses, status=%d", status);
+			/* Continue with normal flow - not fatal for backward compatibility */
+		} else {
+			mlo_info("Link-specific association responses generated successfully");
+		}
+	}
+
+	if (vdev)
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_MLO_MGR_ID);
+}
+#else
+static void
+mlo_link_recfg_smd_gen_link_assoc_rsp(struct mlo_link_recfg_context *recfg_ctx)
+{
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
+static QDF_STATUS
 mlo_link_recfg_response_handler(struct mlo_link_recfg_context *recfg_ctx,
 				struct link_recfg_rx_rsp *recfg_resp_data,
 				uint16_t event_data_len)
 {
 	struct mlo_link_recfg_state_tran *tran;
 	QDF_STATUS status;
-
 
 	if (!recfg_ctx || !recfg_resp_data || !event_data_len)
 		return QDF_STATUS_E_INVAL;
@@ -4129,30 +4494,12 @@ mlo_link_recfg_response_handler(struct mlo_link_recfg_context *recfg_ctx,
 
 	mlo_debug("RX response success");
 
-	/* Handle link recfg link del.
-	 * If deleted link is standby, remove link info from mlo mgr.
-	 * For example:
-	 * L1 L2 L3, del L2, link switch to L3. remove standby L2.
-	 * or L1 L2 L3, del standby L3, then remove standby L3.
-	 */
-	mlo_link_recfg_remove_deleted_standby_in_mlo_mgr(recfg_ctx, &tran->req);
-
-	/* propagate link add status code from ap to "add link" state
-	 * request.
-	 */
-	mlo_link_recfg_update_state_req_from_rsp(recfg_ctx, tran);
-
-	status = mlo_link_recfg_update_added_link_in_mlo_mgr(
-							recfg_ctx, &tran->req);
-	if (QDF_IS_STATUS_ERROR(status)) {
-		mlo_err("RX response failure");
-		return status;
+	if (smd_roam_in_progress(recfg_ctx)) {
+		status = smd_st_prep_response_received(recfg_ctx, tran);
+		mlo_link_recfg_smd_gen_link_assoc_rsp(recfg_ctx);
+	} else {
+		status = mlo_link_recfg_handle_rsp(recfg_ctx, tran);
 	}
-
-	mlo_link_recfg_update_partner_info(recfg_ctx);
-	mlo_link_recfg_store_key(recfg_ctx, &tran->req);
-	mlo_link_recfg_send_status(recfg_ctx);
-	/* handle link recfg link add rejected case */
 
 	return status;
 }
@@ -4650,12 +4997,15 @@ mlo_link_recfg_no_common_link_event(void *ctx,
 		break;
 	case WLAN_LINK_RECFG_SM_EV_XMIT_STATUS:
 		/* Handle tx failure */
+		req = (struct mlo_link_recfg_state_req *)event_data;
 		tx_status = (struct link_recfg_tx_result *)event_data;
 		status = tx_status->status;
 		if (QDF_IS_STATUS_ERROR(status)) {
 			mlo_err("error to send frame status %d", status);
 			recfg_ctx->internal_reason_code =
 				link_recfg_tx_failed;
+			if (smd_roam_in_progress(recfg_ctx))
+				smd_roam_prep_fail(recfg_ctx, req);
 		}
 		break;
 	case WLAN_LINK_RECFG_SM_EV_RX_RSP:
@@ -4669,9 +5019,12 @@ mlo_link_recfg_no_common_link_event(void *ctx,
 		}
 		break;
 	case WLAN_LINK_RECFG_SM_EV_RX_RSP_TIMEOUT:
+		req = (struct mlo_link_recfg_state_req *)event_data;
 		status = QDF_STATUS_E_TIMEOUT;
 		recfg_ctx->internal_reason_code =
 			link_recfg_rsp_timeout;
+		if (smd_roam_in_progress(recfg_ctx))
+			smd_roam_prep_fail(recfg_ctx, req);
 		mlo_link_recfg_abort_link_add_no_comm(recfg_ctx);
 		break;
 	default:
@@ -4754,6 +5107,7 @@ mlo_link_recfg_state_init_event(void *ctx,
 	switch (event) {
 	case WLAN_LINK_RECFG_SM_EV_FW_IND:
 	case WLAN_LINK_RECFG_SM_EV_USER_REQ:
+	case WLAN_LINK_RECFG_SM_EV_SMD_ROAM_START:
 		/* validate request */
 
 		/* transition to start */
@@ -4797,10 +5151,10 @@ mlo_link_recfg_state_start_event(void *ctx,
 	switch (event) {
 	case WLAN_LINK_RECFG_SM_EV_FW_IND:
 	case WLAN_LINK_RECFG_SM_EV_USER_REQ:
+	case WLAN_LINK_RECFG_SM_EV_SMD_ROAM_START:
 		mlo_link_recfg_sm_transition_to(
 			ctx,
 			WLAN_LINK_RECFG_SS_START_PENDING);
-
 		status = mlo_link_recfg_sm_deliver_event_sync(
 				recfg_ctx->ml_dev, WLAN_LINK_RECFG_SM_EV_START,
 				event_data_len, event_data);
@@ -4850,11 +5204,24 @@ mlo_link_recfg_subst_start_pending_event(void *ctx,
 	switch (event) {
 	case WLAN_LINK_RECFG_SM_EV_START:
 		recfg_req = (struct wlan_mlo_link_recfg_req *)event_data;
-		status = mlo_ser_link_recfg_cmd(recfg_ctx, recfg_req);
-		if (QDF_IS_STATUS_ERROR(status)) {
-			event_handled = false;
-			/* todo: handle error if link recfg ser is failed */
-			break;
+		if (smd_roam_in_progress(recfg_ctx)) {
+			status = mlo_copy_recfg_req(recfg_ctx, recfg_req);
+			if (QDF_IS_STATUS_ERROR(status)) {
+				mlo_err("Copy for Link recfg failed");
+				event_handled = false;
+				break;
+			}
+			mlo_link_recfg_sm_deliver_event_sync(
+				recfg_ctx->ml_dev,
+				WLAN_LINK_RECFG_SM_EV_ACTIVE,
+				0, NULL);
+		} else {
+			status = mlo_ser_link_recfg_cmd(recfg_ctx, recfg_req);
+			if (QDF_IS_STATUS_ERROR(status)) {
+				event_handled = false;
+				/* todo: handle error if link recfg ser is failed */
+				break;
+			}
 		}
 		break;
 	case WLAN_LINK_RECFG_SM_EV_ACTIVE:
@@ -5043,6 +5410,73 @@ mlo_link_recfg_update_ttlm_done(struct mlo_link_recfg_context *recfg_ctx,
 	}
 }
 
+#ifdef WLAN_FEATURE_11BN_SMD
+static void
+mlo_link_recfg_state_wait_entry(void *ctx)
+{
+	mlo_link_recfg_sm_state_update(ctx, WLAN_LINK_RECFG_S_WAIT,
+				       WLAN_LINK_RECFG_SS_IDLE);
+}
+
+static bool
+mlo_link_recfg_state_wait_event(void *ctx,
+				uint16_t event,
+				uint16_t event_data_len,
+				void *event_data)
+{
+	struct mlo_link_recfg_context *recfg_ctx = ctx;
+	bool event_handled = true;
+	bool status;
+
+	switch (event) {
+	case WLAN_LINK_RECFG_SM_EV_WAIT_SMD_EXEC:
+		mlo_link_recfg_sm_transition_to(
+			ctx,
+			WLAN_LINK_RECFG_SS_WAIT_SMD_EXEC);
+		status = mlo_link_recfg_sm_deliver_event_sync(
+				recfg_ctx->ml_dev, event,
+				event_data_len, event_data);
+		break;
+	case WLAN_LINK_RECFG_SM_EV_SMD_ROAM_START:
+		/* transition to init */
+		mlo_link_recfg_sm_transition_to(ctx,
+						WLAN_LINK_RECFG_S_INIT);
+		mlo_link_recfg_sm_deliver_event_sync(
+					recfg_ctx->ml_dev, event,
+					event_data_len, event_data);
+		break;
+	case WLAN_LINK_RECFG_SM_EV_DISCONNECT_IND:
+		mlo_debug("WAIT state disconnect, aborting SMD link recfg");
+		mlo_link_recfg_sm_transition_to(ctx, WLAN_LINK_RECFG_S_ABORT);
+		mlo_link_recfg_sm_deliver_event_sync(recfg_ctx->ml_dev,
+						     WLAN_LINK_RECFG_SM_EV_COMPLETED,
+						     0, NULL);
+		break;
+	default:
+		event_handled = false;
+		break;
+	}
+
+	return event_handled;
+}
+
+static void
+mlo_link_recfg_state_wait_exit(void *ctx)
+{
+}
+#else
+static inline void mlo_link_recfg_state_wait_entry(void *ctx) {}
+
+static inline void mlo_link_recfg_state_wait_exit(void *ctx) {}
+
+static inline bool
+mlo_link_recfg_state_wait_event(void *ctx, uint16_t event,
+				uint16_t event_data_len, void *event_data)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
 /* WLAN_LINK_RECFG_S_TTLM */
 static void
 mlo_link_recfg_state_update_ttlm_entry(void *ctx)
@@ -5136,6 +5570,104 @@ mlo_link_recfg_state_del_link_exit(void *ctx)
 {
 }
 
+#ifdef WLAN_FEATURE_11BN_SMD
+static void
+mlo_link_recfg_subst_wait_smd_exec_entry(void *ctx)
+{
+	if (mlo_link_recfg_sm_get_state(ctx) != WLAN_LINK_RECFG_S_WAIT)
+		QDF_BUG(0);
+
+	mlo_link_recfg_sm_set_substate(
+			ctx, WLAN_LINK_RECFG_SS_WAIT_SMD_EXEC);
+	// TODO: Start wait for execution timer
+}
+
+static void
+mlo_link_recfg_subst_wait_smd_exec_exit(void *ctx)
+{
+}
+
+static bool
+mlo_link_recfg_subst_wait_smd_exec_event(void *ctx,
+					 uint16_t event,
+					 uint16_t event_data_len,
+					 void *event_data)
+{
+	struct mlo_link_recfg_context *recfg_ctx = ctx;
+	bool event_handled = true;
+	struct mlo_link_recfg_state_req *req;
+
+	switch (event) {
+	case WLAN_LINK_RECFG_SM_EV_WAIT_SMD_EXEC:
+		req = (struct mlo_link_recfg_state_req *)event_data;
+		if (QDF_IS_STATUS_ERROR(smd_roam_prep_complete(recfg_ctx, req))) {
+			mlo_debug("smd_roam_prep_complete failed, aborting");
+			mlo_link_recfg_sm_transition_to(ctx, WLAN_LINK_RECFG_S_ABORT);
+			mlo_link_recfg_sm_deliver_event_sync(recfg_ctx->ml_dev,
+							     WLAN_LINK_RECFG_SM_EV_COMPLETED,
+							     0, NULL);
+		}
+		break;
+	case WLAN_LINK_RECFG_SM_EV_DISCONNECT_IND:
+	case WLAN_LINK_RECFG_SM_EV_ROAM_START_IND:
+		/*
+		 * Disconnect or new roam arrived while waiting for FW ST Exec.
+		 * ST Prep is complete and WMI_ROAM_SYNCH_START_CMD was already
+		 * sent. Clear SMD state so the host does not send a stale
+		 * WMI_ROAM_SYNCH_COMPLETE if the sync event still arrives.
+		 * Then move Link Recfg SM to ABORT → COMPLETED.
+		 */
+		smd_abort_link_recfg(recfg_ctx);
+		mlo_link_recfg_sm_transition_to(recfg_ctx,
+						WLAN_LINK_RECFG_S_ABORT);
+		mlo_link_recfg_sm_deliver_event_sync(
+				recfg_ctx->ml_dev,
+				WLAN_LINK_RECFG_SM_EV_COMPLETED,
+				0, NULL);
+		break;
+	case WLAN_LINK_RECFG_SM_EV_SM_TIMEOUT:
+		mlo_debug("SMD WAIT_SMD_EXEC timeout, aborting link recfg");
+		mlo_link_recfg_sm_transition_to(ctx, WLAN_LINK_RECFG_S_ABORT);
+		mlo_link_recfg_sm_deliver_event_sync(recfg_ctx->ml_dev,
+						     WLAN_LINK_RECFG_SM_EV_COMPLETED,
+						     0, NULL);
+		break;
+	case WLAN_LINK_RECFG_SM_EV_SMD_ROAM_START:
+		/* transition to init */
+		mlo_link_recfg_sm_transition_to(ctx,
+						WLAN_LINK_RECFG_S_INIT);
+		mlo_link_recfg_sm_deliver_event_sync(
+					recfg_ctx->ml_dev, event,
+					event_data_len, event_data);
+		break;
+	default:
+		event_handled = false;
+		break;
+	}
+
+	return event_handled;
+}
+#else
+static void
+mlo_link_recfg_subst_wait_smd_exec_entry(void *ctx)
+{
+}
+
+static void
+mlo_link_recfg_subst_wait_smd_exec_exit(void *ctx)
+{
+}
+
+static bool
+mlo_link_recfg_subst_wait_smd_exec_event(void *ctx,
+					 uint16_t event,
+					 uint16_t event_data_len,
+					 void *event_data)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
 #define DEL_LINK_SET_LINK_TIMEOUT 14000
 
 /* WLAN_LINK_RECFG_SS_DEL_LINK_WAIT_SET_LINK */
@@ -5164,6 +5696,19 @@ mlo_link_recfg_subst_del_link_wait_set_link_event(void *ctx,
 
 	switch (event) {
 	case WLAN_LINK_RECFG_SM_EV_DEL_LINK:
+		/*
+		 * WAR: In SMD roaming the FW already knows which links to
+		 * deactivate (it drove the roam via repurpose TLVs) and does
+		 * not respond to WMI_MLO_LINK_SET_ACTIVE_CMDID, causing the SM
+		 * to stall until serialization timeout (~10-21 s).  Skip the
+		 * force-inactive WMI entirely and proceed directly.
+		 */
+		if (smd_roam_in_progress(recfg_ctx)) {
+			mlo_debug("SMD roam WAR: skip force-inactive WMI, proceed directly");
+			smd_link_recfg_del_link_completed(recfg_ctx);
+			break;
+		}
+
 		req = (struct mlo_link_recfg_state_req *)event_data;
 		status =
 		mlo_link_recfg_del_link_by_inact(recfg_ctx, req);
@@ -5187,7 +5732,9 @@ mlo_link_recfg_subst_del_link_wait_set_link_event(void *ctx,
 			break;
 		}
 
-		if (mlo_link_recfg_is_standby_link_present_for_link_switch(
+		if (smd_roam_in_progress(recfg_ctx)) {
+			smd_link_recfg_del_link_completed(recfg_ctx);
+		} else if (mlo_link_recfg_is_standby_link_present_for_link_switch(
 							recfg_ctx)) {
 			/* ABC -> AC: B is set inactive for delete,
 			 * link switch is expected. fw should link
@@ -5202,7 +5749,6 @@ mlo_link_recfg_subst_del_link_wait_set_link_event(void *ctx,
 			 * by set link inactive
 			 */
 			mlo_link_recfg_del_link_completed(recfg_ctx);
-
 		}
 		break;
 	case WLAN_LINK_RECFG_SM_EV_DISCONNECT_IND:
@@ -5434,6 +5980,71 @@ mlo_link_recfg_state_add_link_entry(void *ctx)
 				       WLAN_LINK_RECFG_SS_IDLE);
 }
 
+#ifdef WLAN_FEATURE_11BN_SMD
+static bool
+mlo_smd_handle_add_link_event(void *ctx,
+			      struct mlo_link_recfg_context *recfg_ctx,
+			      uint16_t event,
+			      struct mlo_link_recfg_state_req *req)
+{
+	struct wlan_mlo_link_switch_req link_sw_req = {0};
+
+	if (smd_link_recfg_has_active_vdev_for_add_link(
+					recfg_ctx, req, &link_sw_req)) {
+		/* SMD current AP links = AB , Target AP links: CD
+		 * AB(B was deleted on vdev 1 by force inactive) -> AC:
+		 * add standby C, trigger link switch from B -> C.
+		 *
+		 */
+		mlo_link_recfg_sm_transition_to(
+			ctx, WLAN_LINK_RECFG_SS_ADD_LINK_WAIT_LINK_SW);
+		mlo_link_recfg_sm_deliver_event_sync(
+			recfg_ctx->ml_dev, event,
+			sizeof(link_sw_req), &link_sw_req);
+		return true;
+	} else if (smd_link_recfg_has_idle_vdev_for_add_link(
+				recfg_ctx, req, &link_sw_req)) {
+		/* SMD current AP links = A , Target AP links: AB:
+		 * A (idle vdev 1) -> AB:
+		 * add link B on idle vdev, trigger link switch with
+		 * MLO_LINK_SWITCH_REASON_SMD_ROAM_ADD_LINK to skip disconnect.
+		 */
+		mlo_info("Idle vdev found for link addition, skipping disconnect");
+		mlo_link_recfg_sm_transition_to(
+			ctx, WLAN_LINK_RECFG_SS_ADD_LINK_WAIT_LINK_SW);
+		mlo_link_recfg_sm_deliver_event_sync(
+			recfg_ctx->ml_dev, event,
+			sizeof(link_sw_req), &link_sw_req);
+		return true;
+	} else if (smd_cleanup_curr_ap_link(recfg_ctx, req, &link_sw_req)) {
+		/* cleanup_vdev scenario: add_link_info is empty, del_link_info
+		 * carries the current AP link to bring down (multi-to-single roam).
+		 * Trigger a disconnect-only link switch.
+		 */
+		mlo_debug("SMD cleanup vdev: triggering disconnect-only link switch");
+		mlo_link_recfg_sm_transition_to(
+			ctx, WLAN_LINK_RECFG_SS_ADD_LINK_WAIT_LINK_SW);
+		mlo_link_recfg_sm_deliver_event_sync(
+			recfg_ctx->ml_dev, event,
+			sizeof(link_sw_req), &link_sw_req);
+		return true;
+	} else {
+		mlo_debug("No vdev (active or idle) available for link addition, aborting");
+		mlo_link_recfg_add_link_aborted(recfg_ctx);
+	}
+	return false;
+}
+#else
+static inline bool
+mlo_smd_handle_add_link_event(void *ctx,
+			      struct mlo_link_recfg_context *recfg_ctx,
+			      uint16_t event,
+			      struct mlo_link_recfg_state_req *req)
+{
+	return true;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
 static bool
 mlo_link_recfg_state_add_link_event(void *ctx,
 				    uint16_t event,
@@ -5486,6 +6097,11 @@ mlo_link_recfg_state_add_link_event(void *ctx,
 			}
 			mlo_link_recfg_add_link_completed(recfg_ctx);
 		}
+		break;
+	case WLAN_LINK_RECFG_SM_EV_SMD_ADD_LINK:
+		req = (struct mlo_link_recfg_state_req *)event_data;
+		event_handled = mlo_smd_handle_add_link_event(ctx, recfg_ctx,
+							      event, req);
 		break;
 	default:
 		event_handled = false;
@@ -5641,6 +6257,7 @@ mlo_link_recfg_subst_add_link_wait_link_sw_event(void *ctx,
 
 	switch (event) {
 	case WLAN_LINK_RECFG_SM_EV_ADD_LINK:
+	case WLAN_LINK_RECFG_SM_EV_SMD_ADD_LINK:
 		link_sw_req = (struct wlan_mlo_link_switch_req *)event_data;
 		status = mlo_link_recfg_host_trigger_link_switch(recfg_ctx,
 								 link_sw_req);
@@ -5797,7 +6414,10 @@ mlo_link_recfg_state_xmit_req_event(void *ctx,
 				break;
 			}
 		}
-		mlo_link_recfg_send_request_frame(recfg_ctx, req);
+		if (req->recfg_type == link_recfg_st_prep_add_link)
+			smd_uhr_link_recfg_send_request_frame(recfg_ctx, req);
+		else
+			mlo_link_recfg_send_request_frame(recfg_ctx, req);
 		break;
 	case WLAN_LINK_RECFG_SM_EV_XMIT_STATUS:
 		/* Handle tx failure		*/
@@ -5884,7 +6504,10 @@ mlo_link_recfg_state_abort_event(void *ctx,
 
 	switch (event) {
 	case WLAN_LINK_RECFG_SM_EV_COMPLETED:
-		mlo_link_recfg_complete(recfg_ctx, false);
+		if (smd_roam_in_progress(recfg_ctx))
+			smd_link_recfg_complete(recfg_ctx, false);
+		else
+			mlo_link_recfg_complete(recfg_ctx, false);
 		break;
 	default:
 		event_handled = false;
@@ -5918,7 +6541,10 @@ mlo_link_recfg_state_completed_event(void *ctx,
 
 	switch (event) {
 	case WLAN_LINK_RECFG_SM_EV_COMPLETED:
-		mlo_link_recfg_complete(recfg_ctx, true);
+		if (smd_roam_in_progress(recfg_ctx))
+			smd_link_recfg_complete(recfg_ctx, true);
+		else
+			mlo_link_recfg_complete(recfg_ctx, true);
 		break;
 	default:
 		event_handled = false;
@@ -6013,6 +6639,16 @@ static struct wlan_sm_state_info mlo_link_recfg_sm_info[] = {
 		mlo_link_recfg_state_update_ttlm_entry,
 		mlo_link_recfg_state_update_ttlm_exit,
 		mlo_link_recfg_state_update_ttlm_event,
+	},
+	{
+		(uint8_t)WLAN_LINK_RECFG_S_WAIT,
+		(uint8_t)WLAN_SM_ENGINE_STATE_NONE,
+		(uint8_t)WLAN_SM_ENGINE_STATE_NONE,
+		true,
+		"SMD_WAIT",
+		mlo_link_recfg_state_wait_entry,
+		mlo_link_recfg_state_wait_exit,
+		mlo_link_recfg_state_wait_event,
 	},
 	{
 		(uint8_t)WLAN_LINK_RECFG_S_MAX,
@@ -6135,6 +6771,16 @@ static struct wlan_sm_state_info mlo_link_recfg_sm_info[] = {
 		mlo_link_recfg_subst_add_link_abort_wait_link_sw_event,
 	},
 	{
+		(uint8_t)WLAN_LINK_RECFG_SS_WAIT_SMD_EXEC,
+		(uint8_t)WLAN_LINK_RECFG_S_WAIT,
+		(uint8_t)WLAN_SM_ENGINE_STATE_NONE,
+		false,
+		"WAIT_SMD_EXEC",
+		mlo_link_recfg_subst_wait_smd_exec_entry,
+		mlo_link_recfg_subst_wait_smd_exec_exit,
+		mlo_link_recfg_subst_wait_smd_exec_event,
+	},
+	{
 		(uint8_t)WLAN_LINK_RECFG_SS_MAX,
 		(uint8_t)WLAN_SM_ENGINE_STATE_NONE,
 		(uint8_t)WLAN_SM_ENGINE_STATE_NONE,
@@ -6166,7 +6812,10 @@ static const char *mlo_link_recfg_sm_event_names[] = {
 	"EV_SER_TIMEOUT",
 	"EV_SM_TIMEOUT",
 	"EV_RX_RSP_TIMEOUT",
-	"EV_UPDATE_TTLM"
+	"EV_UPDATE_TTLM",
+	"EV_SMD_ROAM_START",
+	"EV_WAIT_SMD_EXEC",
+	"EV_SMD_ADD_LINK"
 };
 
 static QDF_STATUS mlo_link_recfg_sm_create(struct mlo_link_recfg_context *ctx)
@@ -6515,6 +7164,11 @@ mlo_link_recfg_parse_action_rsp(struct mlo_link_recfg_context *ctx,
 	link_recfg_rsp->count = *(link_recfg_action_frm + sizeof(uint8_t));
 	mlo_debug("Link Recfg rsp count %d ",
 		  link_recfg_rsp->count);
+	if (link_recfg_rsp->count > WLAN_MAX_ML_RECFG_LINK_COUNT) {
+		mlo_err("Recfg rsp count %d exceeds max %d",
+			link_recfg_rsp->count, WLAN_MAX_ML_RECFG_LINK_COUNT);
+		return QDF_STATUS_E_INVAL;
+	}
 
 	link_recfg_action_frm += sizeof(uint8_t) + sizeof(uint8_t);
 	for (i = 0; i < link_recfg_rsp->count; i++) {
@@ -6700,6 +7354,72 @@ mlo_link_recfg_rx_rsp(struct wlan_objmgr_vdev *vdev,
 	return status;
 }
 
+#ifdef WLAN_FEATURE_11BN_SMD
+QDF_STATUS
+mlo_uhr_link_recfg_rx_rsp(struct wlan_objmgr_vdev *vdev,
+		      enum wlan_link_recfg_sm_evt event,
+		      uint8_t *rx_pkt_info)
+{
+	struct mlo_link_recfg_context *ctx;
+	struct wlan_action_frame_args *action_frm;
+	struct link_recfg_rx_rsp rx_rsp = {0};
+	void *event_data = WMA_GET_RX_MPDU_DATA(rx_pkt_info);
+	uint32_t frame_len = WMA_GET_RX_PAYLOAD_LEN(rx_pkt_info);
+	QDF_STATUS status;
+	uint16_t ie_offset = 0;
+
+	if (!vdev || !vdev->mlo_dev_ctx)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	if (!vdev->mlo_dev_ctx->link_recfg_ctx)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	if (!event_data || !frame_len) {
+		mlo_err("event data or frame_len is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!mlo_is_link_recfg_in_progress(vdev)) {
+		mlo_err("UHR Link Recfg response received in invalid state, drop it");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	action_frm = (struct wlan_action_frame_args *)event_data;
+	ctx = vdev->mlo_dev_ctx->link_recfg_ctx;
+	/* Parse UHR ST Preparation Response */
+	status = mlo_uhr_link_recfg_parse_st_prep_rsp(ctx,
+						      &ctx->curr_recfg_rsp,
+						      rx_pkt_info,
+						      event_data,
+						      &ie_offset);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		mlo_err("UHR Link Recfg Response Parsing failed");
+	else
+		mlo_link_recfg_gen_link_assoc_rsp(vdev, ctx,
+						  &ctx->curr_recfg_req,
+						  rx_pkt_info,
+						  action_frm,
+						  &ie_offset);
+
+	rx_rsp.status = status;
+	status = mlo_link_recfg_sm_deliver_event(vdev->mlo_dev_ctx, event,
+						 sizeof(struct link_recfg_rx_rsp),
+						 &rx_rsp);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		mlo_err("Posting UHR Link Recfg Response event failed");
+
+	/* In case of common link case, no-op in below API.
+	 * In no-common link case, it will continue link assoc rsp process
+	 * and peer assoc for the pending vdev.
+	 */
+	mlo_link_recfg_link_add_join_continue(vdev, status);
+
+	return status;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
 static void
 mlo_link_recfg_zero_and_free_memory(uint8_t *ptr, uint32_t len)
 {
@@ -6745,6 +7465,9 @@ mlo_link_recfg_ctx_free_ies(struct mlo_link_recfg_context *ctx)
 					    ctx->curr_recfg_rsp.mlo_ie.len);
 	ctx->curr_recfg_rsp.mlo_ie.len = 0;
 	ctx->curr_recfg_rsp.mlo_ie.ptr = NULL;
+
+	smd_link_recfg_free_bss_trans_params_ie(&ctx->curr_recfg_rsp);
+	smd_link_recfg_free_perptk_ies(&ctx->curr_recfg_rsp);
 
 	ctx->curr_recfg_rsp.count = 0;
 }
@@ -7060,3 +7783,734 @@ mlo_mgr_link_recfg_req_cmd_handler(
 	return QDF_STATUS_SUCCESS;
 }
 #endif
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * mlo_uhr_link_recfg_parse_st_prep_rsp() - Parse UHR Link Reconfig ST prep response
+ * @ctx: Link reconfiguration context
+ * @link_recfg_rsp: Response structure to populate
+ * @rx_pkt_info: RX packet information
+ * @action_frm: Action frame pointer
+ * @ie_offset: IE offset output
+ *
+ * Parse UHR Link Reconfiguration Response frame with Type=0 (ST preparation)
+ * received from the target AP MLD during SMD roaming.
+ *
+ * Frame Format (UHR Link Reconfiguration Response frame Action field format):
+ *
+ * Order | Field Name                              | Size      | Notes
+ * ------+-----------------------------------------+-----------+---------------------------
+ *   1   | Category                                | 1 byte    | Protected UHR (43)
+ *   2   | Protected UHR Action                    | 1 byte    | UHR Link Reconfig Rsp
+ *   3   | Dialog Token                            | 1 byte    | Matches request
+ *   4   | Type                                    | 1 byte    | 0=ST prep, 1=ST exec
+ *   5   | Status Code                             | 2 bytes   | Overall status (#5998)
+ *   6   | Count                                   | 1 byte    | Number of status entries
+ *   7   | Reconfiguration Status List             | variable  | 3*Count bytes
+ *   8   | Key Delivery element                    | variable  | Optional (#6363)
+ *   9   | OCI element                             | variable  | Optional (9.4.2.235)
+ *  10   | Basic Multi-Link element                | variable  | Optional (9.4.2.322.2)
+ *  11   | SMD BSS Transition Parameters element   | variable  | Optional (9.4.2.359)
+ *  12   | MSCS Descriptor element                 | variable  | Optional (9.4.2.242)
+ *  13   | Diffie-Hellman Parameter element        | variable  | Optional (#7195, #6372)
+ *  14   | Nonce element                           | variable  | Optional (9.4.2.188)
+ *  15   | MIC element                             | variable  | Optional (#10409)
+ *
+ * Reconfiguration Status List format (per entry):
+ * +----------+-------------+
+ * | Link ID  | Status Code |
+ * | (1 byte) | (2 bytes)   |
+ * +----------+-------------+
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+QDF_STATUS
+mlo_uhr_link_recfg_parse_st_prep_rsp(
+	struct mlo_link_recfg_context *ctx,
+	struct wlan_mlo_link_recfg_rsp *link_recfg_rsp,
+	uint8_t *rx_pkt_info,
+	struct wlan_action_frame *action_frm,
+	uint16_t *ie_offset)
+{
+	uint8_t *link_recfg_action_frm = NULL, *frame = NULL;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	QDF_STATUS link_status;
+	uint16_t ie_len_parsed;
+	uint8_t i, type_field;
+	struct element_info oci_ie = {0};
+	struct element_info smd_bss_trans_params = {0};
+	uint8_t *mlieseq;
+	uint32_t total_frame_len = WMA_GET_RX_MPDU_LEN(rx_pkt_info);
+	uint32_t frame_len = WMA_GET_RX_PAYLOAD_LEN(rx_pkt_info);
+	qdf_size_t mlieseqlen;
+	struct wlan_mlo_link_recfg_req *link_recfg_req;
+
+	if (!ctx || !link_recfg_rsp || !action_frm || !frame_len ||
+	    !total_frame_len) {
+		mlo_err("Invalid parameters: ctx=%pK rsp=%pK action_frm=%pK frame_len=%u total_len=%u",
+			ctx, link_recfg_rsp, action_frm, frame_len,
+			total_frame_len);
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	link_recfg_req = &ctx->curr_recfg_req;
+
+	ie_len_parsed = sizeof(*action_frm) + sizeof(uint8_t) +
+			sizeof(uint8_t) + sizeof(uint16_t) + sizeof(uint8_t);
+
+	mlo_debug("UHR Link Recfg ST Prep rsp frame len %d", frame_len);
+	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_MLO, QDF_TRACE_LEVEL_DEBUG,
+			   WMA_GET_RX_MAC_HEADER(rx_pkt_info), total_frame_len);
+
+	if (frame_len < ie_len_parsed) {
+		mlo_err("Action frame length %d too short (min %d)",
+			frame_len, ie_len_parsed);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	frame = (uint8_t *)action_frm;
+	link_recfg_action_frm = (uint8_t *)action_frm + sizeof(*action_frm);
+
+	/* Extract Dialog Token */
+	link_recfg_rsp->dialog_token = *link_recfg_action_frm;
+	mlo_debug("Dialog token %d", link_recfg_rsp->dialog_token);
+	link_recfg_action_frm++;
+
+	/* Extract Type field — must be 0 (ST prep) */
+	type_field = *link_recfg_action_frm;
+	link_recfg_rsp->type = type_field;
+	mlo_debug("Type field %d (0=ST prep, 1=ST exec)", type_field);
+	if (type_field != UHR_LINK_RECONFIG_TYPE_ST_PREP) {
+		mlo_err("Unexpected type field %d, expected ST prep (0)",
+			type_field);
+		return QDF_STATUS_E_FAILURE;
+	}
+	link_recfg_action_frm++;
+
+	/* Extract Status Code */
+	link_recfg_rsp->status_code =
+		(enum wlan_status_code)qdf_le16_to_cpu(*(uint16_t *)link_recfg_action_frm);
+	mlo_debug("Overall Status Code %d", link_recfg_rsp->status_code);
+	link_recfg_action_frm += 2;
+
+	/* Extract Count */
+	link_recfg_rsp->count = *link_recfg_action_frm;
+	mlo_debug("Count %d", link_recfg_rsp->count);
+	if (link_recfg_rsp->count > WLAN_MAX_ML_BSS_LINKS) {
+		mlo_err("Count %d exceeds max %d",
+			link_recfg_rsp->count, WLAN_MAX_ML_BSS_LINKS);
+		return QDF_STATUS_E_FAILURE;
+	}
+	link_recfg_action_frm++;
+
+	/* Verify buffer has complete status list */
+	if ((link_recfg_action_frm - frame) +
+	    (link_recfg_rsp->count * 3) > frame_len) {
+		mlo_err("Buffer overflow parsing status list");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	for (i = 0; i < link_recfg_rsp->count; i++) {
+		link_recfg_rsp->recfg_status_list[i].link_id =
+			*link_recfg_action_frm;
+		link_recfg_rsp->recfg_status_list[i].status_code =
+			qdf_le16_to_cpu(*(uint16_t *)(link_recfg_action_frm + 1));
+		mlo_info("Link %d: link_id=%d status_code=%d (%s)",
+			 i,
+			 link_recfg_rsp->recfg_status_list[i].link_id,
+			 link_recfg_rsp->recfg_status_list[i].status_code,
+			 (link_recfg_rsp->recfg_status_list[i].status_code ==
+			  STATUS_SUCCESS) ? "ACCEPTED" : "REJECTED");
+		link_recfg_action_frm += 3;
+	}
+
+	mlo_link_recfg_update_result(ctx, link_recfg_rsp);
+
+	link_status = mlo_link_recfg_if_add_link_accepted(link_recfg_req);
+	if (QDF_IS_STATUS_SUCCESS(link_status) &&
+	    link_recfg_req->add_link_info.num_links) {
+		mlo_info("At least one link accepted, parsing IEs");
+
+		/*
+		 * Key Delivery element (EID=255 ExtID=7) MUST NOT be present
+		 * in a Type=0 (ST prep) response — only ST exec carries it.
+		 */
+		if ((link_recfg_action_frm - frame) + MIN_IE_LEN + 1 <=
+		    frame_len &&
+		    *link_recfg_action_frm == WLAN_ELEMID_EXTN_ELEM &&
+		    *(link_recfg_action_frm + 2) ==
+		    WLAN_EXTN_ELEMID_KEY_DELIVERY) {
+			mlo_err("Key Delivery IE unexpectedly present in ST prep");
+			status = QDF_STATUS_E_FAILURE;
+			goto end;
+		}
+
+		/* Parse OCI IE (optional) */
+		if ((link_recfg_action_frm - frame) + MIN_IE_LEN + 1 <=
+		    frame_len &&
+		    *link_recfg_action_frm == WLAN_ELEMID_EXTN_ELEM &&
+		    *(link_recfg_action_frm + 2) == WLAN_EXTN_ELEMID_OCI) {
+			oci_ie.len = *(link_recfg_action_frm + 1);
+			mlo_debug("OCI IE len %d", oci_ie.len);
+			if ((link_recfg_action_frm - frame) + 2 +
+			    oci_ie.len > frame_len) {
+				mlo_err("Buffer overflow parsing OCI IE");
+				status = QDF_STATUS_E_FAILURE;
+				goto end;
+			}
+			oci_ie.ptr = link_recfg_action_frm + MIN_IE_LEN + 1;
+			if (link_recfg_rsp->oci_ie.ptr) {
+				qdf_mem_free(link_recfg_rsp->oci_ie.ptr);
+				link_recfg_rsp->oci_ie.ptr = NULL;
+				link_recfg_rsp->oci_ie.len = 0;
+			}
+			link_recfg_rsp->oci_ie.ptr =
+				qdf_mem_malloc(oci_ie.len);
+			if (!link_recfg_rsp->oci_ie.ptr) {
+				mlo_err("Malloc failed for OCI IE");
+				status = QDF_STATUS_E_NOMEM;
+				goto end;
+			}
+			link_recfg_rsp->oci_ie.len = oci_ie.len - 1;
+			qdf_mem_copy(link_recfg_rsp->oci_ie.ptr, oci_ie.ptr,
+				     link_recfg_rsp->oci_ie.len);
+			oci_ie.len += MIN_IE_LEN;
+			link_recfg_action_frm += oci_ie.len;
+		}
+
+		/* Parse Basic ML IE */
+		status = util_find_mlie(link_recfg_action_frm,
+					(frame_len - (uint16_t)(link_recfg_action_frm - frame)),
+					&mlieseq, &mlieseqlen);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			mlo_err("ML IE parsing failed %d", status);
+			goto end;
+		}
+
+		if (!mlieseq) {
+			*ie_offset = 0;
+			mlo_err("ML IE not found, ie_offset %d", *ie_offset);
+		} else {
+			*ie_offset = (uint16_t)(link_recfg_action_frm - frame);
+			mlo_debug("ML IE found len=%zu, ie_offset=%d",
+				  mlieseqlen, *ie_offset);
+			if (mlieseqlen > 0) {
+				link_recfg_rsp->mlo_ie.len = mlieseqlen;
+				if (link_recfg_rsp->mlo_ie.ptr) {
+					qdf_mem_free(link_recfg_rsp->mlo_ie.ptr);
+					link_recfg_rsp->mlo_ie.ptr = NULL;
+				}
+				link_recfg_rsp->mlo_ie.ptr =
+					qdf_mem_malloc(mlieseqlen);
+				if (!link_recfg_rsp->mlo_ie.ptr) {
+					mlo_err("Malloc failed for ML IE");
+					status = QDF_STATUS_E_NOMEM;
+					goto end;
+				}
+				qdf_mem_copy(link_recfg_rsp->mlo_ie.ptr,
+					     mlieseq, mlieseqlen);
+				mlo_debug("ML IE stored, len %d",
+					  link_recfg_rsp->mlo_ie.len);
+			}
+			link_recfg_action_frm += mlieseqlen;
+
+			/* Parse SMD BSS Transition Parameters element */
+			status = parse_smd_bss_transition_params(
+				link_recfg_action_frm,
+				(frame_len - (uint16_t)(link_recfg_action_frm - frame)),
+				&smd_bss_trans_params,
+				&link_recfg_rsp->assigned_aid);
+			if (QDF_IS_STATUS_SUCCESS(status) &&
+			    smd_bss_trans_params.len > 0) {
+				mlo_info("SMD BSS Transition Params found, len %d AID %d",
+					 smd_bss_trans_params.len,
+					 link_recfg_rsp->assigned_aid);
+				link_recfg_rsp->smd_bss_trans_params.ptr =
+					qdf_mem_malloc(smd_bss_trans_params.len);
+				if (!link_recfg_rsp->smd_bss_trans_params.ptr) {
+					mlo_err("Malloc failed for SMD BSS Trans Params");
+					status = QDF_STATUS_E_NOMEM;
+					goto end;
+				}
+				qdf_mem_copy(link_recfg_rsp->smd_bss_trans_params.ptr,
+					     smd_bss_trans_params.ptr,
+					     smd_bss_trans_params.len);
+				link_recfg_rsp->smd_bss_trans_params.len =
+					smd_bss_trans_params.len;
+			} else if (QDF_IS_STATUS_ERROR(status)) {
+				mlo_warn("SMD BSS Transition Params not present");
+				status = QDF_STATUS_SUCCESS;
+			}
+		} /* end if (mlieseq) */
+	} else {
+		mlo_info("No links accepted or all links rejected");
+	}
+
+	if (frame_len > 0) {
+		if (ctx->rsp_frame.ptr) {
+			qdf_mem_free(ctx->rsp_frame.ptr);
+			ctx->rsp_frame.ptr = NULL;
+			ctx->rsp_frame.len = 0;
+		}
+		if (ctx->rsp_rx_frame.ptr) {
+			qdf_mem_free(ctx->rsp_rx_frame.ptr);
+			ctx->rsp_rx_frame.ptr = NULL;
+			ctx->rsp_rx_frame.len = 0;
+		}
+		ctx->rsp_frame.ptr = qdf_mem_malloc(frame_len);
+		if (!ctx->rsp_frame.ptr) {
+			mlo_err("rsp frame malloc failed");
+			status = QDF_STATUS_E_NOMEM;
+			goto end;
+		}
+		ctx->rsp_rx_frame.ptr = qdf_mem_malloc(total_frame_len);
+		if (!ctx->rsp_rx_frame.ptr) {
+			qdf_mem_free(ctx->rsp_frame.ptr);
+			ctx->rsp_frame.ptr = NULL;
+			mlo_err("rsp rx frame malloc failed");
+			status = QDF_STATUS_E_NOMEM;
+			goto end;
+		}
+		qdf_mem_copy(ctx->rsp_frame.ptr, frame, frame_len);
+		ctx->rsp_frame.len = frame_len;
+		qdf_mem_copy(ctx->rsp_rx_frame.ptr,
+			     WMA_GET_RX_MAC_HEADER(rx_pkt_info),
+			     total_frame_len);
+		ctx->rsp_rx_frame.len = total_frame_len;
+		mlo_debug("UHR Link Reconfig ST Prep rsp stored");
+		QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_MLO, QDF_TRACE_LEVEL_DEBUG,
+				   frame, frame_len);
+	}
+
+	mlo_info("UHR ST Prep rsp parsed: dialog=%d type=%d count=%d aid=%d",
+		 link_recfg_rsp->dialog_token, link_recfg_rsp->type,
+		 link_recfg_rsp->count, link_recfg_rsp->assigned_aid);
+
+end:
+	if (QDF_IS_STATUS_ERROR(status)) {
+		mlo_err("ST prep rsp parsing failed, cleaning up");
+		smd_link_recfg_cleanup_rsp(ctx, link_recfg_rsp);
+	}
+	return status;
+}
+
+/**
+ * extract_target_ap_capabilities() - Extract target AP capabilities from scan cache
+ * @mlo_ie: Pointer to ML IE data (not used in this implementation)
+ * @mlo_ie_len: Length of ML IE (not used in this implementation)
+ * @target_caps: Output structure to store extracted capabilities
+ * @ctx: Link reconfiguration context (to access scan cache)
+ *
+ * This function extracts capabilities from the target AP's beacon/probe response
+ * stored in the scan cache, rather than from per-STA profiles in ML IE.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+QDF_STATUS
+extract_target_ap_capabilities(uint8_t *mlo_ie,
+                               qdf_size_t mlo_ie_len,
+                               struct smd_target_ap_caps *target_caps,
+                               struct mlo_link_recfg_context *ctx)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_objmgr_pdev *pdev;
+	struct wlan_mlo_link_recfg_req *recfg_req;
+	struct wlan_mlo_link_recfg_info *add_link_info;
+	struct scan_cache_entry *scan_entry;
+	uint8_t i;
+	const uint8_t *ie_ptr;
+	uint8_t ie_len;
+
+	/* Validate inputs */
+	if (!target_caps || !ctx) {
+		mlo_err("Invalid parameters: caps=%pK ctx=%pK", target_caps, ctx);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc = mlo_link_recfg_get_psoc(ctx);
+	if (!psoc) {
+		mlo_err("psoc is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	pdev = wlan_objmgr_get_pdev_by_id(psoc, 0, WLAN_LINK_RECFG_ID);
+	if (!pdev) {
+		mlo_err("pdev is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* Initialize output structure */
+	qdf_mem_zero(target_caps, sizeof(*target_caps));
+
+	recfg_req = &ctx->curr_recfg_req;
+	add_link_info = &recfg_req->add_link_info;
+
+	if (!add_link_info->num_links) {
+		mlo_debug("No links to add");
+		wlan_objmgr_pdev_release_ref(pdev, WLAN_LINK_RECFG_ID);
+		return QDF_STATUS_SUCCESS;
+	}
+
+	target_caps->num_links = add_link_info->num_links;
+
+	mlo_info("Extracting capabilities for %d links from scan cache",
+		 target_caps->num_links);
+
+	/* Extract capabilities for each link from scan cache */
+	for (i = 0; i < add_link_info->num_links && i < WLAN_MAX_ML_BSS_LINKS; i++) {
+		struct smd_target_ap_link_caps *link_cap = &target_caps->link_caps[i];
+		struct qdf_mac_addr *ap_link_addr = &add_link_info->link[i].ap_link_addr;
+		uint8_t *frame_body;
+		qdf_size_t frame_len;
+
+		/* Store link ID */
+		link_cap->link_id = add_link_info->link[i].link_id;
+
+		/* Get scan entry for this link */
+		scan_entry = wlan_scan_get_entry_by_bssid(pdev, ap_link_addr);
+		if (!scan_entry) {
+			mlo_err("Scan entry not found for link %d " QDF_MAC_ADDR_FMT,
+				link_cap->link_id, QDF_MAC_ADDR_REF(ap_link_addr->bytes));
+			/* pdev ref held until after the loop; safe to continue */
+			continue;
+		}
+
+		/* Get frame body (IEs start after beacon header) */
+		frame_body = util_scan_entry_ie_data(scan_entry);
+		frame_len = util_scan_entry_ie_len(scan_entry);
+
+		if (!frame_body || !frame_len) {
+			mlo_err("No IE data in scan entry for link %d", link_cap->link_id);
+			util_scan_free_cache_entry(scan_entry);
+			/* pdev ref held until after the loop; safe to continue */
+			continue;
+		}
+
+		/* Extract Capability Info from fixed fields (before IEs) */
+		link_cap->capability_info = scan_entry->cap_info.value;
+		link_cap->capability_info_present = true;
+
+		/* Extract Supported Rates IE (Element ID 1) */
+		ie_ptr = wlan_get_ie_ptr_from_eid(WLAN_ELEMID_RATES, frame_body, frame_len);
+		if (ie_ptr) {
+			ie_len = ie_ptr[1];
+			link_cap->supported_rates.ptr = qdf_mem_malloc(ie_len);
+			if (!link_cap->supported_rates.ptr) {
+				util_scan_free_cache_entry(scan_entry);
+				goto err_release_pdev;
+			}
+			qdf_mem_copy(link_cap->supported_rates.ptr, ie_ptr + 2, ie_len);
+			link_cap->supported_rates.len = ie_len;
+		}
+
+		/* Extract Extended Supported Rates IE (Element ID 50) */
+		ie_ptr = wlan_get_ie_ptr_from_eid(WLAN_ELEMID_XRATES, frame_body, frame_len);
+		if (ie_ptr) {
+			ie_len = ie_ptr[1];
+			link_cap->ext_supported_rates.ptr = qdf_mem_malloc(ie_len);
+			if (!link_cap->ext_supported_rates.ptr) {
+				util_scan_free_cache_entry(scan_entry);
+				goto err_release_pdev;
+			}
+			qdf_mem_copy(link_cap->ext_supported_rates.ptr, ie_ptr + 2, ie_len);
+			link_cap->ext_supported_rates.len = ie_len;
+		}
+
+		/* Extract HT Capabilities IE (Element ID 45) */
+		ie_ptr = wlan_get_ie_ptr_from_eid(WLAN_ELEMID_HTCAP_ANA, frame_body, frame_len);
+		if (ie_ptr) {
+			ie_len = ie_ptr[1];
+			link_cap->ht_cap.ptr = qdf_mem_malloc(ie_len);
+			if (!link_cap->ht_cap.ptr) {
+				util_scan_free_cache_entry(scan_entry);
+				goto err_release_pdev;
+			}
+			qdf_mem_copy(link_cap->ht_cap.ptr, ie_ptr + 2, ie_len);
+			link_cap->ht_cap.len = ie_len;
+			link_cap->ht_cap_present = true;
+		}
+
+		/* Extract VHT Capabilities IE (Element ID 191) */
+		ie_ptr = wlan_get_ie_ptr_from_eid(WLAN_ELEMID_VHTCAP, frame_body, frame_len);
+		if (ie_ptr) {
+			ie_len = ie_ptr[1];
+			link_cap->vht_cap.ptr = qdf_mem_malloc(ie_len);
+			if (!link_cap->vht_cap.ptr) {
+				util_scan_free_cache_entry(scan_entry);
+				goto err_release_pdev;
+			}
+			qdf_mem_copy(link_cap->vht_cap.ptr, ie_ptr + 2, ie_len);
+			link_cap->vht_cap.len = ie_len;
+			link_cap->vht_cap_present = true;
+		}
+
+		/* Extract HE Capabilities IE (Extension Element ID 35) */
+		ie_ptr = wlan_get_ext_ie_ptr_from_ext_id((uint8_t[]){WLAN_EXTN_ELEMID_HECAP}, 1,
+							 frame_body, frame_len);
+		if (ie_ptr) {
+			ie_len = ie_ptr[1] - 1; /* Subtract extension ID byte */
+			link_cap->he_cap.ptr = qdf_mem_malloc(ie_len);
+			if (!link_cap->he_cap.ptr) {
+				util_scan_free_cache_entry(scan_entry);
+				goto err_release_pdev;
+			}
+			qdf_mem_copy(link_cap->he_cap.ptr, ie_ptr + 3, ie_len);
+			link_cap->he_cap.len = ie_len;
+			link_cap->he_cap_present = true;
+		}
+
+		/* Extract EHT Capabilities IE (Extension Element ID 106) */
+		ie_ptr = wlan_get_ext_ie_ptr_from_ext_id((uint8_t[]){WLAN_EXTN_ELEMID_EHTCAP}, 1,
+							 frame_body, frame_len);
+		if (ie_ptr) {
+			ie_len = ie_ptr[1] - 1; /* Subtract extension ID byte */
+			link_cap->eht_cap.ptr = qdf_mem_malloc(ie_len);
+			if (!link_cap->eht_cap.ptr) {
+				util_scan_free_cache_entry(scan_entry);
+				goto err_release_pdev;
+			}
+			qdf_mem_copy(link_cap->eht_cap.ptr, ie_ptr + 3, ie_len);
+			link_cap->eht_cap.len = ie_len;
+			link_cap->eht_cap_present = true;
+		}
+
+		/* Extract UHR Capabilities IE (Extension Element ID 152) */
+		ie_ptr = wlan_get_ext_ie_ptr_from_ext_id((uint8_t[]){WLAN_EXTN_ELEMID_UHRCAP}, 1,
+							 frame_body, frame_len);
+		if (ie_ptr && ie_ptr[1] >= 1) {
+			ie_len = ie_ptr[1] - 1; /* Subtract extension ID byte */
+			link_cap->uhr_cap.ptr = qdf_mem_malloc(ie_len);
+			if (!link_cap->uhr_cap.ptr) {
+				util_scan_free_cache_entry(scan_entry);
+				goto err_release_pdev;
+			}
+			qdf_mem_copy(link_cap->uhr_cap.ptr, ie_ptr + 3, ie_len);
+			link_cap->uhr_cap.len = ie_len;
+			link_cap->uhr_cap_present = true;
+		}
+
+		/* Extract Extended Capabilities IE (Element ID 127) */
+		ie_ptr = wlan_get_ie_ptr_from_eid(WLAN_ELEMID_XCAPS, frame_body, frame_len);
+		if (ie_ptr) {
+			ie_len = ie_ptr[1];
+			link_cap->ext_cap.ptr = qdf_mem_malloc(ie_len);
+			if (!link_cap->ext_cap.ptr) {
+				util_scan_free_cache_entry(scan_entry);
+				goto err_release_pdev;
+			}
+			qdf_mem_copy(link_cap->ext_cap.ptr, ie_ptr + 2, ie_len);
+			link_cap->ext_cap.len = ie_len;
+			link_cap->ext_cap_present = true;
+		}
+
+		util_scan_free_cache_entry(scan_entry);
+
+		mlo_info("Extracted capabilities for link_id=%d: cap=0x%x rates=%d/%d ht=%d vht=%d he=%d eht=%d uhr=%d ext=%d",
+			link_cap->link_id,
+			link_cap->capability_info,
+			link_cap->supported_rates.len,
+			link_cap->ext_supported_rates.len,
+			link_cap->ht_cap_present,
+			link_cap->vht_cap_present,
+			link_cap->he_cap_present,
+			link_cap->eht_cap_present,
+			link_cap->uhr_cap_present,
+			link_cap->ext_cap_present);
+	}
+
+	wlan_objmgr_pdev_release_ref(pdev, WLAN_LINK_RECFG_ID);
+
+	mlo_info("Successfully extracted capabilities for %d links from scan cache",
+		 target_caps->num_links);
+
+	return QDF_STATUS_SUCCESS;
+
+err_release_pdev:
+	mlo_err("Memory allocation failed; cleaning up partial capabilities");
+	wlan_mlo_cleanup_smd_target_ap_caps(target_caps);
+	wlan_objmgr_pdev_release_ref(pdev, WLAN_LINK_RECFG_ID);
+	return QDF_STATUS_E_NOMEM;
+}
+
+/**
+ * mlo_uhr_link_recfg_gen_link_assoc_rsp() - Generate link assoc responses
+ * @vdev: VDEV object
+ * @ctx: Link reconfiguration context
+ * @link_recfg_req: Link reconfiguration request
+ *
+ * Generate link-specific association response frames for links accepted
+ * by the target AP MLD during UHR ST preparation phase.
+ *
+ * This function:
+ * 1. Extracts target AP capabilities from Basic ML IE
+ * 2. For each accepted link:
+ *    - Finds corresponding capability info
+ *    - Generates complete association response frame
+ *    - Caches response for firmware use
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+mlo_uhr_link_recfg_gen_link_assoc_rsp(
+	struct wlan_objmgr_vdev *vdev,
+	struct mlo_link_recfg_context *ctx,
+	struct wlan_mlo_link_recfg_req *link_recfg_req)
+{
+	struct wlan_mlo_link_recfg_rsp *rsp;
+	struct wlan_mlo_link_recfg_info *add_link_info;
+	struct smd_target_ap_caps *target_caps;
+	QDF_STATUS status;
+	uint8_t i, j;
+	uint16_t assigned_aid;
+	uint8_t num_responses_generated = 0;
+	uint8_t *assoc_rsp_buf;
+
+	/* Validate input parameters */
+	if (!vdev || !ctx || !link_recfg_req) {
+		mlo_err("Invalid parameters: vdev=%pK ctx=%pK req=%pK",
+			vdev, ctx, link_recfg_req);
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	rsp = &ctx->curr_recfg_rsp;
+	add_link_info = &link_recfg_req->add_link_info;
+
+	/* Verify we have links to add */
+	if (!add_link_info->num_links) {
+		mlo_debug("No links to add");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	/* Get AID assigned by target AP MLD */
+	assigned_aid = rsp->assigned_aid;
+	if (assigned_aid == 0) {
+		mlo_err("No AID assigned by target AP MLD");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	mlo_info("Generating link assoc responses for %d links, AID %d",
+		 add_link_info->num_links, assigned_aid);
+
+	if (!rsp->mlo_ie.ptr || !rsp->mlo_ie.len) {
+		mlo_err("ML IE not present in response");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	target_caps = qdf_mem_malloc(sizeof(*target_caps));
+	if (!target_caps)
+		return QDF_STATUS_E_NOMEM;
+
+	status = extract_target_ap_capabilities(rsp->mlo_ie.ptr,
+						rsp->mlo_ie.len,
+						target_caps, ctx);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		mlo_err("Failed to extract target AP capabilities, status=%d",
+			status);
+		qdf_mem_free(target_caps);
+		return status;
+	}
+
+	mlo_info("Extracted capabilities for %d links from target AP",
+		 target_caps->num_links);
+
+	assoc_rsp_buf = qdf_mem_malloc(2048); /* MAX_ASSOC_RSP_SIZE */
+	if (!assoc_rsp_buf) {
+		wlan_mlo_cleanup_smd_target_ap_caps(target_caps);
+		qdf_mem_free(target_caps);
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	for (i = 0; i < add_link_info->num_links; i++) {
+		uint8_t link_id;
+		struct smd_target_ap_link_caps *link_cap = NULL;
+		qdf_size_t assoc_rsp_len = 0;
+		enum wlan_status_code link_status;
+		struct element_info assoc_rsp_elem;
+
+		link_id = add_link_info->link[i].link_id;
+
+		/* Get link status from response */
+		link_status = STATUS_UNSPECIFIED_FAILURE;
+		for (j = 0; j < rsp->count; j++) {
+			if (rsp->recfg_status_list[j].link_id == link_id) {
+				link_status =
+					rsp->recfg_status_list[j].status_code;
+				break;
+			}
+		}
+
+		/* Check if link was accepted */
+		if (link_status != STATUS_SUCCESS) {
+			mlo_debug("Link %d rejected (status %d), skip assoc rsp",
+				  link_id, link_status);
+			continue;
+		}
+
+		mlo_debug("Generating assoc response for link %d", link_id);
+
+		/* Find capability info for this link */
+		for (j = 0; j < target_caps->num_links; j++) {
+			if (target_caps->link_caps[j].link_id == link_id) {
+				link_cap = &target_caps->link_caps[j];
+				break;
+			}
+		}
+
+		if (!link_cap) {
+			mlo_err("No capability info found for link %d", link_id);
+			continue;
+		}
+
+		mlo_debug("Found capability info for link %d", link_id);
+
+		/* Generate association response frame */
+		status = smd_construct_link_assoc_rsp(
+				link_cap,
+				add_link_info->link[i].self_link_addr,
+				add_link_info->link[i].ap_link_addr,
+				assigned_aid,
+				assoc_rsp_buf,
+				2048,
+				&assoc_rsp_len);
+
+		if (QDF_IS_STATUS_ERROR(status)) {
+			mlo_err("Failed to gen assoc rsp for link %d, status=%d",
+				link_id, status);
+			continue;
+		}
+
+		mlo_info("Generated assoc response for link %d: %zu bytes",
+			 link_id, assoc_rsp_len);
+
+		/* Cache the generated response for firmware use */
+		assoc_rsp_elem.ptr = assoc_rsp_buf;
+		assoc_rsp_elem.len = assoc_rsp_len;
+		status = mlo_update_cache_link_assoc_rsp(
+			vdev, link_id, &assoc_rsp_elem);
+
+		if (QDF_IS_STATUS_ERROR(status)) {
+			mlo_err("Failed to cache assoc rsp for link %d, st=%d",
+				link_id, status);
+			continue;
+		}
+
+		num_responses_generated++;
+		mlo_debug("Cached assoc response for link %d", link_id);
+	}
+
+	/* Cleanup target AP capabilities */
+	wlan_mlo_cleanup_smd_target_ap_caps(target_caps);
+	qdf_mem_free(target_caps);
+	qdf_mem_free(assoc_rsp_buf);
+
+	if (num_responses_generated == 0) {
+		mlo_err("No association responses generated for any link");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	mlo_info("Successfully generated and cached %d association responses",
+		 num_responses_generated);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#endif /* WLAN_FEATURE_11BN_SMD */

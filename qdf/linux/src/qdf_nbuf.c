@@ -61,6 +61,7 @@
 #include <i_qdf_ipa_wdi3.h>
 #endif /* IPA_OFFLOAD */
 #include "qdf_ssr_driver_dump.h"
+#include "linux/ieee80211.h"
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
 
@@ -144,6 +145,21 @@ static qdf_atomic_t nbuf_count;
 #if defined(NBUF_MEMORY_DEBUG) || defined(QDF_NBUF_GLOBAL_COUNT)
 static bool is_initial_mem_debug_disabled;
 #endif
+
+/*
+ * DEBUG: callback registered by wbuff (see qdf_nbuf_register_direct_free_cb())
+ * so qdf_nbuf_free_debug() can report wbuff-owned buffers being freed
+ * directly, bypassing wbuff_buff_put(), without qdf/ taking a
+ * dependency on wbuff/.
+ */
+static qdf_nbuf_direct_free_cb_t qdf_nbuf_direct_free_cb;
+
+void qdf_nbuf_register_direct_free_cb(qdf_nbuf_direct_free_cb_t cb)
+{
+	qdf_nbuf_direct_free_cb = cb;
+}
+
+qdf_export_symbol(qdf_nbuf_register_direct_free_cb);
 
 /**
  *  __qdf_nbuf_get_ip_offset() - Get IPV4/V6 header offset
@@ -859,12 +875,16 @@ __qdf_nbuf_page_pool_alloc(qdf_device_t osdev, size_t size, int reserve,
 			   struct page **page, const char *func, uint32_t line)
 {
 	struct sk_buff *skb;
+	size_t max_size = PAGE_SIZE << pp->p.order;
 
 	if (align)
 		size += (align - 1);
 
 	size = SKB_DATA_ALIGN(size) +
 		SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
+
+	if (size > max_size)
+		return NULL;
 
 	*offset = 0;
 
@@ -1384,7 +1404,6 @@ void qdf_nbuf_unmap_nbytes_single_paddr_debug(qdf_device_t osdev,
 					      const char *func, uint32_t line)
 {
 	qdf_nbuf_untrack_map(buf, func, line);
-	__qdf_record_nbuf_nbytes(__qdf_nbuf_get_end_offset(buf), dir, false);
 
 	if (qdf_skip_dma_map_unmap(osdev, buf, dir)) {
 		dma_sync_single_for_cpu(osdev->dev, phy_addr,
@@ -1392,6 +1411,8 @@ void qdf_nbuf_unmap_nbytes_single_paddr_debug(qdf_device_t osdev,
 		if (QDF_DMA_FROM_DEVICE == dir || QDF_DMA_BIDIRECTIONAL == dir)
 			qdf_page_pool_dec_buf_count(buf);
 	} else {
+		__qdf_record_nbuf_nbytes(__qdf_nbuf_get_end_offset(buf),
+					 dir, false);
 		__qdf_mem_unmap_nbytes_single(osdev, phy_addr, dir, nbytes);
 	}
 	qdf_net_buf_debug_update_unmap_node(buf, func, line);
@@ -4172,6 +4193,27 @@ qdf_nbuf_t qdf_nbuf_alloc_no_recycler_debug(size_t size, int reserve, int align,
 
 qdf_export_symbol(qdf_nbuf_alloc_no_recycler_debug);
 
+static inline bool qdf_nbuf_is_wbuff_wmi_tx_buffer(qdf_nbuf_t nbuf)
+{
+	unsigned long pool_info;
+	uint8_t module_id;
+
+	pool_info = qdf_nbuf_get_dev_scratch(nbuf);
+	module_id = pool_info ?
+	      (pool_info & WBUFF_MODULE_ID_BITMASK) >> WBUFF_MODULE_ID_SHIFT :
+	      WBUFF_MAX_MODULES;
+
+	/* Currently we are capturing only WMI Module functions, please add
+	 * corresponding checks in future if we want to enable logging for
+	 * other modules.
+	 */
+
+	if (module_id == WBUFF_MODULE_WMI_TX)
+		return true;
+
+	return false;
+}
+
 void qdf_nbuf_free_debug(qdf_nbuf_t nbuf, const char *func, uint32_t line)
 {
 	qdf_nbuf_t ext_list;
@@ -4181,6 +4223,9 @@ void qdf_nbuf_free_debug(qdf_nbuf_t nbuf, const char *func, uint32_t line)
 
 	if (qdf_unlikely(!nbuf))
 		return;
+
+	if (qdf_nbuf_is_wbuff_wmi_tx_buffer(nbuf) && qdf_nbuf_direct_free_cb)
+		qdf_nbuf_direct_free_cb(nbuf, func, line);
 
 	if (is_initial_mem_debug_disabled)
 		goto free_buf;
@@ -4236,52 +4281,6 @@ free_buf:
 	__qdf_nbuf_free(nbuf);
 }
 qdf_export_symbol(qdf_nbuf_free_debug);
-
-#ifdef QCA_DP_NBUF_FAST_RECYCLE_CHECK
-#define __qdf_nbuf_netdev_alloc(d, s, f) __netdev_alloc_skb_fast(d, s, f)
-#else
-#define __qdf_nbuf_netdev_alloc(d, s, f) __netdev_alloc_skb(d, s, f)
-#endif
-
-struct sk_buff *__qdf_nbuf_alloc_simple(qdf_device_t osdev, size_t size,
-					const char *func, uint32_t line)
-{
-	struct sk_buff *skb;
-	int flags = GFP_KERNEL;
-
-	if (in_interrupt() || irqs_disabled() || in_atomic()) {
-		flags = GFP_ATOMIC;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
-		/*
-		 * Observed that kcompactd burns out CPU to make order-3 page.
-		 *__netdev_alloc_skb has 4k page fallback option just in case of
-		 * failing high order page allocation so we don't need to be
-		 * hard. Make kcompactd rest in piece.
-		 */
-		flags = flags & ~__GFP_KSWAPD_RECLAIM;
-#endif
-	}
-
-	skb = __qdf_nbuf_netdev_alloc(NULL, size, flags);
-
-	if (qdf_likely(is_initial_mem_debug_disabled)) {
-		if (qdf_likely(skb))
-			qdf_nbuf_count_inc(skb);
-	} else {
-		if (qdf_likely(skb)) {
-			qdf_nbuf_count_inc(skb);
-			qdf_net_buf_debug_add_node(skb, size, func, line);
-			qdf_nbuf_history_add(skb, func, line, QDF_NBUF_ALLOC);
-		} else {
-			qdf_nbuf_history_add(skb, func, line, QDF_NBUF_ALLOC_FAILURE);
-		}
-	}
-
-
-	return skb;
-}
-
-qdf_export_symbol(__qdf_nbuf_alloc_simple);
 
 void qdf_nbuf_free_debug_simple(qdf_nbuf_t nbuf, const char *func,
 				uint32_t line)
@@ -4507,6 +4506,81 @@ qdf_nbuf_dev_kfree_list_debug(__qdf_nbuf_queue_head_t *nbuf_queue_head,
 
 qdf_export_symbol(qdf_nbuf_dev_kfree_list_debug);
 
+/**
+ * qdf_nbuf_update_frag_list_tracker() - update ext-list tracker entries
+ * @buf: buffer being linearized
+ * @func: caller function name
+ * @line: caller line number
+ * @remove: remove entries when true, restore entries otherwise
+ *
+ * skb_linearize() consumes uniquely owned SKBs attached through frag_list
+ * after successful linearization. Remove their QDF tracker entries before
+ * entering the kernel to prevent stale-address double-allocation reports.
+ *
+ * If linearization fails, the kernel leaves the frag_list unchanged, so the
+ * tracker entries can be added back. Shared SKBs are intentionally skipped.
+ */
+static void
+qdf_nbuf_update_frag_list_tracker(qdf_nbuf_t buf, const char *func,
+				  uint32_t line, bool remove)
+{
+	qdf_nbuf_t ext_list;
+
+	ext_list = qdf_nbuf_get_ext_list(buf);
+	while (ext_list) {
+		if (qdf_nbuf_get_users(ext_list) == 1) {
+			if (remove)
+				qdf_net_buf_debug_delete_node(ext_list);
+			else
+				qdf_net_buf_debug_add_node(ext_list, 0, func,
+							   line);
+		}
+
+		ext_list = qdf_nbuf_queue_next(ext_list);
+	}
+}
+
+/**
+ * qdf_nbuf_linearize_debug() - linearize an nbuf with tracker handling
+ * @buf: network buffer
+ * @func: caller function name
+ * @line: caller line number
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+int qdf_nbuf_linearize_debug(qdf_nbuf_t buf, const char *func,
+			     uint32_t line)
+{
+	int ret;
+
+	if (is_initial_mem_debug_disabled)
+		return __qdf_nbuf_linearize(buf);
+
+	if (qdf_nbuf_get_users(buf) > 1)
+		return -ENOMEM;
+
+	/*
+	 * Uniquely owned ext-list SKBs are consumed after successful
+	 * linearization. Remove their tracker entries before entering
+	 * the kernel.
+	 */
+	qdf_nbuf_update_frag_list_tracker(buf, func, line, true);
+
+	ret = __qdf_nbuf_linearize(buf);
+	if (!ret)
+		return 0;
+
+	/*
+	 * skb_linearize() failed without consuming the frag_list.
+	 * Restore tracker entries for uniquely owned ext-list SKBs.
+	 */
+	qdf_nbuf_update_frag_list_tracker(buf, func, line, false);
+
+	return ret;
+}
+
+qdf_export_symbol(qdf_nbuf_linearize_debug);
+
 qdf_nbuf_t
 qdf_nbuf_page_pool_alloc_debug(qdf_device_t osdev, qdf_size_t size, int reserve,
 			       int align, qdf_page_pool_t pp, uint32_t *offset,
@@ -4534,6 +4608,62 @@ qdf_nbuf_page_pool_alloc_debug(qdf_device_t osdev, qdf_size_t size, int reserve,
 
 qdf_export_symbol(qdf_nbuf_page_pool_alloc_debug);
 #endif /* NBUF_MEMORY_DEBUG */
+
+#ifdef QCA_DP_NBUF_FAST_RECYCLE_CHECK
+#define __qdf_nbuf_netdev_alloc(d, s, f) __netdev_alloc_skb_fast(d, s, f)
+#else
+#define __qdf_nbuf_netdev_alloc(d, s, f) __netdev_alloc_skb(d, s, f)
+#endif
+
+struct sk_buff *__qdf_nbuf_alloc_simple(qdf_device_t osdev, size_t size,
+					const char *func, uint32_t line)
+{
+	struct sk_buff *skb;
+	int flags = GFP_KERNEL;
+
+	if (in_interrupt() || irqs_disabled() || in_atomic()) {
+		flags = GFP_ATOMIC;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
+		/*
+		 * Observed that kcompactd burns out CPU to make order-3 page.
+		 *__netdev_alloc_skb has 4k page fallback option just in case of
+		 * failing high order page allocation so we don't need to be
+		 * hard. Make kcompactd rest in piece.
+		 */
+		flags = flags & ~__GFP_KSWAPD_RECLAIM;
+#endif
+	}
+
+	skb = __qdf_nbuf_netdev_alloc(NULL, size, flags);
+
+#if defined(NBUF_MEMORY_DEBUG) || defined(QDF_NBUF_GLOBAL_COUNT)
+	if (qdf_likely(is_initial_mem_debug_disabled)) {
+		if (qdf_likely(skb))
+			qdf_nbuf_count_inc(skb);
+	} else {
+#ifdef NBUF_MEMORY_DEBUG
+		if (qdf_likely(skb)) {
+			qdf_nbuf_count_inc(skb);
+			qdf_net_buf_debug_add_node(skb, size, func, line);
+			qdf_nbuf_history_add(skb, func, line, QDF_NBUF_ALLOC);
+		} else {
+			qdf_nbuf_history_add(skb, func, line,
+					     QDF_NBUF_ALLOC_FAILURE);
+		}
+#else
+		if (qdf_likely(skb))
+			qdf_nbuf_count_inc(skb);
+#endif /* NBUF_MEMORY_DEBUG */
+	}
+#else
+	if (qdf_likely(skb))
+		qdf_nbuf_count_inc(skb);
+#endif /* NBUF_MEMORY_DEBUG || QDF_NBUF_GLOBAL_COUNT */
+
+	return skb;
+}
+
+qdf_export_symbol(__qdf_nbuf_alloc_simple);
 
 #if defined(QCA_DP_NBUF_FAST_PPEDS)
 #if defined(NBUF_MEMORY_DEBUG)
@@ -5116,9 +5246,13 @@ uint32_t __qdf_nbuf_get_tso_info(qdf_device_t osdev, struct sk_buff *skb,
 			__qdf_nbuf_fill_tso_cmn_seg_info(curr_seg,
 							 &tso_cmn_info);
 
-		/* If TCP PSH flag is set, set it in the last or only segment */
-		if (!is_uso && num_seg == 1)
+		/* If TCP PSH/FIN flag is set, set it in the last
+		 * or only segment
+		 */
+		if (!is_uso && num_seg == 1) {
 			curr_seg->seg.tso_flags.psh = tso_cmn_info.tcphdr->psh;
+			curr_seg->seg.tso_flags.fin = tso_cmn_info.tcphdr->fin;
+		}
 
 		if (unlikely(skb_proc == 0))
 			return tso_info->num_segs;
@@ -5236,9 +5370,6 @@ uint32_t __qdf_nbuf_get_tso_info(qdf_device_t osdev, struct sk_buff *skb,
 		TSO_DEBUG("%s tcp_seq_num: %u", __func__,
 				curr_seg->seg.tso_flags.tcp_seq_num);
 		num_seg--;
-		/* if TCP FIN flag was set, set it in the last segment */
-		if (!is_uso && !num_seg)
-			curr_seg->seg.tso_flags.fin = tso_cmn_info.tcphdr->fin;
 
 		qdf_tso_seg_dbg_record(curr_seg, TSOSEG_LOC_GETINFO);
 		curr_seg = curr_seg->next;
@@ -6651,6 +6782,11 @@ unsigned int qdf_nbuf_update_radiotap(struct mon_rx_status *rx_status,
 uint16_t qdf_nbuf_get_radiotap_len(qdf_nbuf_t nbuf)
 {
 	return ieee80211_get_radiotap_len(qdf_nbuf_data(nbuf));
+}
+
+uint8_t *qdf_nbuf_ieee80211_get_dest_mac(qdf_nbuf_t nbuf)
+{
+	return ieee80211_get_DA((struct ieee80211_hdr *)qdf_nbuf_data(nbuf));
 }
 #else
 static unsigned int qdf_nbuf_update_radiotap_vht_flags(

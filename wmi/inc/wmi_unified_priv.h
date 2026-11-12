@@ -29,6 +29,7 @@
 #include "wlan_scan_ucfg_api.h"
 #include "qdf_atomic.h"
 #include <wbuff.h>
+#include "wifi_pos_utils_i.h"
 
 #ifdef WLAN_FW_OFFLOAD
 #include "wlan_fwol_public_structs.h"
@@ -132,6 +133,18 @@
 
 #ifdef FEATURE_MGMT_RX_OVER_SRNG
 #include "wlan_mgmt_rx_srng_public_structs.h"
+#endif
+
+#ifdef WMI_MAX_EXT_ACTION_ID_OUI_COUNT_FOR_ALLOW_DISALLOW_NSS
+#define TOTAL_NO_OUI_EXT WMI_MAX_EXT_ACTION_ID_OUI_COUNT_FOR_ALLOW_DISALLOW_NSS
+#else
+#define TOTAL_NO_OUI_EXT 0
+#endif
+
+#ifdef WMI_MAX_EXT_ACTION_ID_OUI_COUNT_FOR_UL_TX_BEAMFORMER
+#define TOTAL_NO_BFORMER_OUI_EXT WMI_MAX_EXT_ACTION_ID_OUI_COUNT_FOR_UL_TX_BEAMFORMER
+#else
+#define TOTAL_NO_BFORMER_OUI_EXT 0
 #endif
 
 #define WMI_UNIFIED_MAX_EVENT 0x100
@@ -698,6 +711,37 @@ QDF_STATUS (*send_stats_request_cmd)(wmi_unified_t wmi_handle,
 				uint8_t macaddr[QDF_MAC_ADDR_SIZE],
 				struct stats_request_params *param);
 
+#ifdef WLAN_FEATURE_CTAS
+QDF_STATUS (*send_modify_tx_plim_cmd)(wmi_unified_t wmi_handle,
+				      enum host_tas_direction direction);
+
+QDF_STATUS (*extract_modify_tx_plim_event)(wmi_unified_t wmi_handle,
+					   void *evt_buf,
+					   uint32_t *status);
+
+QDF_STATUS (*send_get_avg_tx_power_cmd)(wmi_unified_t wmi_handle,
+					uint32_t dsi_id);
+
+QDF_STATUS (*extract_avg_tx_power_event)(
+			wmi_unified_t wmi_handle,
+			void *evt_buf,
+			uint32_t *fw_status,
+			uint32_t *time_window_in_sec,
+			wmi_avg_tx_power_region_per_antenna_chain **chain_data,
+			uint32_t *num_chains);
+
+QDF_STATUS (*send_get_tx_power_calling_cmd)(wmi_unified_t wmi_handle,
+					    uint32_t dsi_id);
+
+QDF_STATUS (*extract_plimit_table_event)(
+			wmi_unified_t wmi_handle,
+			void *evt_buf,
+			uint32_t *fw_status,
+			uint32_t *dsi_id,
+			wmi_tx_power_per_antenna_chain **chain_data,
+			uint32_t *num_chains);
+#endif /* WLAN_FEATURE_CTAS */
+
 #ifdef QCA_SUPPORT_MC_CP_STATS
 QDF_STATUS (*send_request_peer_stats_info_cmd)(wmi_unified_t wmi_handle,
 				struct peer_stats_request_params *param);
@@ -911,6 +955,10 @@ QDF_STATUS (*send_idle_roam_params)(wmi_unified_t wmi_handle,
 QDF_STATUS (*send_roam_mlo_config)(wmi_unified_t wmi_handle,
 				   struct wlan_roam_mlo_config *req);
 #endif
+#ifdef WLAN_FEATURE_11BN_SMD
+QDF_STATUS (*send_smd_roam_start_status_cmd)(wmi_unified_t wmi_handle,
+			struct wlan_roam_smd_start_status_params *params);
+#endif
 
 QDF_STATUS (*send_roam_preauth_status)(wmi_unified_t wmi_handle,
 				struct wmi_roam_auth_status_params *params);
@@ -939,7 +987,8 @@ QDF_STATUS (*send_set_ric_req_cmd)(wmi_unified_t wmi_handle, void *msg,
 			uint8_t is_add_ts);
 
 QDF_STATUS (*send_process_roam_synch_complete_cmd)(wmi_unified_t wmi_handle,
-		 uint8_t vdev_id);
+		 uint8_t vdev_id, uint8_t num_vdev_repurpose_resp,
+		 wmi_vdev_repurpose_response_tlv_param *vdev_repurpose_resp);
 
 #ifdef WLAN_VENDOR_HANDOFF_CONTROL
 QDF_STATUS (*send_process_roam_vendor_handoff_req_cmd)(wmi_unified_t wmi_handle,
@@ -1197,10 +1246,57 @@ QDF_STATUS (*send_nan_req_cmd)(wmi_unified_t wmi_handle,
 
 QDF_STATUS (*send_nan_disable_req_cmd)(wmi_unified_t wmi_handle,
 				       struct nan_disable_req *nan_msg);
+#if defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+QDF_STATUS (*send_nan_stop_req_cmd)(wmi_unified_t wmi_handle,
+				    struct nan_disable_req *nan_msg);
+
+QDF_STATUS (*send_nan_start_req_cmd)(wmi_unified_t wmi_handle,
+				     struct nan_enable_req *nan_req);
+
+QDF_STATUS (*send_nan_change_conf_req_cmd)(wmi_unified_t wmi_handle,
+					   struct nan_change_conf_req *nan_req);
+#endif
 
 QDF_STATUS (*extract_nan_event_rsp)(wmi_unified_t wmi_handle, void *evt_buf,
 				    struct nan_event_params *evt_params,
 				    uint8_t **msg_buf, uint32_t nan_config);
+#ifdef FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE
+QDF_STATUS (*extract_nan_disable_rsp_event)(
+				wmi_unified_t wmi_handle,
+				void *evt_buf,
+				struct nan_event_params *temp_evt_params);
+
+QDF_STATUS (*extract_nan_disable_ind_event)(
+				wmi_unified_t wmi_handle,
+				void *evt_buf,
+				struct nan_event_params *temp_evt_params);
+
+QDF_STATUS (*extract_nan_enable_rsp_event)(
+				wmi_unified_t wmi_handle,
+				void *evt_buf,
+				struct nan_enable_rsp_params *evt_params);
+
+QDF_STATUS (*send_nan_local_schedule_cmd)(wmi_unified_t wmi_handle,
+					  struct nan_local_sched_params *req);
+
+QDF_STATUS (*extract_nan_local_schedule_cnf)(wmi_unified_t wmi_handle,
+					     uint8_t *data,
+					     struct nan_local_sched_rsp *rsp);
+
+QDF_STATUS (*send_nan_peer_schedule_cmd)(wmi_unified_t wmi_handle,
+					 struct nan_peer_sched_params *req);
+
+QDF_STATUS (*extract_nan_peer_schedule_cnf)(wmi_unified_t wmi_handle,
+					    uint8_t *data,
+					    struct nan_peer_sched_rsp *rsp);
+
+QDF_STATUS (*send_nan_peer_params_cmd)(wmi_unified_t wmi_handle,
+				       struct nan_peer_params_req *req);
+
+QDF_STATUS (*extract_nan_peer_params_cnf)(wmi_unified_t wmi_handle,
+					  uint8_t *data,
+					  struct nan_peer_params_rsp *rsp);
+#endif
 #endif
 
 QDF_STATUS (*send_process_ch_avoid_update_cmd)(wmi_unified_t wmi_handle);
@@ -1299,6 +1395,11 @@ QDF_STATUS (*send_update_tdls_peer_state_cmd)(wmi_unified_t wmi_handle,
 
 QDF_STATUS (*extract_vdev_tdls_ev_param)(wmi_unified_t wmi_handle,
 		void *evt_buf, struct tdls_event_info *param);
+QDF_STATUS (*send_tdls_request_stats_info_cmd)(wmi_unified_t wmi_handle,
+		uint8_t vdev_id, uint32_t enable);
+QDF_STATUS (*extract_tdls_stats_event)(wmi_unified_t wmi_handle,
+		void *evt_buf,
+		struct wmi_host_tdls_stats_event *stats_event);
 #endif /* FEATURE_WLAN_TDLS */
 #endif /* WMI_STA_SUPPORT */
 
@@ -2396,6 +2497,12 @@ QDF_STATUS (*extract_sar_cap_service_ready_ext2)(
 		uint8_t *evt_buf,
 		struct wlan_psoc_host_service_ext2_param *ext2_param);
 
+#if defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)
+QDF_STATUS (*extract_rtt_peer_meas_caps_service_ready_ext2)(
+		wmi_unified_t wmi_handle, uint8_t *evt_buf,
+		struct wifi_pos_pmsr_fw_caps *caps);
+#endif /* WLAN_FEATURE_RTT_11AZ_SUPPORT */
+
 #ifdef WLAN_SUPPORT_TWT
 QDF_STATUS (*extract_twt_cap_service_ready_ext2)(
 		wmi_unified_t wmi_handle,
@@ -2596,7 +2703,6 @@ QDF_STATUS (*send_terminate_all_ndps_req_cmd)(wmi_unified_t wmi_handle,
 QDF_STATUS
 (*send_ndp_update_config_cmd)(wmi_unified_t wmi_handle,
 			      struct nan_datapath_update_config *req);
-
 QDF_STATUS (*extract_ndp_initiator_rsp)(wmi_unified_t wmi_handle,
 		uint8_t *data, struct nan_datapath_initiator_rsp *rsp);
 QDF_STATUS (*extract_ndp_ind)(wmi_unified_t wmi_handle,
@@ -2620,6 +2726,21 @@ QDF_STATUS (*extract_nan_next_dw_info)(wmi_unified_t wmi_handle, uint8_t *data,
 				       struct nan_next_dw_info_event *evt);
 QDF_STATUS (*extract_nan_cluster_event)(wmi_unified_t wmi_handle, uint8_t *data,
 					struct nan_cluster_event *evt);
+QDF_STATUS (*extract_nan_dfs_channel_availability_ind)(
+		wmi_unified_t wmi_handle, uint8_t *data,
+		struct nan_dfs_channel_availability_ind *evt);
+#endif
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+QDF_STATUS (*send_add_nan_func_cmd)(wmi_unified_t wmi_handle,
+				    struct nan_add_func_params *params);
+QDF_STATUS (*send_nan_del_func_cmd)(wmi_unified_t wmi_handle,
+				    struct nan_del_func_params *params);
+QDF_STATUS (*extract_nan_disc_service_rsp_event)(wmi_unified_t wmi_handle,
+		void *evt_buf, struct nan_disc_service_rsp_event *event);
+QDF_STATUS (*extract_nan_disc_match_event)(wmi_unified_t wmi_handle,
+		void *evt_buf, struct nan_disc_match_event *event);
+QDF_STATUS (*extract_nan_disc_terminated_evt)(wmi_unified_t wmi_handle,
+		void *evt_buf, struct nan_disc_req_terminated_event *event);
 #endif
 #endif /* WLAN_FEATURE_NAN */
 
@@ -2714,6 +2835,9 @@ QDF_STATUS (*send_twt_nudge_dialog_cmd)(wmi_unified_t wmi_handle,
 
 QDF_STATUS (*send_twt_resume_dialog_cmd)(wmi_unified_t wmi_handle,
 			struct twt_resume_dialog_cmd_param *params);
+
+QDF_STATUS (*send_twt_add_ch_usage_cmd)(wmi_unified_t wmi_handle,
+			struct twt_p2p_chan_usage_unavail_params *params);
 #ifdef WLAN_SUPPORT_BCAST_TWT
 QDF_STATUS (*send_twt_btwt_invite_sta_cmd)(wmi_unified_t wmi_handle,
 			struct twt_btwt_invite_sta_cmd_param *params);
@@ -2995,6 +3119,19 @@ QDF_STATUS (*send_rtt_pasn_auth_status_cmd)
 
 QDF_STATUS (*send_rtt_pasn_deauth_cmd)(wmi_unified_t wmi_handle,
 				       struct qdf_mac_addr *peer_mac);
+#endif
+
+#if defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)
+QDF_STATUS (*send_rtt_peer_meas_cancel_cmd)(wmi_unified_t wmi_handle,
+					    uint32_t req_id);
+
+QDF_STATUS (*send_rtt_peer_meas_req_cmd)(wmi_unified_t wmi_handle,
+					 struct wmi_rtt_peer_meas_req_cmd_params *params);
+
+QDF_STATUS (*extract_rtt_peer_meas_report_ev)
+			(wmi_unified_t wmi_handle,
+			 void *evt_buf,
+			 struct wifi_pos_peer_meas_report *dst);
 #endif
 
 QDF_STATUS (*extract_hw_mode_resp_event)(wmi_unified_t wmi_handle,
@@ -3682,12 +3819,41 @@ QDF_STATUS
 QDF_STATUS
 	(*send_vdev_ch_hop_sched_cmd)(wmi_unified_t wmi_handle,
 				      struct vdev_ch_hop_sched_params *param);
+QDF_STATUS
+	(*send_vdev_get_chan_hop_status_cmd)(wmi_unified_t wmi_handle,
+					     uint8_t vdev_id);
+QDF_STATUS
+(*extract_vdev_chan_hop_status)(wmi_unified_t wmi_handle,
+				void *evt_buf,
+				struct vdev_chan_hop_status_response *resp);
 #endif
 
 #if defined(DRIVER_PASSTHRU_MODE) || defined(WLAN_FEATURE_DSRC)
 QDF_STATUS (*send_ocb_get_tsf_timer_cmd)(wmi_unified_t wmi_handle,
 					 uint8_t vdev_id);
 #endif
+
+#ifdef WLAN_FEATURE_11BN_SMD
+QDF_STATUS (*send_smd_roam_config)(wmi_unified_t wmi_handle,
+				   struct wlan_roam_smd_config *params);
+
+QDF_STATUS (*send_vdev_repurpose_resp_cmd)(
+				wmi_unified_t wmi_handle,
+				uint8_t vdev_id,
+				struct vdev_repurpose_params *repurpose_resp,
+				uint8_t num_repurpose_resp);
+#endif
+
+#ifdef CONFIG_NO_QMI
+QDF_STATUS
+(*send_athdiag_read_write_cmd)(wmi_unified_t wmi,
+			       struct wmi_athdiag_read_write_cmd_params *param);
+
+QDF_STATUS
+(*extract_athdiag_read_write_event)(
+		wmi_unified_t wmi, void *evt_buf,
+		struct wmi_athdiag_read_write_event_params *param);
+#endif /* CONFIG_NO_QMI */
 };
 
 /* Forward declaration for psoc*/
@@ -3765,6 +3931,7 @@ struct wmi_unified {
 
 	qdf_atomic_t is_target_suspended;
 	qdf_atomic_t is_target_suspend_acked;
+	qdf_atomic_t is_init_cmd_sent;
 #ifdef WLAN_FEATURE_WMI_SEND_RECV_QMI
 	bool is_qmi_stats_enabled;
 #endif

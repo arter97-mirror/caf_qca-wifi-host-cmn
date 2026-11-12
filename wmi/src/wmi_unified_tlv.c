@@ -76,6 +76,7 @@
 #include "wlan_p2p_api.h"
 #endif
 #include <wlan_cp_stats_utils_api.h>
+#include "target_if.h"
 
 /*
  * If FW supports WMI_SERVICE_SCAN_CONFIG_PER_CHANNEL,
@@ -490,6 +491,10 @@ static const uint32_t pdev_param_tlv[] = {
 		  PDEV_PARAM_ADAPTIVE_EARLY_RX_EXTRA_SLEEP_SLOP),
 	PARAM_MAP(pdev_param_set_tas_mode,
 		  PDEV_PARAM_SET_TAS_MODE),
+	PARAM_MAP(pdev_param_beacon_lio_update_on_screen_on_off,
+		  PDEV_PARAM_BEACON_LIO_UPDATE_ON_SCREEN_ON_OFF),
+	PARAM_MAP(pdev_param_l3_header_padding_enable,
+		  PDEV_PARAM_L3_HEADER_PADDING_ENABLE),
 };
 
 /* Populate vdev_param array whose index is host param, value is target param */
@@ -790,7 +795,15 @@ static const uint32_t vdev_param_tlv[] = {
 	PARAM_MAP(vdev_param_cck_support, VDEV_PARAM_CCK_SUPPORT),
 	PARAM_MAP(vdev_param_su_txop_burst_limit_us,
 		  VDEV_PARAM_SU_TXOP_BURST_LIMIT_US),
-
+	PARAM_MAP(vdev_param_aux_l_disable, VDEV_PARAM_AUX_L_DISABLE),
+	PARAM_MAP(vdev_param_2x_ldpc, VDEV_PARAM_2xLDPC),
+	PARAM_MAP(vdev_param_reject_addba, VDEV_PARAM_REJECT_ADDBA),
+	PARAM_MAP(vdev_param_disable_oui_bpcc_wow_wake,
+		  VDEV_PARAM_DISABLE_OUI_BPCC_WOW_WAKE),
+	PARAM_MAP(vdev_param_enable_twt_concurrency,
+		  VDEV_PARAM_ENABLE_TWT_CONCURRENCY),
+	PARAM_MAP(vdev_param_use_btwt_id0,
+		  VDEV_PARAM_USE_BTWT_ID0),
 };
 #endif
 
@@ -3856,8 +3869,24 @@ static inline void copy_peer_flags_tlv_11bn(
 
 	wmi_debug("UHR peer_flags_ext 0x%x", cmd->peer_flags_ext);
 }
+
+static inline void copy_peer_flags_tlv_2xldpc(
+			wmi_peer_assoc_complete_cmd_fixed_param * cmd,
+			struct peer_assoc_params *param)
+{
+	if (param->two_x_ldpc_flag)
+		cmd->peer_flags_ext |= WMI_PEER_EXT_2XLDPC;
+
+	wmi_debug("2xLDPC peer_flags_ext 0x%x", cmd->peer_flags_ext);
+}
 #else
 static inline void copy_peer_flags_tlv_11bn(
+			wmi_peer_assoc_complete_cmd_fixed_param * cmd,
+			struct peer_assoc_params *param)
+{
+}
+
+static inline void copy_peer_flags_tlv_2xldpc(
 			wmi_peer_assoc_complete_cmd_fixed_param * cmd,
 			struct peer_assoc_params *param)
 {
@@ -4004,6 +4033,8 @@ static inline void copy_peer_flags_tlv(
 
 	if (param->twt_responder)
 		cmd->peer_flags |= WMI_PEER_TWT_RESP;
+
+	copy_peer_flags_tlv_2xldpc(cmd, param);
 }
 
 static inline void copy_peer_mac_addr_tlv(
@@ -4117,6 +4148,8 @@ static uint8_t *update_peer_flags_tlv_uhrinfo(
 		     sizeof(param->peer_uhr_cap_macinfo));
 	qdf_mem_copy(&cmd->peer_uhr_cap_phy, &param->peer_uhr_cap_phyinfo,
 		     sizeof(param->peer_uhr_cap_phyinfo));
+	qdf_mem_copy(&cmd->peer_uhr_cap_dbe, &param->peer_uhr_cap_dbeinfo,
+		     sizeof(param->peer_uhr_cap_dbeinfo));
 	qdf_mem_copy(&cmd->peer_uhr_ppet, &param->peer_uhr_ppet,
 		     sizeof(param->peer_uhr_ppet));
 
@@ -4181,6 +4214,42 @@ static uint8_t *update_peer_flags_tlv_uhrinfo(
 }
 #endif
 
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * update_peer_assoc_smd_params() - Update SMD parameters in peer assoc command
+ * @smd: Pointer to wmi_peer_assoc_smd_params structure
+ * @param: Pointer to peer_assoc_params containing SMD information
+ *
+ * Return: None
+ */
+static void update_peer_assoc_smd_params(wmi_peer_assoc_smd_params *smd,
+					 struct peer_assoc_params *param)
+{
+	WMI_CHAR_ARRAY_TO_MAC_ADDR(param->smd_id, &smd->smd_identifier);
+	smd->smd_capabilities = param->smd_capabilities;
+
+	smd->smd_flags = 0;
+	if (param->roam_enabled)
+		WMI_PEER_ASSOC_SMD_FLAGS_SET_ROAM_ENABLED(smd->smd_flags, 1);
+	if (param->dl_data_forwarding)
+		WMI_PEER_ASSOC_SMD_FLAGS_SET_DL_DATA_FORWARDING(
+				smd->smd_flags, 1);
+	if (param->ul_data_forwarding)
+		WMI_PEER_ASSOC_SMD_FLAGS_SET_UL_DATA_FORWARDING(
+				smd->smd_flags, 1);
+
+	wmi_debug("SMD ID: " QDF_MAC_ADDR_FMT " caps: 0x%x flags: %d",
+		  QDF_MAC_ADDR_REF(param->smd_id),
+		  smd->smd_capabilities,
+		  smd->smd_flags);
+}
+#else
+static void update_peer_assoc_smd_params(wmi_peer_assoc_smd_params *smd,
+					 struct peer_assoc_params *param)
+{
+}
+#endif
+
 #ifdef WLAN_FEATURE_11BE
 static
 uint32_t wmi_eht_peer_assoc_params_len(struct peer_assoc_params *param)
@@ -4219,6 +4288,81 @@ uint32_t wmi_uhr_peer_assoc_params_len(struct peer_assoc_params *param)
 	return (sizeof(wmi_uhr_rate_set) * param->peer_eht_mcs_count
 		+ WMI_TLV_HDR_SIZE);
 }
+
+/**
+ * peer_assoc_npca_params_size() - Get NPCA param size in peer assoc
+ * @req: pointer to peer create request param
+ *
+ *  Return: size of NPCA params in peer assoc command
+ */
+static
+uint32_t peer_assoc_npca_params_size(struct peer_assoc_params *req)
+{
+	uint32_t peer_assoc_npca_size = WMI_TLV_HDR_SIZE +
+					sizeof(wmi_peer_uhr_npca_op_params);
+
+	wmi_debug("peer_assoc_npca_size %u", peer_assoc_npca_size);
+	return peer_assoc_npca_size;
+}
+
+/**
+ *  peer_assoc_add_npca_params() - Add NPCA params in peer assoc cmd
+ *  @buf_ptr: pointer to peer assoc cmd buffer.
+ *  @req: pointer to peer assoc request param
+ *
+ *  Return: pointer to new offset of cmd buffer
+ */
+static
+uint8_t *peer_assoc_add_npca_params(uint8_t *buf_ptr,
+				    struct peer_assoc_params *req)
+{
+	struct wmi_host_npca_param *npca_param = &req->npca_param;
+
+	wmi_peer_uhr_npca_op_params *cmd;
+
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
+		       sizeof(wmi_peer_uhr_npca_op_params));
+
+	buf_ptr += sizeof(uint32_t);
+
+	cmd = (wmi_peer_uhr_npca_op_params *)buf_ptr;
+	WMITLV_SET_HDR(&cmd->tlv_header,
+		       WMITLV_TAG_STRUC_wmi_peer_uhr_npca_op_params,
+		       WMITLV_GET_STRUCT_TLVLEN(wmi_peer_uhr_npca_op_params));
+
+	WMI_PEER_UHR_NPCA_OP_PARAM_PRIMARY_CHANNEL_SET(
+						cmd->npca_op_param,
+						npca_param->npca_pri_channel);
+	WMI_PEER_UHR_NPCA_OP_PARAM_MIN_DURATION_THRESHOLD_SET(
+					cmd->npca_op_param,
+					npca_param->npca_min_dur_threshold);
+	WMI_PEER_UHR_NPCA_OP_PARAM_SWITCH_DELAY_SET(
+						cmd->npca_op_param,
+						npca_param->npca_switch_delay);
+	WMI_PEER_UHR_NPCA_OP_PARAM_SWITCH_BACK_DELAY_SET(
+					cmd->npca_op_param,
+					npca_param->npca_switch_back_delay);
+	WMI_PEER_UHR_NPCA_OP_PARAM_INITIAL_QSRC_SET(cmd->npca_op_param,
+						    npca_param->npca_qsrc);
+	WMI_PEER_UHR_NPCA_OP_PARAM_MOPLEN_NPCA_SET(cmd->npca_op_param,
+						   npca_param->npca_moplen);
+	WMI_PEER_UHR_NPCA_OP_PARAM_DIS_SUBCHAN_BMAP_PRESENT_SET(
+				cmd->npca_op_param,
+				npca_param->npca_disabled_subchan_bm_present);
+	if (WMI_PEER_UHR_NPCA_OP_PARAM_DIS_SUBCHAN_BMAP_PRESENT_GET(
+							cmd->npca_op_param)) {
+		wmi_debug("Set NPCA disable subchannel bitmap");
+		WMI_PEER_UHR_NPCA_OP_PARAM1_DISABLED_SUBCHAN_BITMAP_SET(
+				cmd->npca_op_param1,
+				npca_param->npca_disabled_subchan_bm);
+	}
+	wmi_debug("Add NPCA TLV: NPCA param:%x", cmd->npca_op_param);
+
+	buf_ptr += sizeof(wmi_peer_uhr_npca_op_params);
+
+	return buf_ptr;
+}
+
 #else
 static inline void wmi_populate_service_11bn(uint32_t *wmi_service)
 {
@@ -4229,16 +4373,44 @@ uint32_t wmi_uhr_peer_assoc_params_len(struct peer_assoc_params *param)
 {
 	return 0;
 }
+
+static
+uint32_t peer_assoc_npca_params_size(struct peer_assoc_params *req)
+{
+	return 0;
+}
+
+static
+uint8_t *peer_assoc_add_npca_params(uint8_t *buf_ptr,
+				    struct peer_assoc_params *req)
+{
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC, 0);
+	return buf_ptr + WMI_TLV_HDR_SIZE;
+}
 #endif
 
 #if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
 static void wmi_populate_service_nan_standard_mode(uint32_t *wmi_service)
 {
 	wmi_service[wmi_service_nan_standard_mode_support] =
-					WMI_SERVICE_NAN_STANDARD_MODE_SUPPORT;
+				WMI_SERVICE_NAN_STANDARD_MODE_SUPPORT;
+	wmi_service[wmi_service_nan_ap_assisted_dfs_operation_support] =
+			WMI_SERVICE_NAN_AP_ASSISTED_DFS_OPERATION_SUPPORT;
 }
 #else
 static inline void wmi_populate_service_nan_standard_mode(uint32_t *wmi_service)
+{
+}
+#endif
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+static void wmi_populate_service_nan_offload_mode(uint32_t *wmi_service)
+{
+	wmi_service[wmi_service_nan_offload_mode_support] =
+				WMI_SERVICE_NAN_OFFLOAD_MODE_SUPPORT;
+}
+#else
+static inline void wmi_populate_service_nan_offload_mode(uint32_t *wmi_service)
 {
 }
 #endif
@@ -4573,7 +4745,8 @@ static QDF_STATUS send_peer_assoc_v2_cmd_tlv(wmi_unified_t wmi_handle,
 		sizeof(wmi_peer_assoc_cfp_params) +
 		/* wmi_peer_assoc_smd_params */
 		sizeof(wmi_peer_assoc_smd_params) +
-		wmi_uhr_peer_assoc_params_len(param);
+		wmi_uhr_peer_assoc_params_len(param) +
+		peer_assoc_npca_params_size(param);
 
 	buf = wmi_buf_alloc(wmi_handle, len);
 	if (!buf)
@@ -4641,9 +4814,11 @@ static QDF_STATUS send_peer_assoc_v2_cmd_tlv(wmi_unified_t wmi_handle,
 	WMITLV_SET_HDR(&smd->tlv_header,
 		       WMITLV_TAG_STRUC_wmi_peer_assoc_smd_params,
 		       WMITLV_GET_STRUCT_TLVLEN(wmi_peer_assoc_smd_params));
+	update_peer_assoc_smd_params(smd, param);
 	buf_ptr += sizeof(*smd);
 
 	buf_ptr = update_peer_flags_tlv_uhrinfo(cmd, param, buf_ptr);
+	buf_ptr = peer_assoc_add_npca_params(buf_ptr, param);
 	wmi_mtrace(WMI_PEER_ASSOC_V2_CMDID, cmd->vdev_id, 0);
 	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
 				   WMI_PEER_ASSOC_V2_CMDID);
@@ -5361,6 +5536,9 @@ static QDF_STATUS send_scan_chan_list_cmd_tlv(wmi_unified_t wmi_handle,
 			if (tchan_info->allow_ht)
 				WMI_SET_CHANNEL_FLAG(chan_info,
 						     WMI_CHAN_FLAG_ALLOW_HT);
+			if (tchan_info->allow_uhr)
+				WMI_SET_CHANNEL_FLAG(chan_info,
+						     WMI_CHAN_FLAG_ALLOW_UHR);
 			WMI_SET_CHANNEL_MODE(chan_info,
 					     tchan_info->phy_mode);
 
@@ -10550,6 +10728,37 @@ void wmi_copy_nan_resource_config(wmi_resource_config *resource_cfg,
 }
 #endif
 
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+static void
+wmi_copy_nan_offload_resource_config(wmi_resource_config *resource_cfg,
+				     target_resource_config *tgt_res_cfg)
+{
+	resource_cfg->enable_nan_ofld_mode =
+				tgt_res_cfg->nan_offload_mode_enable ? 1 : 0;
+}
+#else
+static inline void
+wmi_copy_nan_offload_resource_config(wmi_resource_config *resource_cfg,
+				     target_resource_config *tgt_res_cfg)
+{
+}
+#endif
+
+#ifdef DRIVER_PASSTHRU_MODE
+static void
+wmi_set_passthru_rx_reorder_support(wmi_resource_config *resource_cfg)
+{
+	WMI_RSRC_CFG_HOST_SERVICE_FLAG_PASSTHRU_RX_REORDER_SET(
+		resource_cfg->host_service_flags, 1);
+	wmi_info("Passthru re-order supported");
+}
+#else
+static inline void
+wmi_set_passthru_rx_reorder_support(wmi_resource_config *resource_cfg)
+{
+}
+#endif
+
 static
 void wmi_copy_resource_config(wmi_unified_t wmi_handle,
 			      wmi_resource_config *resource_cfg,
@@ -10826,6 +11035,8 @@ void wmi_copy_resource_config(wmi_unified_t wmi_handle,
 		resource_cfg->host_service_flags,
 		tgt_res_cfg->is_host_dfs_320mhz_bangradar_supported);
 
+	wmi_set_passthru_rx_reorder_support(resource_cfg);
+
 	WMI_RSRC_CFG_HOST_SERVICE_FLAG_LPI_SP_MODE_SUPPORT_SET(
 		resource_cfg->host_service_flags,
 		tgt_res_cfg->is_6ghz_sp_pwrmode_supp_enabled);
@@ -10911,6 +11122,11 @@ void wmi_copy_resource_config(wmi_unified_t wmi_handle,
 		WMI_RSRC_CFG_HOST_SERVICE_FLAG_SMD_BSS_TRANSITION_SET(
 				resource_cfg->host_service_flags, 1);
 	wmi_copy_nan_resource_config(resource_cfg, tgt_res_cfg);
+	wmi_copy_nan_offload_resource_config(resource_cfg, tgt_res_cfg);
+
+	if (tgt_res_cfg->iot_temporal_mode_enabled)
+		WMI_RSRC_CFG_NAN_CONFIG_ENABLE_NAN_TEMPORAL_IOT_MODE_SET(
+				resource_cfg->nan_config_word, 1);
 }
 
 #ifdef FEATURE_SET
@@ -10935,6 +11151,8 @@ static WMI_VENDOR1_REQ2_VERSION convert_host_to_target_vendor1_req2_version(
 		return WMI_VENDOR1_REQ2_VERSION_3_50;
 	case WMI_HOST_VENDOR1_REQ2_VERSION_3_61:
 		return WMI_VENDOR1_REQ2_VERSION_3_61;
+	case WMI_HOST_VENDOR1_REQ2_VERSION_3_70:
+		return WMI_VENDOR1_REQ2_VERSION_3_70;
 	default:
 		return WMI_VENDOR1_REQ2_VERSION_3_00;
 	}
@@ -10971,6 +11189,8 @@ static WMI_VENDOR1_REQ1_VERSION convert_host_to_target_vendor1_req1_version(
 		return WMI_VENDOR1_REQ1_VERSION_4_40;
 	case WMI_HOST_VENDOR1_REQ1_VERSION_4_50:
 		return WMI_VENDOR1_REQ1_VERSION_4_50;
+	case WMI_HOST_VENDOR1_REQ1_VERSION_4_60:
+		return WMI_VENDOR1_REQ1_VERSION_4_60;
 	default:
 		return WMI_VENDOR1_REQ1_VERSION_3_00;
 	}
@@ -10997,7 +11217,11 @@ static WMI_WIFI_STANDARD convert_host_to_target_wifi_standard(
 		return WMI_WIFI_STANDARD_6E;
 	case WMI_HOST_WIFI_STANDARD_7:
 		return WMI_WIFI_STANDARD_7;
+	case WMI_HOST_WIFI_STANDARD_8:
+		return WMI_WIFI_STANDARD_8;
 	default:
+		wmi_err("Unknown wifi standard %d, defaulting to WiFi 4",
+			wifi_standard);
 		return WMI_WIFI_STANDARD_4;
 	}
 }
@@ -15313,9 +15537,20 @@ static QDF_STATUS extract_profile_data_tlv(wmi_unified_t wmi_handle,
 	WMI_WLAN_PROFILE_DATA_EVENTID_param_tlvs *param_buf;
 	wmi_wlan_profile_t *ev;
 
+	if (!profile_data) {
+		wmi_err("Null profile_data");
+		return QDF_STATUS_E_INVAL;
+	}
+
 	param_buf = (WMI_WLAN_PROFILE_DATA_EVENTID_param_tlvs *)evt_buf;
 	if (!param_buf) {
 		wmi_err("Invalid profile data event buf");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (idx >= param_buf->num_profile_data) {
+		wmi_err("Invalid profile data index: %u, max: %u",
+			idx, param_buf->num_profile_data);
 		return QDF_STATUS_E_INVAL;
 	}
 
@@ -16217,6 +16452,60 @@ static QDF_STATUS extract_sar_cap_service_ready_ext2_tlv(
 	return QDF_STATUS_SUCCESS;
 }
 
+#if defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)
+/**
+ * extract_rtt_peer_meas_caps_service_ready_ext2_tlv() - extract RTT/FTM
+ *       peer measurement capabilities from service ready ext2 event
+ * @wmi_handle: wmi handle
+ * @event: pointer to event buffer
+ * @caps: pointer to wifi_pos_pmsr_fw_caps to fill
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+static QDF_STATUS
+extract_rtt_peer_meas_caps_service_ready_ext2_tlv(
+				wmi_unified_t wmi_handle,
+				uint8_t *event,
+				struct wifi_pos_pmsr_fw_caps *caps)
+{
+	WMI_SERVICE_READY_EXT2_EVENTID_param_tlvs *param_buf;
+	wmi_rtt_peer_meas_capabilities *fw_caps;
+
+	param_buf = (WMI_SERVICE_READY_EXT2_EVENTID_param_tlvs *)event;
+	if (!param_buf) {
+		wmi_err("Invalid event buffer");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	fw_caps = param_buf->rtt_peer_meas_caps;
+	if (!fw_caps) {
+		wmi_err("peer meas caps TLV not present in service ready ext2");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	caps->support_flag              = fw_caps->support_flag;
+	caps->max_peers                 = fw_caps->max_peers;
+	caps->pd_max_peers              = fw_caps->pd_max_peers;
+	caps->ftm_support_flag          = fw_caps->ftm_support_flag;
+	caps->supported_bw_bitmap       = fw_caps->supported_bw_bitmap;
+	caps->supported_preamble_bitmap = fw_caps->supported_preamble_bitmap;
+	caps->capabilities              = fw_caps->capabilities;
+	caps->ranging_11az_parameters   = fw_caps->ranging_11az_parameters;
+	caps->min_interval_edca_ms      = fw_caps->min_interval_edca_ms;
+	caps->min_interval_ntb_ms       = fw_caps->min_interval_ntb_ms;
+	caps->valid                     = true;
+
+	wmi_debug("RTT peer meas caps: support_flag=0x%x max_peers=%u pd_max_peers=0x%x ftm_flag=0x%x bw=0x%x preamble=0x%x caps=0x%x az_params=0x%x edca_ms=%u ntb_ms=%u",
+		  caps->support_flag, caps->max_peers, caps->pd_max_peers,
+		  caps->ftm_support_flag, caps->supported_bw_bitmap,
+		  caps->supported_preamble_bitmap, caps->capabilities,
+		  caps->ranging_11az_parameters,
+		  caps->min_interval_edca_ms, caps->min_interval_ntb_ms);
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_RTT_11AZ_SUPPORT */
+
 /**
  * extract_hw_mode_cap_service_ready_ext_tlv() -
  *       extract HW mode cap from service ready event
@@ -16658,6 +16947,13 @@ static void extract_mac_phy_cap_uhrcaps(
 		     &mac_phy_caps2->uhr_cap_phy_info_5G,
 		     sizeof(param->uhr_cap_phy_info_5G));
 
+	qdf_mem_copy(&param->uhr_cap_dbe_info_2G,
+		     &mac_phy_caps2->uhr_cap_dbe_info_2G,
+		     sizeof(param->uhr_cap_dbe_info_2G));
+	qdf_mem_copy(&param->uhr_cap_dbe_info_5G,
+		     &mac_phy_caps2->uhr_cap_dbe_info_5G,
+		     sizeof(param->uhr_cap_dbe_info_5G));
+
 	wmi_debug("uhr mac caps: mac cap_info_2G %x, mac cap_info_5G %x",
 		  mac_phy_caps2->uhr_cap_mac_info_2G[0],
 		  mac_phy_caps2->uhr_cap_mac_info_5G[0]);
@@ -16675,13 +16971,67 @@ static void extract_mac_phy_cap_uhrcaps(
 			       i, param->uhr_cap_phy_info_5G[i]);
 	}
 }
+
+/**
+ * extract_mac_phy_npca_cap - api to extract NPCA capabilities
+ * @param: host ext2 mac phy capabilities
+ * @mac_phy_caps2: ext2 mac phy capabilities
+ *
+ * Return: void
+ */
+static
+void extract_mac_phy_npca_cap(struct wlan_psoc_host_mac_phy_caps_ext2 *param,
+			      WMI_MAC_PHY_CAPABILITIES_EXT2 *mac_phy_caps2)
+{
+	if (!param || !mac_phy_caps2)
+		return;
+
+	param->npca_support =
+		WMI_UHRCAP_MAC_NPCA_GET(mac_phy_caps2->uhr_cap_mac_info_2G) ||
+		WMI_UHRCAP_MAC_NPCA_GET(mac_phy_caps2->uhr_cap_mac_info_5G);
+	wmi_nofl_debug("NPCA target support: %d", param->npca_support);
+}
 #else
 static void extract_mac_phy_cap_uhrcaps(
 	struct wlan_psoc_host_mac_phy_caps_ext2 *param,
 	WMI_MAC_PHY_CAPABILITIES_EXT2 *mac_phy_caps2)
 {
 }
+
+static
+void extract_mac_phy_npca_cap(struct wlan_psoc_host_mac_phy_caps_ext2 *param,
+			      WMI_MAC_PHY_CAPABILITIES_EXT2 *mac_phy_caps2)
+{}
 #endif
+
+static QDF_STATUS extract_mac_phy_caps_ext2_tlv(
+			uint8_t *event, uint8_t hw_mode_id, uint8_t phy_id,
+			uint8_t phy_idx,
+			struct wlan_psoc_host_mac_phy_caps_ext2 *param)
+{
+	WMI_SERVICE_READY_EXT2_EVENTID_param_tlvs *param_buf;
+	WMI_MAC_PHY_CAPABILITIES_EXT2 *mac_phy_caps2 = NULL;
+
+	if (!event) {
+		wmi_err("null evt_buf");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	param_buf = (WMI_SERVICE_READY_EXT2_EVENTID_param_tlvs *)event;
+
+	if (phy_idx < param_buf->num_mac_phy_caps2)
+		mac_phy_caps2 = &param_buf->mac_phy_caps2[phy_idx];
+
+	if (qdf_unlikely(!mac_phy_caps2) ||
+	    hw_mode_id != mac_phy_caps2->hw_mode_id ||
+	    phy_id != mac_phy_caps2->phy_id)
+		return QDF_STATUS_SUCCESS;
+
+	extract_mac_phy_cap_uhrcaps(param, mac_phy_caps2);
+	extract_mac_phy_npca_cap(param, mac_phy_caps2);
+
+	return QDF_STATUS_SUCCESS;
+}
 
 static QDF_STATUS extract_mac_phy_cap_service_ready_ext2_tlv(
 			wmi_unified_t wmi_handle,
@@ -16691,7 +17041,6 @@ static QDF_STATUS extract_mac_phy_cap_service_ready_ext2_tlv(
 {
 	WMI_SERVICE_READY_EXT2_EVENTID_param_tlvs *param_buf;
 	WMI_MAC_PHY_CAPABILITIES_EXT *mac_phy_caps;
-	WMI_MAC_PHY_CAPABILITIES_EXT2 *mac_phy_caps2 = NULL;
 
 	if (!event) {
 		wmi_err("null evt_buf");
@@ -16707,8 +17056,6 @@ static QDF_STATUS extract_mac_phy_cap_service_ready_ext2_tlv(
 		return QDF_STATUS_E_INVAL;
 
 	mac_phy_caps = &param_buf->mac_phy_caps[phy_idx];
-	if (param_buf->num_mac_phy_caps2)
-		mac_phy_caps2 = &param_buf->mac_phy_caps2[phy_idx];
 
 	if ((hw_mode_id != mac_phy_caps->hw_mode_id) ||
 	    (phy_id != mac_phy_caps->phy_id))
@@ -16727,12 +17074,8 @@ static QDF_STATUS extract_mac_phy_cap_service_ready_ext2_tlv(
 	extract_mac_phy_msdcap(param, mac_phy_caps);
 	extract_mac_phy_ext_mldcap(param, mac_phy_caps);
 
-	if (qdf_unlikely(!mac_phy_caps2) ||
-	    hw_mode_id != mac_phy_caps2->hw_mode_id ||
-	    phy_id != mac_phy_caps2->phy_id)
-		return QDF_STATUS_SUCCESS;
-
-	extract_mac_phy_cap_uhrcaps(param, mac_phy_caps2);
+	extract_mac_phy_caps_ext2_tlv(event, hw_mode_id, phy_id, phy_idx,
+				      param);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -17670,6 +18013,9 @@ static void reg_print_ap_power_type_6ghz(enum reg_6g_ap_type ap_type)
 	case REG_VERY_LOW_POWER_AP:
 		wmi_nofl_debug("AP Power type %s", "VERY LOW POWER INDOOR");
 		break;
+	case REG_GEO_FENCED_VARIABLE_POWER_AP:
+		wmi_nofl_debug("AP Power type %s", "GEO-FENCED VARIABLE POWER");
+		break;
 	default:
 		wmi_nofl_debug("Invalid AP Power type %u", ap_type);
 	}
@@ -18245,6 +18591,11 @@ static QDF_STATUS extract_reg_chan_list_ext_update_event_tlv(
 	reg_info->phybitmap = convert_phybitmap_tlv(
 			ext_chan_list_event_hdr->phybitmap);
 	reg_info->offload_enabled = true;
+	if (ext_chan_list_event_hdr->num_phy > PSOC_MAX_PHY_REG_CAP) {
+		wmi_err_rl("Invalid num_phy: %u",
+			   ext_chan_list_event_hdr->num_phy);
+		return QDF_STATUS_E_FAILURE;
+	}
 	reg_info->num_phy = ext_chan_list_event_hdr->num_phy;
 	reg_info->phy_id = wmi_handle->ops->convert_phy_id_target_to_host(
 				wmi_handle, ext_chan_list_event_hdr->phy_id);
@@ -20920,6 +21271,205 @@ extract_pasn_peer_delete_req_event_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 }
 
 static QDF_STATUS
+extract_rtt_peer_meas_report_ev_tlv(wmi_unified_t wmi_handle, void *evt_buf,
+				    struct wifi_pos_peer_meas_report *dst)
+{
+	WMI_RTT_PEER_MEAS_REPORT_EVENTID_param_tlvs *param_buf;
+	wmi_rtt_peer_meas_report_event_fixed_param *fixed_param;
+	wmi_rtt_peer_meas_report_peer_meas_result_info *buf;
+	struct wifi_pos_peer_meas_result *res;
+	uint32_t i, flags, wmi_ch_width;
+
+	param_buf =
+		(WMI_RTT_PEER_MEAS_REPORT_EVENTID_param_tlvs *)evt_buf;
+	if (!param_buf) {
+		wmi_err("Invalid RTT peer meas report evt buffer");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	fixed_param = param_buf->fixed_param;
+	if (!fixed_param) {
+		wmi_err("NULL fixed param in RTT peer meas report");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (param_buf->num_peer_meas_result_info >
+	    ((WMI_SVC_MSG_MAX_SIZE - sizeof(*fixed_param)) /
+	     sizeof(wmi_rtt_peer_meas_report_peer_meas_result_info))) {
+		wmi_err("Invalid TLV size for peer_meas_result_info");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (param_buf->num_peer_meas_result_info > WLAN_MAX_11AZ_PEERS) {
+		wmi_err("Too many peer meas results: %u",
+			param_buf->num_peer_meas_result_info);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	dst->req_id = fixed_param->req_id;
+	dst->vdev_id = (uint8_t)fixed_param->vdev_id;
+	dst->num_peers = (uint8_t)param_buf->num_peer_meas_result_info;
+
+	buf = param_buf->peer_meas_result_info;
+	if (!buf && dst->num_peers) {
+		wmi_err("NULL peer_meas_result_info TLV");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	for (i = 0; i < dst->num_peers; i++, buf++) {
+		res = &dst->peer_result[i];
+
+		WMI_MAC_ADDR_TO_CHAR_ARRAY(&buf->dest_mac,
+					   res->peer_mac.bytes);
+
+		if (buf->status == WMI_RTT_PEER_MEAS_STATUS_SUCCESS)
+			res->status = WIFI_POS_RTT_PEER_MEAS_STATUS_OK;
+		else
+			res->status = WIFI_POS_RTT_PEER_MEAS_STATUS_FAIL;
+
+		flags = buf->result_flag;
+		res->final =
+			WMI_RTT_PEER_MEAS_REPORT_RESULT_FLAG_FINAL_GET(flags);
+		res->tb_ranging =
+			WMI_RTT_PEER_MEAS_REPORT_RESULT_FLAG_TB_RANGING_GET(flags);
+		res->ntb_ranging =
+			WMI_RTT_PEER_MEAS_REPORT_RESULT_FLAG_NTB_RANGING_GET(flags);
+		res->ap_tsf_valid =
+			WMI_RTT_PEER_MEAS_REPORT_RESULT_FLAG_AP_TSF_VALID_GET(flags);
+		res->is_delayed_lmr =
+			WMI_RTT_PEER_MEAS_REPORT_RESULT_FLAG_IS_DELAYED_LMR_GET(flags);
+		res->meas_type =
+			WMI_RTT_PEER_MEAS_REPORT_RESULT_FLAG_MEAS_TYPE_GET(flags);
+
+		res->burst_idx =
+			WMI_RTT_PEER_MEAS_REPORT_BURST_INFO_BURST_INDEX_GET(
+							buf->burst_info);
+		res->burst_count =
+			WMI_RTT_PEER_MEAS_REPORT_BURST_INFO_NUM_BURSTS_EXP_GET(
+							buf->burst_info);
+		res->burst_duration =
+			WMI_RTT_PEER_MEAS_REPORT_BURST_PARAMS_BURST_DURATION_GET(
+							buf->burst_params);
+		res->burst_period =
+			WMI_RTT_PEER_MEAS_REPORT_BURST_PARAMS_BURST_PERIOD_GET(
+							buf->burst_params);
+		res->ftms_per_burst =
+			WMI_RTT_PEER_MEAS_REPORT_BURST_PARAMS_FTMS_PER_BURST_GET(
+							buf->burst_params);
+
+		res->rssi_avg = (uint32_t)buf->rssi.rssi_avg_dbm;
+		res->rssi_spread = (uint32_t)buf->rssi.rssi_spread_db;
+
+		res->rtt_avg =
+			((uint64_t)buf->rtt.rtt_avg_ps.part.value_h32 << 32) |
+			buf->rtt.rtt_avg_ps.part.value_l32;
+		res->rtt_variance =
+			((uint64_t)buf->rtt.rtt_variance_ps.part.value_h32 << 32) |
+			buf->rtt.rtt_variance_ps.part.value_l32;
+		res->rtt_spread =
+			((uint64_t)buf->rtt.rtt_spread_ps.part.value_h32 << 32) |
+			buf->rtt.rtt_spread_ps.part.value_l32;
+
+		res->dist_avg_mm =
+			((uint64_t)buf->dist.dist_avg_mm.part.value_h32 << 32) |
+			buf->dist.dist_avg_mm.part.value_l32;
+		res->dist_variance_mm =
+			((uint64_t)buf->dist.dist_variance_mm.part.value_h32 << 32) |
+			buf->dist.dist_variance_mm.part.value_l32;
+		res->dist_spread_mm =
+			((uint64_t)buf->dist.dist_spread_mm.part.value_h32 << 32) |
+			buf->dist.dist_spread_mm.part.value_l32;
+
+		res->min_time_between_meas =
+				buf->min_time_between_measurements;
+		res->max_time_between_meas =
+				buf->max_time_between_measurements;
+		res->num_tx_sts =
+			WMI_RTT_PEER_MEAS_REPORT_11AZ_PARAMS_MAX_I2R_STS_GET(buf->ftm_11az_params);
+		res->num_rx_sts =
+			WMI_RTT_PEER_MEAS_REPORT_11AZ_PARAMS_MAX_R2I_STS_GET(buf->ftm_11az_params);
+		res->tx_ltf_repetition_count =
+			WMI_RTT_PEER_MEAS_REPORT_11AZ_PARAMS_MAX_I2R_REP_GET(buf->ftm_11az_params);
+		res->rx_ltf_repetition_count =
+			WMI_RTT_PEER_MEAS_REPORT_11AZ_PARAMS_MAX_R2I_REP_GET(buf->ftm_11az_params);
+
+		res->availability_window_duration =
+			WMI_RTT_PEER_MEAS_REPORT_AW_PARAMS_AW_DURATION_GET(
+						buf->avail_window_params);
+		res->nominal_time =
+			WMI_RTT_PEER_MEAS_REPORT_AW_PARAMS_NOMINAL_TIME_MS_GET(
+						buf->avail_window_params);
+		res->meas_per_aw =
+			WMI_RTT_PEER_MEAS_REPORT_AW_PARAMS_MEAS_PER_AW_GET(
+						buf->avail_window_params);
+
+		wmi_ch_width = WMI_RTT_PEER_MEAS_REPORT_CHAN_CODE_BW_GET(
+						buf->ftm_ie_channel_code);
+		res->channel_bw =
+			target_if_wmi_chan_width_to_phy_ch_width(wmi_ch_width);
+		res->preamble =
+			WMI_RTT_PEER_MEAS_REPORT_CHAN_CODE_PREAMBLE_GET(
+						buf->ftm_ie_channel_code);
+
+		res->tx_mcs = WMI_RTT_PEER_MEAS_REPORT_RATE_INFO1_MCS_IDX_GET(
+							buf->tx_rate_info_1);
+		res->tx_nss = WMI_RTT_PEER_MEAS_REPORT_RATE_INFO1_NSS_GET(
+							buf->tx_rate_info_1);
+		res->tx_bw = WMI_RTT_PEER_MEAS_REPORT_RATE_INFO1_BW_GET(
+							buf->tx_rate_info_1);
+		res->tx_gi = WMI_RTT_PEER_MEAS_REPORT_RATE_INFO1_GI_GET(
+							buf->tx_rate_info_1);
+
+		res->rx_mcs = WMI_RTT_PEER_MEAS_REPORT_RATE_INFO1_MCS_IDX_GET(
+							buf->rx_rate_info_1);
+		res->rx_nss = WMI_RTT_PEER_MEAS_REPORT_RATE_INFO1_NSS_GET(
+							buf->rx_rate_info_1);
+		res->rx_bw = WMI_RTT_PEER_MEAS_REPORT_RATE_INFO1_BW_GET(
+							buf->rx_rate_info_1);
+		res->rx_gi = WMI_RTT_PEER_MEAS_REPORT_RATE_INFO1_GI_GET(
+							buf->rx_rate_info_1);
+
+		res->num_ftmr_successes = buf->num_ftmr_successes;
+		res->num_ftmr_attempts = buf->num_ftmr_attempts;
+
+		wmi_debug("res[%u]: peer_mac=" QDF_MAC_ADDR_FMT, i,
+			  QDF_MAC_ADDR_REF(res->peer_mac.bytes));
+		wmi_debug("status:%d final:%d tb_ranging:%d ntb_ranging:%d ap_tsf_valid:%d",
+			  res->status, res->final, res->tb_ranging,
+			  res->ntb_ranging, res->ap_tsf_valid);
+		wmi_debug("is_delayed_lmr:%d meas_type:%d burst_idx:%u burst_count:%u",
+			  res->is_delayed_lmr, res->meas_type, res->burst_idx,
+			  res->burst_count);
+		wmi_debug("burst_duration:%u burst_period:%u ftms_per_burst:%u rssi_avg:%u",
+			  res->burst_duration, res->burst_period,
+			  res->ftms_per_burst, res->rssi_avg);
+		wmi_debug("rssi_spread:%u rtt_avg:%llu rtt_variance:%llu rtt_spread:%llu",
+			  res->rssi_spread, res->rtt_avg, res->rtt_variance,
+			  res->rtt_spread);
+		wmi_debug("dist_avg_mm:%llu dist_variance_mm:%llu dist_spread_mm:%llu",
+			  res->dist_avg_mm, res->dist_variance_mm,
+			  res->dist_spread_mm);
+		wmi_debug("min_time_between_meas:%u max_time_between_meas:%u num_tx_sts:%u",
+			  res->min_time_between_meas,
+			  res->max_time_between_meas, res->num_tx_sts);
+		wmi_debug("num_rx_sts:%u tx_ltf_repetition_count:%u rx_ltf_repetition_count:%u",
+			  res->num_rx_sts, res->tx_ltf_repetition_count,
+			  res->rx_ltf_repetition_count);
+		wmi_debug("availability_window_duration:%u nominal_time:%u meas_per_aw:%u",
+			  res->availability_window_duration, res->nominal_time,
+			  res->meas_per_aw);
+		wmi_debug("channel_bw:%u preamble:%u tx_mcs:%u tx_nss:%u tx_bw:%u tx_gi:%u rx_mcs:%u rx_nss:%u rx_bw:%u rx_gi:%u",
+			  res->channel_bw, res->preamble, res->tx_mcs,
+			  res->tx_nss, res->tx_bw, res->tx_gi, res->rx_mcs,
+			  res->rx_nss, res->rx_bw, res->rx_gi);
+		wmi_debug("num_ftmr_successes:%u num_ftmr_attempts:%u",
+			  res->num_ftmr_successes, res->num_ftmr_attempts);
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
 send_rtt_pasn_auth_status_cmd_tlv(wmi_unified_t wmi_handle,
 				  struct wlan_pasn_auth_status *data)
 {
@@ -21093,6 +21643,188 @@ send_rtt_pasn_deauth_cmd_tlv(wmi_unified_t wmi_handle,
 				      WMI_RTT_PASN_DEAUTH_CMD);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		wmi_err("Failed to send pasn deauth command ret = %d", status);
+		wmi_buf_free(buf);
+	}
+
+	return status;
+}
+#endif /* WLAN_FEATURE_RTT_11AZ_SUPPORT */
+
+#if defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)
+static QDF_STATUS
+send_rtt_peer_meas_cancel_cmd_tlv(wmi_unified_t wmi_handle, uint32_t req_id)
+{
+	QDF_STATUS status;
+	wmi_buf_t buf;
+	wmi_rtt_peer_meas_cancel_meas_cmd_fix_param *fixed_param;
+	size_t len = sizeof(*fixed_param);
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf) {
+		wmi_err("wmi_buf_alloc failed");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	fixed_param =
+		(wmi_rtt_peer_meas_cancel_meas_cmd_fix_param *)
+		wmi_buf_data(buf);
+	WMITLV_SET_HDR(&fixed_param->tlv_header,
+		       WMITLV_TAG_STRUC_wmi_rtt_peer_meas_cancel_meas_cmd_fix_param,
+		       WMITLV_GET_STRUCT_TLVLEN(
+		       wmi_rtt_peer_meas_cancel_meas_cmd_fix_param));
+	fixed_param->req_id = req_id;
+
+	wmi_mtrace(WMI_RTT_PEER_MEAS_CANCEL_CMDID, 0, req_id);
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_RTT_PEER_MEAS_CANCEL_CMDID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to send RTT peer measurement cancel command ret = %d",
+			status);
+		wmi_buf_free(buf);
+	}
+
+	return status;
+}
+
+static QDF_STATUS
+send_rtt_peer_meas_req_cmd_tlv(wmi_unified_t wmi_handle,
+			       struct wmi_rtt_peer_meas_req_cmd_params *params)
+{
+	QDF_STATUS status;
+	wmi_buf_t buf;
+	uint8_t *buf_ptr;
+	wmi_rtt_peer_meas_req_cmd_fixed_param *fixed_param;
+	wmi_rtt_peer_meas_req_peer_info *peer_info;
+	uint32_t n_peers = params->n_peers;
+	uint32_t i;
+	size_t len = sizeof(*fixed_param) +
+		     WMI_TLV_HDR_SIZE +
+		     n_peers * sizeof(*peer_info);
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf) {
+		wmi_err("wmi_buf_alloc failed");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	buf_ptr = wmi_buf_data(buf);
+	fixed_param = (wmi_rtt_peer_meas_req_cmd_fixed_param *)buf_ptr;
+	WMITLV_SET_HDR(&fixed_param->tlv_header,
+		       WMITLV_TAG_STRUC_wmi_rtt_peer_meas_req_cmd_fixed_param,
+		       WMITLV_GET_STRUCT_TLVLEN(
+		       wmi_rtt_peer_meas_req_cmd_fixed_param));
+	fixed_param->req_id  = params->req_id;
+	fixed_param->vdev_id = params->vdev_id;
+	fixed_param->timeout = params->timeout;
+	WMI_CHAR_ARRAY_TO_MAC_ADDR(params->random_mac_addr,
+				   &fixed_param->random_mac_addr);
+	wmi_debug("rtt_peer_meas_req_cmd: req_id=%u vdev_id=%u timeout=%u random_mac=" QDF_MAC_ADDR_FMT " mac_addr_rand=%d n_peers=%u",
+		  params->req_id, params->vdev_id, params->timeout,
+		  QDF_MAC_ADDR_REF(params->random_mac_addr),
+		  params->mac_addr_randomization, params->n_peers);
+
+	buf_ptr += sizeof(*fixed_param);
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
+		       n_peers * sizeof(*peer_info));
+	buf_ptr += WMI_TLV_HDR_SIZE;
+
+	peer_info = (wmi_rtt_peer_meas_req_peer_info *)buf_ptr;
+	for (i = 0; i < n_peers; i++) {
+		WMI_HOST_WLAN_PHY_MODE fw_phy_mode;
+
+		WMITLV_SET_HDR(&peer_info[i].tlv_header,
+			       WMITLV_TAG_STRUC_wmi_rtt_peer_meas_req_peer_info,
+			       WMITLV_GET_STRUCT_TLVLEN(
+			       wmi_rtt_peer_meas_req_peer_info));
+		WMI_CHAR_ARRAY_TO_MAC_ADDR(params->peers[i].dest_mac,
+					   &peer_info[i].dest_mac);
+
+		peer_info[i].channel.mhz = params->peers[i].ch_freq;
+		peer_info[i].channel.band_center_freq1 =
+				params->peers[i].ch_freq_seg1;
+		peer_info[i].channel.band_center_freq2 =
+				params->peers[i].ch_freq_seg2;
+		fw_phy_mode =
+			wmi_host_to_fw_phymode(params->peers[i].ch_phymode);
+		WMI_SET_CHANNEL_MODE(&peer_info[i].channel, fw_phy_mode);
+
+		/* Request Flags */
+		peer_info[i].request_flag = 0;
+		WMI_RTT_PEER_MEAS_REQ_FLAG_REPORT_AP_TSF_SET(peer_info[i].request_flag,
+							     params->peers[i].report_ap_tsf);
+		WMI_RTT_PEER_MEAS_REQ_FLAG_PD_REQUEST_SET(peer_info[i].request_flag,
+							  params->peers[i].pd_request);
+
+		peer_info[i].preamble = params->peers[i].preamble;
+
+		/* Control flags */
+		peer_info[i].control_flag = 0;
+		WMI_RTT_PEER_MEAS_REQ_CTRL_FLAG_FTM_REQUESTED_SET(peer_info[i].control_flag,
+								  params->peers[i].ftm_requested);
+		WMI_RTT_PEER_MEAS_REQ_CTRL_FLAG_ASAP_MODE_SET(peer_info[i].control_flag,
+							      params->peers[i].asap_mode);
+		WMI_RTT_PEER_MEAS_REQ_CTRL_FLAG_LCI_REQ_SET(peer_info[i].control_flag,
+							    params->peers[i].lci_req);
+		WMI_RTT_PEER_MEAS_REQ_CTRL_FLAG_LOC_CIVIC_REQ_SET(peer_info[i].control_flag,
+								  params->peers[i].loc_civic_req);
+		WMI_RTT_PEER_MEAS_REQ_CTRL_FLAG_TB_RANGING_SET(peer_info[i].control_flag,
+							       params->peers[i].tb_ranging);
+		WMI_RTT_PEER_MEAS_REQ_CTRL_FLAG_NTB_RANGING_SET(peer_info[i].control_flag,
+								params->peers[i].ntb_ranging);
+		WMI_RTT_PEER_MEAS_REQ_CTRL_FLAG_I2R_LMR_FEEDBACK_SET(peer_info[i].control_flag,
+								     params->peers[i].i2r_lmr_feedback);
+		WMI_RTT_PEER_MEAS_REQ_CTRL_FLAG_RSTA_ROLE_SET(peer_info[i].control_flag,
+							      params->peers[i].rsta_role);
+		/* TODO: Set range report once its supported */
+		WMI_RTT_PEER_MEAS_REQ_CTRL_FLAG_SUPPRESS_PD_RESULT_SET(peer_info[i].control_flag,
+								       params->peers[i].suppress_range_results);
+
+		peer_info[i].burst_period = params->peers[i].burst_period;
+
+		peer_info[i].burst_info = 0;
+		WMI_RTT_PEER_MEAS_REQ_BURST_INFO_FTMR_RETRIES_SET(peer_info[i].burst_info,
+								  params->peers[i].ftmr_retries);
+		WMI_RTT_PEER_MEAS_REQ_BURST_INFO_FTMS_PER_BURST_SET(peer_info[i].burst_info,
+								    params->peers[i].ftms_per_burst);
+		WMI_RTT_PEER_MEAS_REQ_BURST_INFO_BURST_DURATION_SET(peer_info[i].burst_info,
+								    params->peers[i].burst_duration);
+		WMI_RTT_PEER_MEAS_REQ_BURST_INFO_NUM_BURST_EXP_SET(peer_info[i].burst_info,
+								   params->peers[i].num_burst_exp);
+
+		peer_info[i].min_time_between_measurements =
+			params->peers[i].min_time_between_measurements;
+		peer_info[i].max_time_between_measurements =
+			params->peers[i].max_time_between_measurements;
+
+		peer_info[i].availibility_sub_elem = 0;
+		WMI_RTT_PEER_MEAS_REQ_AW_SUB_ELEM_NOMINAL_TIME_SET(peer_info[i].availibility_sub_elem,
+								   params->peers[i].nominal_time);
+		WMI_RTT_PEER_MEAS_REQ_AW_SUB_ELEM_MEAS_PER_AW_SET(peer_info[i].availibility_sub_elem,
+								  params->peers[i].measurements_per_aw);
+		WMI_RTT_PEER_MEAS_REQ_AW_SUB_ELEM_AW_DURATION_SET(peer_info[i].availibility_sub_elem,
+								  params->peers[i].aw_duration);
+		wmi_err("peer[%u]: dest_mac="QDF_MAC_ADDR_FMT" mhz=%u freq1=%u freq2=%u phymode:%d req_flag=0x%x preamble=0x%x ctrl_flag=0x%x burst_per=%u burst_info=0x%x min_time=%u max_time=%u avail_sub_elem=0x%x",
+			i, QDF_MAC_ADDR_REF(params->peers[i].dest_mac),
+			params->peers[i].ch_freq,
+			params->peers[i].ch_freq_seg1,
+			params->peers[i].ch_freq_seg2,
+			fw_phy_mode, peer_info[i].request_flag,
+			params->peers[i].preamble,
+			peer_info[i].control_flag,
+			params->peers[i].burst_period,
+			peer_info[i].burst_info,
+			params->peers[i].min_time_between_measurements,
+			params->peers[i].max_time_between_measurements,
+			peer_info[i].availibility_sub_elem);
+	}
+
+	wmi_mtrace(WMI_RTT_PEER_MEAS_REQ_CMDID, params->vdev_id,
+		   params->req_id);
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_RTT_PEER_MEAS_REQ_CMDID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to send RTT peer measurement request command ret = %d",
+			status);
 		wmi_buf_free(buf);
 	}
 
@@ -21707,6 +22439,7 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 	wmi_roam_trigger_kickout    *kickout_data = NULL;
 	wmi_roam_result             *roam_result = NULL;
 	wmi_roam_scan_info          *scan_info = NULL;
+	bool db2dbm_enable;
 
 	param_buf = (WMI_ROAM_STATS_EVENTID_param_tlvs *)evt_buf;
 	if (!param_buf) {
@@ -21726,6 +22459,9 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 	}
 
 	trig->present = true;
+
+	db2dbm_enable = wmi_service_enabled(wmi_handle,
+					    wmi_service_hw_db2dbm_support);
 
 	if (param_buf->roam_scan_info &&
 	    idx < param_buf->num_roam_scan_info)
@@ -21753,12 +22489,18 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 			wmi_convert_fw_to_cm_trig_reason(trig_reason);
 		trig->trigger_sub_reason =
 			wmi_convert_roam_sub_reason(src_data->trigger_sub_reason);
-		trig->current_rssi = src_data->current_rssi;
+		if (!db2dbm_enable)
+			trig->current_rssi = qdf_abs(
+						src_data->current_rssi +
+						WMI_NOISE_FLOOR_DBM_DEFAULT);
+		else
+			trig->current_rssi = src_data->current_rssi;
 		trig->timestamp = src_data->timestamp;
 		trig->common_roam = false;
 	}
 
-	if (param_buf->roam_trigger_rssi)
+	if (param_buf->roam_trigger_rssi &&
+	    idx < param_buf->num_roam_trigger_rssi)
 		rssi_data = &param_buf->roam_trigger_rssi[idx];
 
 	if (param_buf->roam_result) {
@@ -21792,7 +22534,8 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 
 	switch (trig_reason) {
 	case WMI_ROAM_TRIGGER_REASON_PER:
-		if (param_buf->roam_trigger_per)
+		if (param_buf->roam_trigger_per &&
+		    idx < param_buf->num_roam_trigger_per)
 			per_data = &param_buf->roam_trigger_per[idx];
 		if (per_data) {
 			trig->per_trig_data.tx_rate_thresh_percent =
@@ -21805,7 +22548,8 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		return QDF_STATUS_SUCCESS;
 
 	case WMI_ROAM_TRIGGER_REASON_BMISS:
-		if (param_buf->roam_trigger_bmiss)
+		if (param_buf->roam_trigger_bmiss &&
+		    idx < param_buf->num_roam_trigger_bmiss)
 			bmiss_data = &param_buf->roam_trigger_bmiss[idx];
 		if (bmiss_data) {
 			trig->bmiss_trig_data.final_bmiss_cnt =
@@ -21822,7 +22566,8 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		return QDF_STATUS_SUCCESS;
 
 	case WMI_ROAM_TRIGGER_REASON_HIGH_RSSI:
-		if (param_buf->roam_trigger_hi_rssi)
+		if (param_buf->roam_trigger_hi_rssi &&
+		    idx < param_buf->num_roam_trigger_hi_rssi)
 			hi_rssi_data = &param_buf->roam_trigger_hi_rssi[idx];
 
 		if (hi_rssi_data && cmn_data) {
@@ -21835,7 +22580,8 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 
 	case WMI_ROAM_TRIGGER_REASON_MAWC:
 	case WMI_ROAM_TRIGGER_REASON_DENSE:
-		if (param_buf->roam_trigger_dense)
+		if (param_buf->roam_trigger_dense &&
+		    idx < param_buf->num_roam_trigger_dense)
 			dense_data = &param_buf->roam_trigger_dense[idx];
 		if (dense_data) {
 			trig->congestion_trig_data.rx_tput =
@@ -21862,7 +22608,8 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 
 	case WMI_ROAM_TRIGGER_REASON_IDLE:
 	case WMI_ROAM_TRIGGER_REASON_FORCED:
-		if (param_buf->roam_trigger_force)
+		if (param_buf->roam_trigger_force &&
+		    idx < param_buf->num_roam_trigger_force)
 			force_data = &param_buf->roam_trigger_force[idx];
 		if (force_data) {
 			invoke = force_data->invoke_reason;
@@ -21876,7 +22623,8 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		return QDF_STATUS_SUCCESS;
 
 	case WMI_ROAM_TRIGGER_REASON_BTM:
-		if (param_buf->roam_trigger_btm)
+		if (param_buf->roam_trigger_btm &&
+		    idx < param_buf->num_roam_trigger_btm)
 			btm_data = &param_buf->roam_trigger_btm[idx];
 		if (btm_data) {
 			trig->btm_trig_data.btm_request_mode =
@@ -21939,7 +22687,8 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		return QDF_STATUS_SUCCESS;
 
 	case WMI_ROAM_TRIGGER_REASON_BSS_LOAD:
-		if (param_buf->roam_trigger_bss_load)
+		if (param_buf->roam_trigger_bss_load &&
+		    idx < param_buf->num_roam_trigger_bss_load)
 			bss_load_data = &param_buf->roam_trigger_bss_load[idx];
 		if (bss_load_data)
 			trig->cu_trig_data.cu_load = bss_load_data->cu_load;
@@ -21948,7 +22697,8 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		return QDF_STATUS_SUCCESS;
 
 	case WMI_ROAM_TRIGGER_REASON_DEAUTH:
-		if (param_buf->roam_trigger_deauth)
+		if (param_buf->roam_trigger_deauth &&
+		    idx < param_buf->num_roam_trigger_deauth)
 			deauth_data = &param_buf->roam_trigger_deauth[idx];
 		if (deauth_data) {
 			trig->deauth_trig_data.type = deauth_data->deauth_type;
@@ -21961,14 +22711,20 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		return QDF_STATUS_SUCCESS;
 
 	case WMI_ROAM_TRIGGER_REASON_PERIODIC:
-		if (param_buf->roam_trigger_periodic)
+		if (param_buf->roam_trigger_periodic &&
+		    idx < param_buf->num_roam_trigger_periodic)
 			periodic_data = &param_buf->roam_trigger_periodic[idx];
 		if (periodic_data) {
 			trig->periodic_trig_data.periodic_timer_ms =
 				periodic_data->periodic_timer_ms;
-		} else if (src_data)
-			trig->rssi_trig_data.threshold =
-				src_data->roam_rssi_threshold;
+		} else if (src_data) {
+			if (!db2dbm_enable)
+				trig->rssi_trig_data.threshold =
+					qdf_abs(src_data->roam_rssi_threshold);
+			else
+				trig->rssi_trig_data.threshold =
+					src_data->roam_rssi_threshold;
+		}
 		return QDF_STATUS_SUCCESS;
 
 	case WMI_ROAM_TRIGGER_REASON_LOW_RSSI:
@@ -21979,14 +22735,20 @@ extract_roam_trigger_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 				(uint8_t)rssi_data->roam_rssi_threshold;
 			trig->low_rssi_trig_data.rx_linkspeed_status =
 				(uint8_t)rssi_data->rx_linkspeed_status;
-		} else if (src_data)
-			trig->rssi_trig_data.threshold =
-				src_data->roam_rssi_threshold;
+		} else if (src_data) {
+			if (!db2dbm_enable)
+				trig->rssi_trig_data.threshold =
+					qdf_abs(src_data->roam_rssi_threshold);
+			else
+				trig->rssi_trig_data.threshold =
+					src_data->roam_rssi_threshold;
+		}
 
 		return QDF_STATUS_SUCCESS;
 
 	case WMI_ROAM_TRIGGER_REASON_STA_KICKOUT:
-		if (param_buf->roam_trigger_kickout)
+		if (param_buf->roam_trigger_kickout &&
+		    idx < param_buf->num_roam_trigger_kickout)
 			kickout_data = &param_buf->roam_trigger_kickout[idx];
 		if (kickout_data) {
 			tx_fail = kickout_data->kickout_reason;
@@ -22048,6 +22810,7 @@ extract_roam_scan_ap_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 	WMI_ROAM_STATS_EVENTID_param_tlvs *param_buf;
 	wmi_roam_ap_info *src = NULL;
 	uint8_t i;
+	bool db2dbm_enable;
 
 	param_buf = (WMI_ROAM_STATS_EVENTID_param_tlvs *)evt_buf;
 	if (!param_buf) {
@@ -22067,13 +22830,19 @@ extract_roam_scan_ap_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 	}
 
 	src = &param_buf->roam_ap_info[ap_idx];
+	db2dbm_enable = wmi_service_enabled(wmi_handle,
+					    wmi_service_hw_db2dbm_support);
 
 	for (i = 0; i < num_cand; i++) {
 		WMI_MAC_ADDR_TO_CHAR_ARRAY(&src->bssid, dst->bssid.bytes);
 		dst->type = src->candidate_type;
 		dst->freq = src->channel;
 		dst->etp = src->etp;
-		dst->rssi = src->rssi;
+		if (!db2dbm_enable)
+			dst->rssi = qdf_abs(src->rssi +
+					    WMI_NOISE_FLOOR_DBM_DEFAULT);
+		else
+			dst->rssi = src->rssi;
 		dst->rssi_score = src->rssi_score;
 		dst->cu_load = src->cu_load;
 		dst->cu_score = src->cu_score;
@@ -22126,7 +22895,15 @@ extract_roam_scan_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 	dst->type = src_data->roam_scan_type;
 	dst->num_chan = src_data->roam_scan_channel_count;
 	dst->scan_complete_timestamp = src_data->scan_complete_timestamp;
-	dst->next_rssi_threshold = src_data->next_rssi_trigger_threshold;
+
+	if (!wmi_service_enabled(wmi_handle, wmi_service_hw_db2dbm_support))
+		dst->next_rssi_threshold =
+			qdf_abs(src_data->next_rssi_trigger_threshold +
+				WMI_NOISE_FLOOR_DBM_DEFAULT);
+	else
+		dst->next_rssi_threshold =
+					src_data->next_rssi_trigger_threshold;
+
 	dst->is_btcoex_active = WMI_GET_BTCONNECT_STATUS(src_data->flags);
 	dst->frame_info_count = src_data->frame_info_count;
 	if (dst->frame_info_count >  WLAN_ROAM_MAX_FRAME_INFO)
@@ -22874,6 +23651,9 @@ static uint32_t get_wmi_6ghz_power_mode(uint32_t power_type_6ghz)
 {
 	if (power_type_6ghz == REG_INDOOR_ENABLED_AP)
 		return 4;
+
+	if (power_type_6ghz == REG_GEO_FENCED_VARIABLE_POWER_AP)
+		return WMI_6GHZ_REG_PWRMODE_GVP;
 
 	return power_type_6ghz;
 }
@@ -23825,6 +24605,12 @@ extract_power_boost_cap_tlv(wmi_unified_t wmi_handle,
 		return QDF_STATUS_SUCCESS;
 	}
 
+	if (phy_idx >= param_buf->num_power_boost_capabilities) {
+		wmi_err("TPB: phy_idx: %d >= num_power_boost_capabilities: %d",
+			phy_idx, param_buf->num_power_boost_capabilities);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	ev_pb_cap = &param_buf->power_boost_capabilities[phy_idx];
 
 	*pb_cap =
@@ -24371,6 +25157,138 @@ send_vdev_ch_hop_sched_cmd_tlv(wmi_unified_t wmi_handle,
 
 	return ret;
 }
+
+/**
+ * send_vdev_get_chan_hop_status_cmd_tlv() - Send channel hop status command
+ * @wmi_handle: WMI handle
+ * @vdev_id: vdev identifier
+ *
+ * Builds and sends WMI command to request channel hopping status.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code on failure
+ */
+static QDF_STATUS
+send_vdev_get_chan_hop_status_cmd_tlv(wmi_unified_t wmi_handle,
+				      uint8_t vdev_id)
+{
+	wmi_vdev_get_chan_hop_status_report_cmd_fixed_param *cmd;
+	wmi_buf_t buf;
+	uint8_t *buf_ptr;
+	int32_t len;
+	QDF_STATUS ret;
+
+	len = sizeof(*cmd);
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf) {
+		wmi_err("Failed to allocate buffer");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	buf_ptr = (uint8_t *)wmi_buf_data(buf);
+	cmd = (wmi_vdev_get_chan_hop_status_report_cmd_fixed_param *)buf_ptr;
+
+	qdf_mem_zero(cmd, len);
+	WMITLV_SET_HDR(&cmd->tlv_header,
+		       WMITLV_TAG_STRUC_wmi_vdev_get_chan_hop_status_report_cmd_fixed_param,
+		       WMITLV_GET_STRUCT_TLVLEN(wmi_vdev_get_chan_hop_status_report_cmd_fixed_param));
+
+	cmd->vdev_id = vdev_id;
+
+	wmi_mtrace(WMI_VDEV_GET_CHAN_HOP_STATUS_REPORT_CMDID, vdev_id, 0);
+	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
+				   WMI_VDEV_GET_CHAN_HOP_STATUS_REPORT_CMDID);
+
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		wmi_err("Failed to send channel hop status cmd: %d", ret);
+		wmi_buf_free(buf);
+	}
+
+	return ret;
+}
+
+/**
+ * extract_vdev_chan_hop_status_tlv() - Extract channel hop status event
+ * @wmi_handle: WMI handle
+ * @evt_buf: Event buffer
+ * @resp: Response structure to fill
+ *
+ * Extracts channel hopping status data from WMI event.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code on failure
+ */
+static QDF_STATUS
+extract_vdev_chan_hop_status_tlv(wmi_unified_t wmi_handle,
+				 void *evt_buf,
+				 struct vdev_chan_hop_status_response *resp)
+{
+	WMI_VDEV_CHAN_HOP_STATUS_REPORT_EVENTID_param_tlvs *param_tlvs;
+	wmi_vdev_chan_hop_status_report_event_fixed_param *fixed_param;
+	wmi_vdev_chan_hop_slot_status *slot_status;
+	uint32_t i;
+
+	param_tlvs =
+	(WMI_VDEV_CHAN_HOP_STATUS_REPORT_EVENTID_param_tlvs *)evt_buf;
+
+	if (!param_tlvs) {
+		wmi_err("Invalid event buffer");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	fixed_param = param_tlvs->fixed_param;
+	slot_status = param_tlvs->slot_status;
+
+	if (!fixed_param) {
+		wmi_err("Invalid fixed_param");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* Extract fixed parameters */
+	resp->vdev_id = fixed_param->vdev_id;
+	resp->hopping_request_tsf = fixed_param->hopping_request_tsf;
+	resp->current_channel_index = fixed_param->current_channel_index;
+	resp->num_slots = param_tlvs->num_slot_status;
+
+	wmi_debug("vdev_id: %d, num_slots: %d, current_idx: %d",
+		  resp->vdev_id, resp->num_slots,
+		  resp->current_channel_index);
+
+	/* Validate and truncate if necessary */
+	if (resp->num_slots > WLAN_MAX_CHAN_HOP_SLOTS) {
+		wmi_warn("Too many slots: %d, truncating to %d",
+			 resp->num_slots, WLAN_MAX_CHAN_HOP_SLOTS);
+		resp->num_slots = WLAN_MAX_CHAN_HOP_SLOTS;
+	}
+
+	/* Extract slot status array */
+	if (slot_status && resp->num_slots > 0) {
+		for (i = 0; i < resp->num_slots; i++) {
+			resp->slot_info[i].role = slot_status[i].role;
+			resp->slot_info[i].freq = slot_status[i].chan_mhz;
+			resp->slot_info[i].channel_switch_tsf =
+				slot_status[i].channel_switch_tsf;
+			resp->slot_info[i].channel_start_tsf =
+				slot_status[i].channel_start_tsf;
+			resp->slot_info[i].channel_end_tsf =
+				slot_status[i].channel_end_tsf;
+			resp->slot_info[i].tx_traffic_index =
+				slot_status[i].tx_traffic_index;
+			resp->slot_info[i].rx_traffic_index =
+				slot_status[i].rx_traffic_index;
+
+			wmi_debug("Slot %d: freq=%d, role=%d, tx_idx=%d, rx_idx=%d",
+				  i, resp->slot_info[i].freq,
+				  resp->slot_info[i].role,
+				  resp->slot_info[i].tx_traffic_index,
+				  resp->slot_info[i].rx_traffic_index);
+		}
+	} else if (resp->num_slots > 0) {
+		wmi_err("slot_status is NULL but num_slots=%d",
+			resp->num_slots);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
 #endif
 
 #if defined(DRIVER_PASSTHRU_MODE) || defined(WLAN_FEATURE_DSRC)
@@ -24419,6 +25337,135 @@ QDF_STATUS send_ocb_get_tsf_timer_cmd_tlv(wmi_unified_t wmi_handle,
 	return ret;
 }
 #endif
+
+#ifdef CONFIG_NO_QMI
+/**
+ * send_athdiag_read_write_cmd_tlv() - send athdiag read/write command to fw
+ * @wmi_handle: wmi handle
+ * @params: athdiag read/write command parameters
+ *
+ * Sends WMI_ATHDIAG_READ_WRITE_CMDID to firmware.
+ * For a write operation (params->is_write == 1), a WMITLV_TAG_ARRAY_BYTE TLV
+ * carrying the write payload is appended after the fixed param.
+ * For a read operation (params->is_write == 0), no data TLV is appended.
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+static QDF_STATUS
+send_athdiag_read_write_cmd_tlv(
+		wmi_unified_t wmi_handle,
+		struct wmi_athdiag_read_write_cmd_params *params)
+{
+	wmi_athdiag_read_write_cmd_fixed_param *cmd;
+	wmi_buf_t buf;
+	uint8_t *buf_ptr;
+	uint32_t len;
+	QDF_STATUS ret;
+
+	len = sizeof(*cmd);
+	if (params->is_write && params->data && params->data_length)
+		len += WMI_TLV_HDR_SIZE +
+		       qdf_roundup(params->data_length, sizeof(uint32_t));
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf) {
+		wmi_err("wmi_buf_alloc failed for athdiag cmd");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	buf_ptr = (uint8_t *)wmi_buf_data(buf);
+	cmd = (wmi_athdiag_read_write_cmd_fixed_param *)buf_ptr;
+
+	WMITLV_SET_HDR(&cmd->tlv_header,
+		       WMITLV_TAG_STRUC_wmi_athdiag_read_write_cmd_fixed_param,
+		       WMITLV_GET_STRUCT_TLVLEN(
+				wmi_athdiag_read_write_cmd_fixed_param));
+
+	cmd->offset      = params->offset;
+	cmd->data_length = params->data_length;
+	cmd->mem_type    = params->mem_type;
+	cmd->is_write    = params->is_write;
+
+	if (params->is_write && params->data && params->data_length) {
+		buf_ptr += sizeof(*cmd);
+		WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_BYTE,
+			       qdf_roundup(params->data_length,
+					   sizeof(uint32_t)));
+		buf_ptr += WMI_TLV_HDR_SIZE;
+		qdf_mem_copy(buf_ptr, params->data, params->data_length);
+	}
+
+	wmi_debug("athdiag %s offset 0x%x data_len %u mem_type %u",
+		  params->is_write ? "write" : "read",
+		  params->offset, params->data_length, params->mem_type);
+
+	wmi_mtrace(WMI_ATHDIAG_READ_WRITE_CMDID, NO_SESSION, 0);
+	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
+				   WMI_ATHDIAG_READ_WRITE_CMDID);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		wmi_err("Failed to send WMI_ATHDIAG_READ_WRITE_CMDID ret=%d",
+			ret);
+		wmi_buf_free(buf);
+	}
+
+	return ret;
+}
+
+/**
+ * extract_athdiag_read_write_event_tlv() - extract athdiag read/write event
+ * @wmi_handle: wmi handle
+ * @evt_buf: event buffer
+ * @params: pointer to store extracted event parameters
+ *
+ * Extracts WMI_ATHDIAG_READ_WRITE_EVENTID from firmware.
+ * For a read response (params->is_write == 0 and params->status == 0),
+ * params->data points into the event buffer TLV payload.
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+static QDF_STATUS
+extract_athdiag_read_write_event_tlv(
+			wmi_unified_t wmi_handle,
+			void *evt_buf,
+			struct wmi_athdiag_read_write_event_params *params)
+{
+	WMI_ATHDIAG_READ_WRITE_EVENTID_param_tlvs *param_buf;
+	wmi_athdiag_read_write_event_fixed_param *ev;
+
+	param_buf = (WMI_ATHDIAG_READ_WRITE_EVENTID_param_tlvs *)evt_buf;
+	if (!param_buf) {
+		wmi_err("Invalid athdiag read/write event buffer");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	ev = param_buf->fixed_param;
+	if (!ev) {
+		wmi_err("Invalid athdiag read/write event fixed param");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	params->data_length = ev->data_length;
+	params->status      = ev->status;
+	params->is_write    = ev->is_write;
+
+	/*
+	 * For a read response with status == 0, point to the data TLV payload.
+	 * The data pointer is valid only for the lifetime of evt_buf.
+	 * Validate that the TLV payload is large enough for the reported length
+	 * to prevent the caller from reading beyond the buffer.
+	 */
+	if (!ev->is_write && ev->status == 0 && param_buf->data &&
+	    param_buf->num_data >= ev->data_length)
+		params->data = param_buf->data;
+	else
+		params->data = NULL;
+
+	wmi_debug("athdiag event: is_write %u status %u data_len %u",
+		  ev->is_write, ev->status, ev->data_length);
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* CONFIG_NO_QMI */
 
 struct wmi_ops tlv_ops =  {
 	.send_vdev_create_cmd = send_vdev_create_cmd_tlv,
@@ -24663,6 +25710,10 @@ struct wmi_ops tlv_ops =  {
 				extract_sar_cap_service_ready_ext_tlv,
 	.extract_sar_cap_service_ready_ext2 =
 				extract_sar_cap_service_ready_ext2_tlv,
+#if defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)
+	.extract_rtt_peer_meas_caps_service_ready_ext2 =
+			extract_rtt_peer_meas_caps_service_ready_ext2_tlv,
+#endif /* WLAN_FEATURE_RTT_11AZ_SUPPORT */
 	.extract_pdev_utf_event = extract_pdev_utf_event_tlv,
 	.wmi_set_htc_tx_tag = wmi_set_htc_tx_tag_tlv,
 	.extract_fips_event_data = extract_fips_event_data_tlv,
@@ -24815,6 +25866,14 @@ struct wmi_ops tlv_ops =  {
 		send_rtt_pasn_auth_status_cmd_tlv,
 	.send_rtt_pasn_deauth_cmd =
 		send_rtt_pasn_deauth_cmd_tlv,
+#endif
+#if defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)
+	.send_rtt_peer_meas_cancel_cmd =
+		send_rtt_peer_meas_cancel_cmd_tlv,
+	.send_rtt_peer_meas_req_cmd =
+		send_rtt_peer_meas_req_cmd_tlv,
+	.extract_rtt_peer_meas_report_ev =
+		extract_rtt_peer_meas_report_ev_tlv,
 #endif
 #ifdef WLAN_MWS_INFO_DEBUGFS
 	.send_mws_coex_status_req_cmd = send_mws_coex_status_req_cmd_tlv,
@@ -24988,11 +26047,35 @@ struct wmi_ops tlv_ops =  {
 	.send_peer_assoc_v2_cmd = send_peer_assoc_v2_cmd_tlv,
 #ifdef DRIVER_PASSTHRU_MODE
 	.send_vdev_ch_hop_sched_cmd = send_vdev_ch_hop_sched_cmd_tlv,
+	.send_vdev_get_chan_hop_status_cmd =
+		send_vdev_get_chan_hop_status_cmd_tlv,
+	.extract_vdev_chan_hop_status = extract_vdev_chan_hop_status_tlv,
 #endif
 #if defined(DRIVER_PASSTHRU_MODE) || defined(WLAN_FEATURE_DSRC)
 	.send_ocb_get_tsf_timer_cmd = send_ocb_get_tsf_timer_cmd_tlv,
 #endif
+#ifdef CONFIG_NO_QMI
+	.send_athdiag_read_write_cmd = send_athdiag_read_write_cmd_tlv,
+	.extract_athdiag_read_write_event =
+				extract_athdiag_read_write_event_tlv,
+#endif
 };
+
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_STANDARD_MODE)
+static void populate_tlv_events_id_nan_standard(WMI_EVT_ID *event_ids)
+{
+	event_ids[wmi_nan_disable_rsp_event_id] =
+		WMI_NAN_DISABLE_CNF_EVENTID;
+	event_ids[wmi_nan_disable_ind_event_id] =
+		WMI_NAN_DISABLE_IND_EVENTID;
+	event_ids[wmi_nan_enable_rsp_event_id] =
+		WMI_NAN_ENABLE_RSP_EVENTID;
+}
+#else
+static inline void populate_tlv_events_id_nan_standard(WMI_EVT_ID *event_ids)
+{
+}
+#endif
 
 #ifdef WLAN_FEATURE_11BE_MLO
 static void populate_tlv_events_id_mlo(WMI_EVT_ID *event_ids)
@@ -25033,6 +26116,25 @@ static inline void populate_tlv_events_id_mlo(WMI_EVT_ID *event_ids)
 {
 }
 #endif /* WLAN_FEATURE_11BE_MLO */
+
+/**
+ * populate_tlv_ctas_events_id() - populates CTAS WMI event ids
+ * @event_ids: Pointer to hold event ids
+ *
+ * Return: None
+ */
+#ifdef WLAN_FEATURE_CTAS
+static void populate_tlv_ctas_events_id(WMI_EVT_ID *event_ids)
+{
+	event_ids[wmi_modify_tx_plim_event_id] = WMI_MODIFY_TX_PLIM_EVENTID;
+	event_ids[wmi_avg_tx_power_event_id] = WMI_AVG_TX_POWER_EVENTID;
+	event_ids[wmi_plimit_table_event_id] = WMI_PLIMIT_TABLE_EVENTID;
+}
+#else
+static inline void populate_tlv_ctas_events_id(WMI_EVT_ID *event_ids)
+{
+}
+#endif /* WLAN_FEATURE_CTAS */
 
 /**
  * populate_tlv_events_id() - populates wmi event ids
@@ -25201,6 +26303,7 @@ static void populate_tlv_events_id(WMI_EVT_ID *event_ids)
 
 	/* TDLS Event */
 	event_ids[wmi_tdls_peer_event_id] = WMI_TDLS_PEER_EVENTID;
+	event_ids[wmi_tdls_stats_event_id] = WMI_TDLS_STATS_EVENTID;
 
 	event_ids[wmi_batch_scan_enabled_event_id] =
 				WMI_BATCH_SCAN_ENABLED_EVENTID;
@@ -25214,6 +26317,7 @@ static void populate_tlv_events_id(WMI_EVT_ID *event_ids)
 
 	/* NAN Event */
 	event_ids[wmi_nan_event_id] = WMI_NAN_EVENTID;
+	populate_tlv_events_id_nan_standard(event_ids);
 
 	/* LPI Event */
 	event_ids[wmi_lpi_result_event_id] = WMI_LPI_RESULT_EVENTID;
@@ -25249,7 +26353,10 @@ static void populate_tlv_events_id(WMI_EVT_ID *event_ids)
 	event_ids[wmi_ocb_set_config_resp_event_id] =
 				WMI_OCB_SET_CONFIG_RESP_EVENTID;
 	event_ids[wmi_ocb_get_tsf_timer_resp_event_id] =
-				WMI_OCB_GET_TSF_TIMER_RESP_EVENTID;
+					WMI_OCB_GET_TSF_TIMER_RESP_EVENTID;
+	event_ids[wmi_vdev_chan_hop_status_report_event_id] =
+					WMI_VDEV_CHAN_HOP_STATUS_REPORT_EVENTID;
+	populate_tlv_ctas_events_id(event_ids);
 	event_ids[wmi_dcc_get_stats_resp_event_id] =
 				WMI_DCC_GET_STATS_RESP_EVENTID;
 	event_ids[wmi_dcc_update_ndl_resp_event_id] =
@@ -25503,6 +26610,8 @@ static void populate_tlv_events_id(WMI_EVT_ID *event_ids)
 			WMI_RTT_PASN_PEER_CREATE_REQ_EVENTID;
 	event_ids[wmi_rtt_pasn_peer_delete_eventid] =
 			WMI_RTT_PASN_PEER_DELETE_EVENTID;
+	event_ids[wmi_rtt_peer_meas_report_eventid] =
+			WMI_RTT_PEER_MEAS_REPORT_EVENTID;
 #endif
 #ifdef WLAN_VENDOR_HANDOFF_CONTROL
 	event_ids[wmi_get_roam_vendor_control_param_event_id] =
@@ -25600,6 +26709,26 @@ static void populate_tlv_events_id(WMI_EVT_ID *event_ids)
 				WMI_NAN_JOINED_CLUSTER_EVENTID;
 	event_ids[wmi_nan_started_cluster_event_id] =
 				WMI_NAN_STARTED_CLUSTER_EVENTID;
+	event_ids[wmi_nan_local_schedule_cnf_event_id] =
+			WMI_NAN_LOCAL_SCHEDULE_CNF_EVENTID;
+	event_ids[wmi_nan_peer_schedule_cnf_event_id] =
+			WMI_NAN_PEER_SCHEDULE_CNF_EVENTID;
+	event_ids[wmi_nan_peer_params_cnf_event_id] =
+			WMI_NAN_PEER_PARAMS_CNF_EVENTID;
+	event_ids[wmi_nan_dfs_channel_availability_ind_event_id] =
+				WMI_NAN_DFS_CHANNEL_AVAILABILITY_IND_EVENTID;
+#endif
+#ifdef CONFIG_NO_QMI
+	event_ids[wmi_athdiag_read_write_eventid] =
+					WMI_ATHDIAG_READ_WRITE_EVENTID;
+#endif
+#if defined(WLAN_FEATURE_NAN) && defined(FEATURE_WLAN_SUPPORT_NAN_OFFLOAD_MODE)
+	event_ids[wmi_nan_disc_service_rsp_event_id] =
+				WMI_NAN_DISC_SERVICE_RSP_EVENTID;
+	event_ids[wmi_nan_disc_match_event_id] =
+				WMI_NAN_DISC_MATCH_EVENTID;
+	event_ids[wmi_nan_disc_req_terminated_event_id] =
+				WMI_NAN_DISC_SERVICE_REQ_TERMINATED_EVENTID;
 #endif
 }
 
@@ -26353,6 +27482,7 @@ static void populate_tlv_service(uint32_t *wmi_service)
 	wmi_service[wmi_service_support_wow_ole_dal] =
 				WMI_SERVICE_SUPPORT_WOW_OLE_DAL;
 	wmi_populate_service_nan_standard_mode(wmi_service);
+	wmi_populate_service_nan_offload_mode(wmi_service);
 #ifdef FEATURE_SNR_STATS
 	wmi_service[wmi_service_idle_power_indicate_support] =
 				WMI_SERVICE_IDLE_POWER_INDICATE_SUPPORT;
@@ -26361,6 +27491,32 @@ static void populate_tlv_service(uint32_t *wmi_service)
 				WMI_SERVICE_SMD_BSS_TRANSITION_SUPPORT;
 	wmi_service[wmi_service_passthru_vdev_chan_hop_schedule_support] =
 				WMI_SERVICE_PASSTHRU_VDEV_CHAN_HOP_SCHEDULE_SUPPORT;
+	wmi_service[wmi_service_supported_ext_oui_action_ids] =
+				WMI_SERVICE_SUPPORTED_EXT_OUI_ACTION_IDS;
+	wmi_service[wmi_service_support_whitelist_blacklist_ap_config] =
+				WMI_SERVICE_SUPPORT_WHITELIST_BLACKLIST_AP_CONFIG;
+	wmi_service[wmi_service_passthru_vdev_ampdu_ra_support] =
+				WMI_SERVICE_PASSTHRU_VDEV_AMPDU_RA_SUPPORT;
+	wmi_service[wmi_service_vdev_chan_hop_status_report] =
+				WMI_SERVICE_VDEV_CHAN_HOP_STATUS_REPORT;
+	wmi_service[wmi_service_tdls_stats_info] =
+				WMI_SERVICE_TDLS_STATS_SUPPORT;
+	wmi_service[wmi_service_support_ul_tx_beamformer_ap_config] =
+				WMI_SERVICE_SUPPORT_UL_TX_BEAMFORMER_AP_CONFIG;
+	wmi_service[wmi_service_predictive_roaming] =
+				WMI_SERVICE_ROAMING_PREDICTIVE;
+	wmi_service[wmi_service_sta_twt_en_dis_vdev_support] =
+				WMI_SERVICE_STA_TWT_EN_DIS_VDEV_SUPPORT;
+	wmi_service[wmi_service_ctas_plim_indication_support] =
+				WMI_SERVICE_CTAS_PLIM_INDICATION_SUPPORT;
+	wmi_service[wmi_service_l3_header_padding_enable] =
+				WMI_SERVICE_L3_HEADER_PADDING_ENABLE;
+	wmi_service[wmi_service_skip_pmk_match_delete_support] =
+				WMI_SERVICE_SKIP_PMK_MATCH_DELETE_SUPPORT;
+	wmi_service[wmi_service_sta_dar_stats_support] =
+				WMI_SERVICE_CTRL_PATH_STA_DAR_STATS_SUPPORT;
+	wmi_service[wmi_service_security_profile] =
+			WMI_SERVICE_SECURITY_PROFILE_SUPPORT;
 }
 
 /**

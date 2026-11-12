@@ -243,6 +243,11 @@ dp_dal_sim_suspend_msg_buffer_init(struct dp_dal_ctx *dal_ctx)
 	qdf_dma_addr_t paddr;
 	int status;
 
+	if (sim_ctx->suspend_msg_data_vaddr) {
+		dp_info("suspend msg already allocated");
+		return 0;
+	}
+
 	/* Allocate DMA buffer for suspend message data */
 	status = dp_dal_sim_alloc_suspend_msg_buffer(dal_ctx, sim_ctx,
 						     &vaddr, &paddr);
@@ -580,6 +585,34 @@ static int dp_dal_sim_ring_init(struct dp_dal_sim_ctx *sim_ctx,
 	return dp_dal_sim_calc_msi(sim_ctx, sim_ring);
 }
 
+#ifdef DP_FEATURE_DIRECT_REFILL
+static inline
+int dp_dal_sim_parse_replenish_ring_info(struct dp_dal_ctx *dal_ctx,
+					 struct dp_dal_sim_ctx *sim_ctx)
+{
+	int ret;
+
+	if (dal_ctx->direct_refill_ring.initialized) {
+		ret = dp_dal_sim_ring_init(sim_ctx,
+					   &dal_ctx->direct_refill_ring,
+					   &sim_ctx->direct_refill_ring);
+		if (ret)
+			return ret;
+	} else {
+		dp_err("Invalid ring info for RX replenish ring");
+		return -EINVAL;
+	}
+
+	return 0;
+}
+#else
+static inline
+int dp_dal_sim_parse_replenish_ring_info(struct dp_dal_ctx *dal_ctx,
+					 struct dp_dal_sim_ctx *sim_ctx)
+{
+	return 0;
+}
+#endif
 /**
  * dp_dal_sim_parse_ring_info() - Parse ring information from driver
  * @sim_ctx: Pointer to simulator context
@@ -654,7 +687,9 @@ static int dp_dal_sim_parse_ring_info(struct dp_dal_sim_ctx *sim_ctx,
 		return -EINVAL;
 	}
 
-	return 0;
+	/* Parse RX replenish ring information */
+	ret = dp_dal_sim_parse_replenish_ring_info(dal_ctx, sim_ctx);
+	return ret;
 }
 
 /**
@@ -943,7 +978,7 @@ free_offload_ctx:
  * dp_dal_sim_deinit - Deinitialize DP DAL simulation context.
  * @sim_ctx: Pointer to simulation context to clean up.
  */
-void dp_dal_sim_deinit(struct dp_dal_sim_ctx *sim_ctx)
+static void dp_dal_sim_deinit(struct dp_dal_sim_ctx *sim_ctx)
 {
 	if (!sim_ctx)
 		return;
@@ -2206,6 +2241,35 @@ dp_dal_sim_fill_current_hp_tp(struct dal_ring_hp_tp_info *ring_info,
 	ring_info->tp = tp;
 }
 
+#ifdef DP_FEATURE_DIRECT_REFILL
+static inline void
+dp_dal_sim_store_replenish_ring_hp_tp(struct dp_dal_sim_ctx *sim_ctx,
+				      uint8_t *num_info,
+				      struct dal_ring_hp_tp_info *ring_info)
+{
+	uint32_t hp;
+	uint32_t tp;
+
+	if (!dp_dal_offload_sim_fetch_current_hp_tp(
+				sim_ctx, &hp, &tp,
+				OFFLOAD_SIM_RING_TYPE_DIRECT_REFILL, 0)) {
+		dp_info("Replenish ring  hp:0x%x tp:0x%x", hp, tp);
+		dp_dal_sim_fill_current_hp_tp(&ring_info[*num_info], RXDMA_BUF,
+					      1, hp, tp);
+		(*num_info)++;
+	} else {
+		dp_err("failed to fetch cur hp/tp rx replenish ring");
+	}
+}
+#else
+static inline void
+dp_dal_sim_store_replenish_ring_hp_tp(struct dp_dal_sim_ctx *sim_ctx,
+				      uint8_t *num_info,
+				      struct dal_ring_hp_tp_info *ring_info)
+{
+}
+#endif
+
 static uint8_t
 dp_dal_sim_store_current_hp_tp(struct dp_dal_sim_ctx *sim_ctx,
 			       void *info)
@@ -2286,6 +2350,7 @@ dp_dal_sim_store_current_hp_tp(struct dp_dal_sim_ctx *sim_ctx,
 		dp_err("failed to fetch cur hp/tp rx refill ring");
 	}
 
+	dp_dal_sim_store_replenish_ring_hp_tp(sim_ctx, &num_info, ring_info);
 	return num_info;
 }
 

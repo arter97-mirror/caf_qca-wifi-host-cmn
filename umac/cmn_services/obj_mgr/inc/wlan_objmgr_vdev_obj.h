@@ -25,6 +25,7 @@
 #define _WLAN_OBJMGR_VDEV_OBJ_H_
 
 #include "qdf_atomic.h"
+#include "qdf_delayed_work.h"
 #include "qdf_list.h"
 #include "qdf_lock.h"
 #include "qdf_types.h"
@@ -360,6 +361,7 @@ struct wlan_channel {
  * @dot11_mode: Negotiated 802.11 standard (11n/ac/ax/be),
  *              see enum mlme_dot11_mode
  * @phymode: Physical layer mode (derived from dot11_mode + op_bw)
+ * @puncture_bitmap: Puncture bitmap
  */
 struct vdev_op_info {
 	enum phy_ch_width    op_bw;
@@ -401,7 +403,11 @@ struct vdev_op_info {
  * WLAN_VDEV_FEXT2_MLO feature flag in vdev MLME
  * @mlo_sap_sync_disable: flag to disable mlo sap vdev sync
  * @rsno_gen_supported: RSNO generation supported for connection
+ * @okc_pmkid_in_assoc: OKC PMKID-in-AssocReq enabled for this connection
+ * @security_profile_enabled: Security Profile element enabled for connection
  * @wfd_mode: WFD mode
+ * @is_eppke_allowed: flag indicating userspace has requested EPPKE
+ *                    authentication for this connection
  */
 struct wlan_objmgr_vdev_mlme {
 	enum QDF_OPMODE vdev_opmode;
@@ -437,8 +443,15 @@ struct wlan_objmgr_vdev_mlme {
 #endif
 #endif
 	uint8_t rsno_gen_supported;
+	bool okc_pmkid_in_assoc;
 #if defined(FEATURE_WLAN_SUPPORT_P2P_R2) || defined(FEATURE_WLAN_SUPPORT_PCC)
 	uint32_t wfd_mode;
+#endif
+#ifdef WLAN_FEATURE_11BI_SECURITY
+	bool is_eppke_allowed;
+#endif
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+	bool security_profile_enabled;
 #endif
 };
 
@@ -503,7 +516,7 @@ struct wlan_objmgr_vdev_objmgr {
  * @obj_state:      VDEV object state
  * @vdev_lock:      VDEV lock
  * @mlo_dev_ctx:    MLO device context
- * @twt_work:	    TWT work
+ * @twt_work:	    TWT delayed work
  * @is_ap_suspend:	AP suspend state
  */
 struct wlan_objmgr_vdev {
@@ -519,7 +532,7 @@ struct wlan_objmgr_vdev {
 	struct wlan_mlo_dev_context *mlo_dev_ctx;
 #endif
 #ifdef WLAN_SUPPORT_TWT
-	qdf_work_t twt_work;
+	struct qdf_delayed_work twt_work;
 #endif
 	qdf_atomic_t is_ap_suspend;
 };
@@ -1205,6 +1218,78 @@ wlan_vdev_get_rsno_gen_supported(struct wlan_objmgr_vdev *vdev)
 {
 	return vdev->vdev_mlme.rsno_gen_supported;
 }
+
+/**
+ * wlan_vdev_set_okc_pmkid_in_assoc() - set OKC PMKID-in-AssocReq for connection
+ * @vdev: VDEV object
+ * @val: true if OKC PMKID-in-AssocReq is enabled for this connection
+ *
+ * API to set per-connect OKC PMKID-in-AssocReq flag on the vdev
+ *
+ * Return: void
+ */
+static inline void
+wlan_vdev_set_okc_pmkid_in_assoc(struct wlan_objmgr_vdev *vdev, bool val)
+{
+	vdev->vdev_mlme.okc_pmkid_in_assoc = val;
+}
+
+/**
+ * wlan_vdev_get_okc_pmkid_in_assoc() - get OKC PMKID-in-AssocReq flag
+ * @vdev: VDEV object
+ *
+ * API to get per-connect OKC PMKID-in-AssocReq flag from the vdev
+ *
+ * Return: true if OKC PMKID-in-AssocReq is enabled for this connection
+ */
+static inline bool
+wlan_vdev_get_okc_pmkid_in_assoc(struct wlan_objmgr_vdev *vdev)
+{
+	return vdev->vdev_mlme.okc_pmkid_in_assoc;
+}
+
+/**
+ * wlan_vdev_set_eppke_allowed() - set EPPKE authentication is allowed for the
+ * connection
+ * @vdev: VDEV object
+ * @val: EPPKE allowed flag
+ *
+ * API to set whether EPPKE authentication is allowed for connection
+ *
+ * Return: void
+ */
+#ifdef WLAN_FEATURE_11BI_SECURITY
+static inline void
+wlan_vdev_set_eppke_allowed(struct wlan_objmgr_vdev *vdev, uint8_t val)
+{
+	vdev->vdev_mlme.is_eppke_allowed = val;
+}
+
+/**
+ * wlan_vdev_is_eppke_allowed() - check if EPPKE authentication is allowed
+ * @vdev: VDEV object
+ *
+ * API to get whether EPPKE authentication is allowed for connection
+ *
+ * Return: true if EPPKE authentication is allowed, false otherwise
+ */
+static inline bool
+wlan_vdev_is_eppke_allowed(struct wlan_objmgr_vdev *vdev)
+{
+	return vdev->vdev_mlme.is_eppke_allowed;
+}
+#else
+static inline void
+wlan_vdev_set_eppke_allowed(struct wlan_objmgr_vdev *vdev, uint8_t val)
+{
+}
+
+static inline bool
+wlan_vdev_is_eppke_allowed(struct wlan_objmgr_vdev *vdev)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11BI_SECURITY */
 
 /**
  * wlan_vdev_mlme_set_macaddr() - set vdev macaddr
@@ -3223,4 +3308,46 @@ wlan_vdev_p2p_is_pcc_mode(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id)
 }
 
 #endif /* FEATURE_WLAN_SUPPORT_PCC */
+
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+/**
+ * wlan_vdev_set_security_profile_enabled() - set Security Profile
+ * element enabled for connection
+ * @vdev: VDEV object
+ * @val: true if Security Profile element handling is enabled
+ *
+ * Return: void
+ */
+static inline void
+wlan_vdev_set_security_profile_enabled(struct wlan_objmgr_vdev *vdev,
+				       bool val)
+{
+	vdev->vdev_mlme.security_profile_enabled = val;
+}
+
+/**
+ * wlan_vdev_get_security_profile_enabled() - get Security Profile
+ * element enabled for connection
+ * @vdev: VDEV object
+ *
+ * Return: true if Security Profile element handling is enabled
+ */
+static inline bool
+wlan_vdev_get_security_profile_enabled(struct wlan_objmgr_vdev *vdev)
+{
+	return vdev->vdev_mlme.security_profile_enabled;
+}
+#else
+static inline void
+wlan_vdev_set_security_profile_enabled(struct wlan_objmgr_vdev *vdev,
+				       bool val)
+{
+}
+
+static inline bool
+wlan_vdev_get_security_profile_enabled(struct wlan_objmgr_vdev *vdev)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_SECURITY_PROFILE */
 #endif /* _WLAN_OBJMGR_VDEV_OBJ_H_*/

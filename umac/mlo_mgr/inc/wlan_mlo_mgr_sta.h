@@ -1603,6 +1603,17 @@ uint8_t mlo_get_sta_num_links(struct wlan_mlo_dev_context *mld_ctx);
  */
 int mlo_mgr_set_per_link_chan_info(struct wlan_objmgr_vdev *vdev, int link_id,
 				   enum phy_ch_width ch_width);
+
+/**
+ * mlo_clear_sta_key_mgmt() - Clear pending key mgmt context in MLO STA
+ * @vdev: vdev obj
+ *
+ * Zeros out the sta_key_mgmt array in the MLO STA context to discard
+ * any pending key management state, e.g. on roam synch from firmware.
+ *
+ * Return: void
+ */
+void mlo_clear_sta_key_mgmt(struct wlan_objmgr_vdev *vdev);
 #else
 static inline int
 mlo_mgr_get_per_link_chan_info(struct wlan_objmgr_vdev *vdev, int link_id,
@@ -1623,5 +1634,48 @@ mlo_mgr_set_per_link_chan_info(struct wlan_objmgr_vdev *vdev, int link_id,
 {
 	return -EINVAL;
 }
+
+static inline void
+mlo_clear_sta_key_mgmt(struct wlan_objmgr_vdev *vdev)
+{
+}
 #endif /* WLAN_FEATURE_11BE_MLO_ADV_FEATURE */
+
+#ifdef WLAN_FEATURE_11BN_ECU
+/**
+ * mlo_set_ecu_ebpcc() - set the Enhanced BSS Parameter Change Count per link
+ * @vdev: vdev object
+ * @link_id: Link ID to set EBPCC for
+ * @ebpcc: Enhanced BSS Parameter Change Count value to store
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS mlo_set_ecu_ebpcc(struct wlan_objmgr_vdev *vdev, uint8_t link_id,
+			     uint8_t ebpcc);
+
+/**
+ * mlo_get_ecu_ebpcc() - get the Enhanced BSS Parameter Change Count per link
+ * @vdev: vdev object
+ * @link_id: Link ID to get EBPCC for
+ * @ebpcc: pointer to store the Enhanced BSS Parameter Change Count
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS mlo_get_ecu_ebpcc(struct wlan_objmgr_vdev *vdev, uint8_t link_id,
+			     uint8_t *ebpcc);
+#else
+static inline QDF_STATUS
+mlo_set_ecu_ebpcc(struct wlan_objmgr_vdev *vdev, uint8_t link_id,
+		  uint8_t ebpcc)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+mlo_get_ecu_ebpcc(struct wlan_objmgr_vdev *vdev, uint8_t link_id,
+		  uint8_t *ebpcc)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_FEATURE_11BN_ECU */
 #endif

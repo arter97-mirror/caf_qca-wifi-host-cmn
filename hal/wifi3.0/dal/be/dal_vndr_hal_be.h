@@ -8,12 +8,17 @@
 #include <linux/types.h>
 #include "dal_vndr_hal_internal.h"
 #include "dal_vndr_hal_defines_be.h"
+#ifdef CONFIG_BORON
+#include "dal_vndr_hal_defines_bn.h"
+#endif
 
 /* See  dal_vndr_hal_defines_be.h fo reference
  * DAL_VNDR_HAL_TX_DESC_LEN_DWORDS is NUM_OF_DWORDS_TCL_DATA_CMD
  * DAL_VNDR_HAL_TX_DESC_LEN_BYTES is 4*NUM_OF_DWORDS_TCL_DATA_CMD
  */
+#ifndef CONFIG_BORON
 #define DAL_VNDR_HAL_TX_DESC_LEN_DWORDS (8)
+#endif
 #define DAL_VNDR_HAL_TX_DESC_LEN_BYTES  (DAL_VNDR_HAL_TX_DESC_LEN_DWORDS * 4)
 #define DAL_VNDR_HAL_TX_COMP_DESC_LEN_DWORDS (8)
 #define DAL_VNDR_HAL_TX_COMP_DESC_LEN_BYTES \
@@ -65,6 +70,7 @@ void dal_vndr_hal_default_ops_attach_be(struct dal_vndr_hal_soc *soc);
  *       <enum 2     1_6_us_sgi > HE related GI
  *       <enum 3     3_2_us_sgi > HE
  * @mcs: Transmit MCS Rate
+ * @unequal_modulation: unequal modulation information for transmission
  * @ofdma: Set when the transmission was an OFDMA transmission
  * @reserved_bn: reserved
  * @tones_in_ru: The number of tones in the RU used.
@@ -96,11 +102,23 @@ struct dal_vndr_hal_tx_completion_status {
 		 stbc:1,
 		 ldpc:1,
 		 sgi:2,
-		 mcs:4,
-		 ofdma:1,
-		 tones_in_ru:12,
 
+#ifdef CONFIG_BORON
+		 mcs:5,
+		 unequal_modulation:3,
+		 ofdma:1,
+		 reserved_bn:4,
+		 tones_in_ru:4,
+#else
+		mcs:4,
+		ofdma:1,
+		tones_in_ru:12,
+#endif
+#ifdef TX_NSS_STATS_SUPPORT
+		 tx_nss:3;
+#else
 		 reserved5:3;
+#endif
 	uint32_t tsf;
 	uint32_t peer_id:16,
 		 tid:8,
@@ -338,6 +356,7 @@ static inline void dal_vndr_hal_tx_desc_set_tx_notify_frame_be(void *desc,
  * dal_vndr_hal_tx_comp_get_status_generic_be - Get generic tx completion status
  * @desc: WBM descriptor
  * @ts1: completion ring Tx status
+ * @hal: HAL SOC handle (unused, for signature compatibility)
  *
  * This function will parse the WBM completion descriptor and populate in
  * HAL structure
@@ -345,7 +364,7 @@ static inline void dal_vndr_hal_tx_desc_set_tx_notify_frame_be(void *desc,
  * Return: none
  */
 static inline void
-dal_vndr_hal_tx_comp_get_status_generic_be(void *desc, void *ts1)
+dal_vndr_hal_tx_comp_get_status_generic_be(void *desc, void *ts1, void *hal)
 {
 	struct dal_vndr_hal_tx_completion_status *ts =
 		(struct dal_vndr_hal_tx_completion_status *)ts1;
@@ -355,6 +374,21 @@ dal_vndr_hal_tx_comp_get_status_generic_be(void *desc, void *ts1)
 	ts->msdu_part_of_amsdu = (ts->first_msdu && ts->last_msdu) ?
 				  false : true;
 	ts->tid = ts->tid & 0xF;
+}
+
+/**
+ * dal_vndr_hal_tx_comp_get_status_be() - Get tx completion status
+ * @desc: WBM descriptor
+ * @ts1: completion ring Tx status
+ *
+ * This is a 2-parameter wrapper that calls the 3-parameter generic function
+ *
+ * Return: none
+ */
+static inline void
+dal_vndr_hal_tx_comp_get_status_be(void *desc, void *ts1)
+{
+	dal_vndr_hal_tx_comp_get_status_generic_be(desc, ts1, NULL);
 }
 
 /**
@@ -481,6 +515,17 @@ static inline uint32_t dal_vndr_hal_rx_tlv_msdu_done_get_be(uint8_t *buf)
 static inline uint8_t dal_vndr_hal_rx_get_l3_pad_bytes_be(uint8_t *rx_tlv_hdr)
 {
 	return DAL_VNDR_HAL_RX_TLV_L3_HEADER_PADDING_GET(rx_tlv_hdr);
+}
+
+/**
+ * dal_vndr_hal_rx_set_l3_pad_bytes_be() - API to get l3 padding  bytes
+ * @rx_tlv_hdr: pointer to the start of RX PKT TLV headers
+ * @l3_hdr_pad: l3 padding bytes
+ */
+static inline void dal_vndr_hal_rx_set_l3_pad_bytes_be(uint8_t *rx_tlv_hdr,
+						       uint32_t l3_hdr_pad)
+{
+	DAL_VNDR_HAL_RX_TLV_L3_HEADER_PADDING_GET(rx_tlv_hdr) = l3_hdr_pad;
 }
 
 /**

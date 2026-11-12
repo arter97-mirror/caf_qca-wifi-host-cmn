@@ -252,6 +252,12 @@ struct dp_tx_queue {
  * @l4_dport: destination port
  * @is_unicast: whether unicast frame or not
  * @frame_type: 802.11 frame type
+ * @is_custom_txpt_sel_valid: is custom_txpt_classif_info_sel valid
+ * @custom_txpt_classify_info_sel: Txpt classify info index override
+ * @is_custom_flow_sel_valid: is custom_flow_sel valid
+ * @custom_flow_sel: custom flow selection
+ * @orig_nbuf: Original nbuf
+ * @is_intrabss: true if packet is an intrabss forwarded page-pool buffer
  *
  * This structure holds the complete MSDU information needed to program the
  * Hardware TCL and MSDU extension descriptors for different frame types
@@ -302,10 +308,14 @@ struct dp_tx_msdu_info_s {
 	uint8_t is_s_vlan;
 	uint8_t is_c_vlan;
 	uint16_t l4_dport;
+	bool is_custom_txpt_sel_valid;
+	uint8_t custom_txpt_classify_info_sel;
+	bool is_custom_flow_sel_valid;
+	uint8_t custom_flow_sel;
 #endif
-#ifdef DRIVER_PASSTHRU_MODE
-	bool is_unicast;
-	uint8_t frame_type;
+#ifdef DP_FEATURE_TX_PAGE_POOL
+	qdf_nbuf_t orig_nbuf;
+	bool is_intrabss;
 #endif
 };
 
@@ -665,6 +675,22 @@ QDF_STATUS dp_tso_soc_detach(struct cdp_soc_t *txrx_soc);
 qdf_nbuf_t dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 		      qdf_nbuf_t nbuf);
 
+/**
+ * __dp_tx_send() - Internal transmit path with explicit intrabss flag
+ * @soc_hdl: CDP SOC handle
+ * @vdev_id: VDEV ID to transmit on
+ * @nbuf: Network buffer to transmit
+ * @is_intrabss: true if @nbuf is an intrabss forwarded packet
+ *
+ * Core transmit implementation. All callers that know the intrabss
+ * context should use this instead of dp_tx_send() to avoid redundant
+ * pp_recycle lookups. dp_tx_send() wraps this with is_intrabss=false.
+ *
+ * Return: NULL on success, @nbuf on failure (caller must free)
+ */
+qdf_nbuf_t __dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
+			qdf_nbuf_t nbuf, bool is_intrabss);
+
 #ifdef DRIVER_PASSTHRU_MODE
 /**
  * dp_tx_send_passthru() - Simplified TX send function for passthrough mode
@@ -870,6 +896,28 @@ dp_tx_send_msdu_multiple(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 qdf_nbuf_t dp_tx_send_msdu_multiple(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 				    struct dp_tx_msdu_info_s *msdu_info);
 #endif
+
+#if defined(DP_TRAFFIC_END_INDICATION) && defined(WLAN_SUPPORT_LAPB)
+/**
+ * dp_trigger_traffic_end_indication - Trigger traffic end for TWT SP
+ * @soc: DP soc reference
+ * @vdev_id: vdev id
+ * @mac_addr: Peer mac address
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+dp_trigger_traffic_end_indication(struct cdp_soc_t *soc, uint8_t vdev_id,
+				  struct qdf_mac_addr *mac_addr);
+#else
+static inline QDF_STATUS
+dp_trigger_traffic_end_indication(struct cdp_soc_t *soc, uint8_t vdev_id,
+				  struct qdf_mac_addr *mac_addr)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 #ifdef FEATURE_WLAN_TDLS
 /**
  * dp_tx_non_std() - Allow the control-path SW to send data frames
@@ -1202,7 +1250,12 @@ static inline void dp_tx_get_queue(struct dp_vdev *vdev,
 static inline void dp_tx_get_queue(struct dp_vdev *vdev,
 				   qdf_nbuf_t nbuf, struct dp_tx_queue *queue)
 {
-	queue->ring_id = qdf_get_cpu();
+	struct dp_soc *soc = vdev->pdev->soc;
+
+	if (qdf_unlikely(!soc->num_tcl_data_rings))
+		queue->ring_id = 0;
+	else
+		queue->ring_id = qdf_get_cpu() % soc->num_tcl_data_rings;
 	queue->desc_pool_id = queue->ring_id;
 }
 #endif
@@ -1248,6 +1301,21 @@ static inline void dp_tx_get_queue(struct dp_vdev *vdev,
 				  vdev->pdev->soc->num_tcl_data_rings);
 }
 #elif defined(IPA_OFFLOAD)
+#ifdef CONFIG_MDM_PLATFORM
+static inline void dp_tx_get_queue(struct dp_vdev *vdev,
+				   qdf_nbuf_t nbuf, struct dp_tx_queue *queue)
+{
+	/* get flow id */
+	queue->desc_pool_id = DP_TX_GET_DESC_POOL_ID(vdev);
+	if (vdev->pdev->soc->wlan_cfg_ctx->ipa_enabled &&
+	    !wlan_ipa_config_is_opt_wifi_dp_enabled() &&
+	    vdev->pdev->soc->num_embedded_tx_paths == 1)
+		queue->ring_id = DP_TX_GET_RING_ID(vdev);
+	else
+		queue->ring_id = (qdf_nbuf_get_queue_mapping(nbuf) %
+					vdev->pdev->soc->num_embedded_tx_paths);
+}
+#else
 static inline void dp_tx_get_queue(struct dp_vdev *vdev,
 				   qdf_nbuf_t nbuf, struct dp_tx_queue *queue)
 {
@@ -1260,6 +1328,7 @@ static inline void dp_tx_get_queue(struct dp_vdev *vdev,
 		queue->ring_id = (qdf_nbuf_get_queue_mapping(nbuf) %
 					vdev->pdev->soc->num_tcl_data_rings);
 }
+#endif
 #elif defined(WLAN_SUPPORT_LAPB)
 static inline void dp_tx_get_queue(struct dp_vdev *vdev,
 				   qdf_nbuf_t nbuf, struct dp_tx_queue *queue)
@@ -2103,7 +2172,6 @@ bool dp_tx_desc_set_ktimestamp(struct dp_vdev *vdev,
 	if (qdf_unlikely(vdev->pdev->delay_stats_flag) ||
 	    qdf_unlikely(vdev->pdev->soc->wlan_cfg_ctx->pext_stats_enabled) ||
 	    qdf_unlikely(dp_tx_pkt_tracepoints_enabled()) ||
-	    qdf_unlikely(vdev->pdev->soc->peerstats_enabled) ||
 	    qdf_unlikely(dp_is_vdev_tx_delay_stats_enabled(vdev)) ||
 	    qdf_unlikely(wlan_cfg_is_peer_jitter_stats_enabled(vdev->pdev->soc->wlan_cfg_ctx))) {
 		tx_desc->timestamp = qdf_ktime_real_get();
@@ -2119,7 +2187,6 @@ bool dp_tx_desc_set_ktimestamp(struct dp_vdev *vdev,
 	if (qdf_unlikely(vdev->pdev->delay_stats_flag) ||
 	    qdf_unlikely(vdev->pdev->soc->wlan_cfg_ctx->pext_stats_enabled) ||
 	    qdf_unlikely(dp_tx_pkt_tracepoints_enabled()) ||
-	    qdf_unlikely(vdev->pdev->soc->peerstats_enabled) ||
 	    qdf_unlikely(wlan_cfg_is_peer_jitter_stats_enabled(vdev->pdev->soc->wlan_cfg_ctx))) {
 		tx_desc->timestamp = qdf_ktime_real_get();
 		return true;

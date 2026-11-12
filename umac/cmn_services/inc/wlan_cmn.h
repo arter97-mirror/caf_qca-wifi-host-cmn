@@ -567,6 +567,9 @@ enum wlan_phymode {
 	((mode) == WLAN_PHYMODE_11BEA_EHT160)  || \
 	((mode) == WLAN_PHYMODE_11BEA_EHT320); })
 
+#define IS_WLAN_PHYMODE_ALLOW_MLO(_mode) \
+	({typeof(_mode) mode = (_mode); (mode) >= WLAN_PHYMODE_11BEA_EHT20; })
+
 #elif defined(WLAN_FEATURE_11BE)
 #define IS_WLAN_PHYMODE_320MHZ(_mode) ({typeof(_mode) mode = (_mode); \
 	((mode) == WLAN_PHYMODE_11BEA_EHT320); })
@@ -616,6 +619,8 @@ enum wlan_phymode {
 	((mode) == WLAN_PHYMODE_11BEA_EHT320); })
 
 #define IS_WLAN_PHYMODE_UHR(_mode) 0
+#define IS_WLAN_PHYMODE_ALLOW_MLO(_mode) \
+	({typeof(_mode) mode = (_mode); (mode) >= WLAN_PHYMODE_11BEA_EHT20; })
 #else
 #define IS_WLAN_PHYMODE_320MHZ(_mode) 0
 
@@ -647,6 +652,7 @@ enum wlan_phymode {
 
 #define IS_WLAN_PHYMODE_EHT(_mode) 0
 #define IS_WLAN_PHYMODE_UHR(_mode) 0
+#define IS_WLAN_PHYMODE_ALLOW_MLO(_mode) 0
 #endif
 
 #define IS_WLAN_PHYMODE_HT(_mode) ({typeof(_mode) mode = (_mode); \
@@ -739,6 +745,7 @@ enum wifi_traffic_ac {
  * @WLAN_PEER_RTT_PASN: Ranging PASN peer
  * @WLAN_PEER_MLO_BRIDGE: MLO Bridge peer
  * @WLAN_PEER_NAN_PASN: NAN PASN peer
+ * @WLAN_PEER_PASSTHRU: Passthru peer
  */
 enum wlan_peer_type {
 	WLAN_PEER_SELF     = 1,
@@ -755,6 +762,7 @@ enum wlan_peer_type {
 	WLAN_PEER_RTT_PASN = 12,
 	WLAN_PEER_MLO_BRIDGE = 13,
 	WLAN_PEER_NAN_PASN = 14,
+	WLAN_PEER_PASSTHRU = 15,
 };
 
 /**
@@ -835,6 +843,7 @@ struct wlan_ssid {
 #ifdef WLAN_FEATURE_11BN
 #define PSOC_HOST_MAX_UHR_MAC_SIZE 4
 #define PSOC_HOST_MAX_UHR_PHY_SIZE 8
+#define PSOC_HOST_MAX_UHR_DBE_SIZE 2
 #endif
 
 /**
@@ -854,6 +863,7 @@ enum host_edca_param_type {
  * @RATEMASK_PARAMS_TYPE_VHT: type VHT
  * @RATEMASK_PARAMS_TYPE_HE: type HE
  * @RATEMASK_PARAMS_TYPE_EHT: type EHT
+ * @RATEMASK_PARAMS_TYPE_UHR: type UHR
  * @RATEMASK_PARAMS_TYPE_MAX: Max ratemask param type
  */
 enum ratemask_param_type {
@@ -862,6 +872,7 @@ enum ratemask_param_type {
 	RATEMASK_PARAMS_TYPE_VHT = 2,
 	RATEMASK_PARAMS_TYPE_HE = 3,
 	RATEMASK_PARAMS_TYPE_EHT = 4,
+	RATEMASK_PARAMS_TYPE_UHR = 5,
 	RATEMASK_PARAMS_TYPE_MAX,
 };
 #endif /* _WLAN_OBJMGR_CMN_H_*/

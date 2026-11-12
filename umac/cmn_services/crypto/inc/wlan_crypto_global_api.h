@@ -188,6 +188,14 @@ QDF_STATUS wlan_crypto_getkey(struct wlan_objmgr_vdev *vdev,
 QDF_STATUS wlan_crypto_delkey(struct wlan_objmgr_vdev *vdev,
 					uint8_t *macaddr,
 					uint8_t key_idx);
+/**
+ * wlan_crypto_rsn_cipher_to_suite() - Convert a given RSN cipher
+ * to suite value.
+ * @cipher: internal crypto cipher suite
+ *
+ * Return: Cipher suite selector
+ */
+int32_t wlan_crypto_rsn_cipher_to_suite(uint32_t cipher);
 
 /**
  * wlan_crypto_rsn_keymgmt_to_suite() - Convert an RSN key
@@ -195,6 +203,30 @@ QDF_STATUS wlan_crypto_delkey(struct wlan_objmgr_vdev *vdev,
  * @keymgmt : crypto value
  */
 int32_t wlan_crypto_rsn_keymgmt_to_suite(uint32_t keymgmt);
+
+/**
+ * wlan_crypto_rsn_suite_to_keymgmt() - Convert an RSN AKM suite selector
+ * to the internal key management type code.
+ * @sel: 4-byte RSN AKM suite selector (little-endian OUI + type)
+ *
+ * Parses the 4-byte suite selector and returns the corresponding
+ * wlan_crypto_key_mgmt value, or -1 if the suite is not recognised.
+ *
+ * Return: internal key management type on success, -1 on failure
+ */
+int32_t wlan_crypto_rsn_suite_to_keymgmt(const uint8_t *sel);
+
+/**
+ * wlan_crypto_rsn_suite_to_cipher() - Convert an RSN cipher suite selector
+ * to the internal cipher type code.
+ * @sel: 4-byte RSN cipher suite selector (little-endian OUI + type)
+ *
+ * Parses the 4-byte suite selector and returns the corresponding
+ * wlan_crypto_cipher_type value, or -1 if the suite is not recognised.
+ *
+ * Return: internal cipher type on success, -1 on failure
+ */
+int32_t wlan_crypto_rsn_suite_to_cipher(const uint8_t *sel);
 
 /**
  * wlan_crypto_default_key() - called by ucfg to set default tx key
@@ -420,6 +452,11 @@ uint8_t *wlan_crypto_build_wpaie(struct wlan_objmgr_vdev *vdev,
  *
  * This function gets called by mlme to build rsnie from given vdev
  *
+ * @pmksa must be an entry the caller owns (e.g. a struct populated via
+ * wlan_crypto_get_pmksa_copy() and friends, or a local/stack instance) -
+ * never a raw pointer into the shared per-vdev pmksa[] table. This API is
+ * lock-free and simply reads the fields of @pmksa.
+ *
  * Return: end of buffer
  */
 uint8_t *wlan_crypto_build_rsnie_with_pmksa(struct wlan_objmgr_vdev *vdev,
@@ -433,6 +470,10 @@ uint8_t *wlan_crypto_build_rsnie_with_pmksa(struct wlan_objmgr_vdev *vdev,
  * @bssid: bssid mac address to add pmkid in rsnie
  *
  * This function gets called by mlme to build rsnie from given vdev
+ *
+ * This API looks up the PMKSA for @bssid via wlan_crypto_get_pmksa_copy(),
+ * which locks internally, so the caller must NOT hold
+ * wlan_crypto_pmksa_aquire_lock() across this call.
  *
  * Return: end of buffer
  */
@@ -817,6 +858,23 @@ const uint8_t *
 wlan_crypto_parse_rsnxe_ie(const uint8_t *rsnxe_ie, uint8_t *cap_len);
 
 /**
+ * wlan_crypto_eppke_rsnxe_caps_valid() - Check if RSNXE capability bytes
+ * satisfy the capabilities required for EPPKE per IEEE 802.11bi.
+ * @rsnxe_cap: capability bytes returned by wlan_crypto_parse_rsnxe_ie()
+ * @cap_len: (n-1) encoded length from the RSNXE capability field
+ * @from_sp: true for Security Profile 1/2 path — PMKSA_PRIVACY is also
+ *           mandatory; false for plain EPPKE via RSNE — optional.
+ *
+ * Mandatory caps for both paths:
+ *   KEK_IN_PASN          (bit 18, byte 2)
+ *   ASSOC_FRM_ENCRYPTION (bit 27, byte 3)
+ *
+ * Return: true if all required caps are present.
+ */
+bool wlan_crypto_eppke_rsnxe_caps_valid(const uint8_t *rsnxe_cap,
+					uint8_t cap_len, bool from_sp);
+
+/**
  * wlan_get_crypto_params_from_wapi_ie() - Function to get crypto params
  * from wapi ie
  * @crypto_params: return crypto parameters
@@ -960,6 +1018,19 @@ QDF_STATUS ucfg_crypto_set_key_req(struct wlan_objmgr_vdev *vdev,
 				   enum wlan_crypto_key_type key_type);
 
 /**
+ * ucfg_crypto_del_ndi_key_req() - Del NDI key request to UCFG
+ * @vdev: vdev object
+ * @key_index: Key index used in 802.11 frames
+ * @pairwise: true if it is pairwise key
+ * @mac_addr: Peer address
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_crypto_del_ndi_key_req(struct wlan_objmgr_vdev *vdev,
+				       uint8_t key_index, bool pairwise,
+				       const uint8_t *mac_addr);
+
+/**
  * wlan_crypto_get_default_key_idx() - Get the default key index
  * @vdev: vdev object
  * @igtk: denotes if the request is for igtk key type or not
@@ -993,6 +1064,9 @@ wlan_crypto_get_cipher(struct wlan_objmgr_vdev *vdev, const uint8_t *peer_mac,
  * Return: enum wlan_crypto_key_mgmt
  */
 wlan_crypto_key_mgmt wlan_crypto_get_secure_akm_available(uint32_t akm);
+
+enum wlan_crypto_cipher_type
+wlan_crypto_get_cipher_from_bitmap(uint32_t ciphers);
 
 /**
  * wlan_crypto_update_set_key_peer() - Update the peer for set key
@@ -1086,6 +1160,19 @@ QDF_STATUS wlan_crypto_set_key_req(struct wlan_objmgr_vdev *vdev,
 				   enum wlan_crypto_key_type key_type);
 
 /**
+ * wlan_crypto_del_ndi_key_req() - Del NDI key request
+ * @vdev: vdev object
+ * @key_index: Key index used in 802.11 frames
+ * @pairwise: true if it is pairwise key
+ * @mac_addr: Peer address
+ *
+ * Return: QDF status
+ */
+QDF_STATUS wlan_crypto_del_ndi_key_req(struct wlan_objmgr_vdev *vdev,
+				       uint8_t key_index, bool pairwise,
+				       const uint8_t *mac_addr);
+
+/**
  * wlan_crypto_free_key() - Free the given key
  * @crypto_key: pointer to the key
  *
@@ -1129,51 +1216,101 @@ wlan_crypto_vdev_set_param(struct wlan_objmgr_psoc *psoc, uint32_t vdev_id,
 			   uint32_t param_id, uint32_t param_value);
 
 /**
- * wlan_crypto_get_peer_pmksa() - called to get pmksa based on pmksa parameter
- * @vdev: vdev
- * @pmksa: bssid
+ * wlan_crypto_set_peer_ucastcipher() - Set unicast cipher and cipher cap
+ *                                      of the peer
+ * @psoc: Pointer to PSOC object
+ * @mac_addr: peer mac address
+ * @cipher: peer cipher bits
+ * @cipher_cap: cipher cap
  *
- * This function is to get pmksa based on pmksa parameter
- *
- * Return: wlan_crypto_pmksa when match found else NULL.
+ * Return: QDF_STATUS
  */
-struct wlan_crypto_pmksa *
-wlan_crypto_get_peer_pmksa(struct wlan_objmgr_vdev *vdev,
+QDF_STATUS
+wlan_crypto_set_peer_ucastcipher(struct wlan_objmgr_psoc *psoc,
+				 uint8_t *mac_addr, int32_t cipher,
+				 int32_t cipher_cap);
+
+/**
+ * ucfg_crypto_set_peer_ucastcipher() - Set unicast cipher and cipher cap
+ *                                      of the peer, north bound wrapper
+ * @psoc: Pointer to PSOC object
+ * @mac_addr: peer mac address
+ * @cipher: peer cipher bits
+ * @cipher_cap: cipher cap
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_crypto_set_peer_ucastcipher(struct wlan_objmgr_psoc *psoc,
+				 uint8_t *mac_addr, int32_t cipher,
+				 int32_t cipher_cap);
+
+/**
+ * wlan_crypto_get_peer_pmksa_copy() - get pmksa based on pmksa lookup key
+ * @vdev: vdev
+ * @lookup: lookup key - ssid_len/ssid/cache_id (FILS) or bssid
+ * @pmksa: output buffer the matched entry is copied into
+ *
+ * Looks up the per-vdev PMKSA cache using @lookup and, on a match, copies
+ * the entry into @pmksa under the crypto module's internal pmksa lock.
+ * The caller never touches the lock or a pointer into the shared table.
+ *
+ * Return: QDF_STATUS_SUCCESS if found and copied, QDF_STATUS_E_EMPTY if
+ * not found, QDF_STATUS_E_INVAL if @pmksa is NULL.
+ */
+QDF_STATUS
+wlan_crypto_get_peer_pmksa_copy(struct wlan_objmgr_vdev *vdev,
+				struct wlan_crypto_pmksa *lookup,
+				struct wlan_crypto_pmksa *pmksa);
+
+/**
+ * wlan_crypto_get_pmksa_copy() - get pmksa of bssid passed, copied out
+ * @vdev: vdev
+ * @bssid: bssid
+ * @pmksa: output buffer the matched entry is copied into
+ *
+ * Looks up the per-vdev PMKSA cache for @bssid and, on a match, copies the
+ * entry into @pmksa under the crypto module's internal pmksa lock. The
+ * caller never touches the lock or a pointer into the shared table.
+ *
+ * Return: QDF_STATUS_SUCCESS if found and copied, QDF_STATUS_E_EMPTY if
+ * not found, QDF_STATUS_E_INVAL if @pmksa is NULL.
+ */
+QDF_STATUS
+wlan_crypto_get_pmksa_copy(struct wlan_objmgr_vdev *vdev,
+			   struct qdf_mac_addr *bssid,
 			   struct wlan_crypto_pmksa *pmksa);
 
 /**
- * wlan_crypto_get_pmksa() - called to get pmksa of bssid passed.
- * @vdev: vdev
- * @bssid: bssid
- *
- * This function gets called from to get pmksa for the bssid.
- *
- * Return: wlan_crypto_pmksa when match found else NULL.
- */
-struct wlan_crypto_pmksa *
-wlan_crypto_get_pmksa(struct wlan_objmgr_vdev *vdev,
-		      struct qdf_mac_addr *bssid);
-
-/**
- * wlan_crypto_get_fils_pmksa() - Get the PMKSA for FILS
- * SSID, if the SSID and cache id matches
+ * wlan_crypto_get_fils_pmksa_copy() - get the PMKSA for FILS SSID, copied out
  * @vdev:     Pointer with VDEV object
  * @cache_id: Cache id
  * @ssid:     Pointer to ssid
  * @ssid_len: SSID length
+ * @pmksa: output buffer the matched entry is copied into
  *
- * Return: PMKSA entry if the cache id and SSID matches
+ * Looks up the per-vdev PMKSA cache by cache id + SSID and, on a match,
+ * copies the entry into @pmksa under the crypto module's internal pmksa
+ * lock. The caller never touches the lock or a pointer into the shared
+ * table.
+ *
+ * Return: QDF_STATUS_SUCCESS if found and copied, QDF_STATUS_E_EMPTY if
+ * not found, QDF_STATUS_E_INVAL if @pmksa is NULL.
  */
-struct wlan_crypto_pmksa *
-wlan_crypto_get_fils_pmksa(struct wlan_objmgr_vdev *vdev,
-			   uint8_t *cache_id, uint8_t *ssid,
-			   uint8_t ssid_len);
+QDF_STATUS
+wlan_crypto_get_fils_pmksa_copy(struct wlan_objmgr_vdev *vdev,
+				uint8_t *cache_id, uint8_t *ssid,
+				uint8_t ssid_len,
+				struct wlan_crypto_pmksa *pmksa);
 
 /**
  * wlan_crypto_pmksa_flush() - called to flush saved pmksa
  * @crypto_params: crypto_params
  *
  * This function flush saved pmksa from crypto params.
+ *
+ * This API locks internally, so the caller must NOT hold
+ * wlan_crypto_pmksa_aquire_lock() across this call.
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
@@ -1187,6 +1324,9 @@ QDF_STATUS wlan_crypto_pmksa_flush(struct wlan_crypto_params *crypto_params);
  *
  * This function gets called from ucfg to set or del pmksa.
  * when given pmksa is NULL and set is 0, it is for flush all entries.
+ *
+ * This API takes wlan_crypto_pmksa_aquire_lock() internally. The caller must
+ * NOT already hold the PMKSA lock, since it is a non-recursive mutex.
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
@@ -1203,6 +1343,9 @@ QDF_STATUS wlan_crypto_set_del_pmksa(struct wlan_objmgr_vdev *vdev,
  * This function gets called from ucfg to update pmksa with mdid.
  * And flush the matching mdid entries.
  *
+ * This API takes wlan_crypto_pmksa_aquire_lock() internally. The caller must
+ * NOT already hold the PMKSA lock, since it is a non-recursive mutex.
+ *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
 QDF_STATUS wlan_crypto_update_pmk_cache_ft(struct wlan_objmgr_vdev *vdev,
@@ -1215,6 +1358,9 @@ QDF_STATUS wlan_crypto_update_pmk_cache_ft(struct wlan_objmgr_vdev *vdev,
  * AP
  * @vdev:       Vdev
  * @conn_bssid: Connected bssid
+ *
+ * This API takes wlan_crypto_pmksa_aquire_lock() internally. The caller must
+ * NOT already hold the PMKSA lock, since it is a non-recursive mutex.
  */
 void
 wlan_crypto_selective_clear_sae_single_pmk_entries(
@@ -1227,6 +1373,9 @@ wlan_crypto_selective_clear_sae_single_pmk_entries(
  * @bssid: BSSID for which the flag is to be set
  * @single_pmk_capable_bss: Flag to indicate Sae single pmk supported BSSID or
  * not
+ *
+ * This API takes wlan_crypto_pmksa_aquire_lock() internally. The caller must
+ * NOT already hold the PMKSA lock, since it is a non-recursive mutex.
  */
 void wlan_crypto_set_sae_single_pmk_bss_cap(struct wlan_objmgr_vdev *vdev,
 					    struct qdf_mac_addr *bssid,
@@ -1236,6 +1385,9 @@ void wlan_crypto_set_sae_single_pmk_bss_cap(struct wlan_objmgr_vdev *vdev,
  * wlan_crypto_set_sae_single_pmk_info() - Set the peer SAE single pmk info
  * @vdev: Vdev
  * @roam_sync_pmksa: pmk info for roamed AP
+ *
+ * This API takes wlan_crypto_pmksa_aquire_lock() internally. The caller must
+ * NOT already hold the PMKSA lock, since it is a non-recursive mutex.
  */
 void
 wlan_crypto_set_sae_single_pmk_info(struct wlan_objmgr_vdev *vdev,

@@ -107,6 +107,8 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 	((tx_ops)->crypto_tx_ops.defaultkey)
 #define WLAN_CRYPTO_TX_OPS_SET_KEY(tx_ops) \
 	((tx_ops)->crypto_tx_ops.set_key)
+#define WLAN_CRYPTO_TX_OPS_DEL_NDI_KEY(tx_ops) \
+	((tx_ops)->crypto_tx_ops.del_ndi_key)
 #define WLAN_CRYPTO_TX_OPS_SET_VDEV_PARAM(tx_ops) \
 	((tx_ops)->crypto_tx_ops.set_vdev_param)
 #define WLAN_CRYPTO_TX_OPS_GETPN(tx_ops) \
@@ -215,6 +217,7 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 #define RSN_AUTH_KEY_MGMT_PASN          WLAN_RSN_SEL(21)
 #define RSN_AUTH_KEY_MGMT_SAE_EXT_KEY   WLAN_RSN_SEL(24)
 #define RSN_AUTH_KEY_MGMT_FT_SAE_EXT_KEY WLAN_RSN_SEL(25)
+#define RSN_AUTH_KEY_MGMT_EPPKE          WLAN_RSN_SEL(29)
 
 #define RSN_AUTH_KEY_MGMT_CCKM          (WLAN_RSN_CCKM_AKM)
 #define RSN_AUTH_KEY_MGMT_OSEN          (0x019a6f50)
@@ -253,6 +256,14 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 #define AUTH_IS_CCKM(_param)   HAS_AUTHMODE((_param), WLAN_CRYPTO_AUTH_CCKM)
 #define AUTH_IS_WAI(_param)    HAS_AUTHMODE((_param), WLAN_CRYPTO_AUTH_WAPI)
 #define AUTH_IS_WPA2(_param)   AUTH_IS_RSNA(_param)
+
+static inline bool is_sae_key_mgmt(uint32_t key_mgmt)
+{
+	return (key_mgmt == RSN_AUTH_KEY_MGMT_SAE ||
+		key_mgmt == RSN_AUTH_KEY_MGMT_SAE_EXT_KEY ||
+		key_mgmt == RSN_AUTH_KEY_MGMT_FT_SAE ||
+		key_mgmt == RSN_AUTH_KEY_MGMT_FT_SAE_EXT_KEY);
+}
 
 #define AUTH_MATCH(_param1, _param2) \
 		(((_param1)->authmodeset & (_param2)->authmodeset) != 0)
@@ -398,6 +409,15 @@ typedef void (*crypto_add_key_callback)(void *context,
 					struct crypto_add_key_result *result);
 
 /**
+ * typedef crypto_del_key_callback - del key callback
+ * @context: opaque context that the client can use to associate the
+ *  callback with the request
+ * @result: result of del key
+ */
+typedef void (*crypto_del_key_callback)(void *context,
+					struct crypto_add_key_result *result);
+
+/**
  * struct wlan_crypto_comp_priv - crypto component private structure
  * @crypto_params:    crypto params for the peer
  * @crypto_key: crypto keys structure for the peer
@@ -406,6 +426,9 @@ typedef void (*crypto_add_key_callback)(void *context,
  * @add_key_ctx: Opaque context to be used by the caller to associate the
  *  add key request with the response
  * @add_key_cb: Callback function to be called with the add key result
+ * @del_key_ctx: Opaque context to be used by the caller to associate the
+ *  del key request with the response
+ * @del_key_cb: Callback function to be called with the del key result
  * @rsno_crypto: crypto params of the RSNO IEs
  *
  */
@@ -416,6 +439,8 @@ struct wlan_crypto_comp_priv {
 	uint32_t akms_roam;
 	void *add_key_ctx;
 	crypto_add_key_callback add_key_cb;
+	void *del_key_ctx;
+	crypto_del_key_callback del_key_cb;
 	struct wlan_crypto_params rsno_crypto[RSNO_GEN_WIFI7 - 1];
 };
 

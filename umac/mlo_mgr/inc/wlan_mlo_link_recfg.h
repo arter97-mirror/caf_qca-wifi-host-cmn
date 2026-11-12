@@ -28,9 +28,15 @@
 #define WLAN_MAX_ML_RECFG_LINK_COUNT 16
 #define WLAN_MIN_DIALOG_TOKEN         1
 #define WLAN_MAX_DIALOG_TOKEN         0xFF
+#define LINK_RECFG_RSP_TIMEOUT 5000
+
+#ifdef WLAN_FEATURE_11BN_SMD
+#define MLO_LINK_RECFG_MAX_SCS_IDS 8
+#endif
 
 struct mlo_link_recfg_context;
 struct link_recfg_rx_rsp;
+struct roam_offload_synch_ind; /* forward declaration for SMD cached copy */
 
 /**
  * enum wlan_link_recfg_sm_state - Link Reconfiguration states
@@ -126,8 +132,9 @@ enum wlan_link_recfg_sm_state {
  * @WLAN_LINK_RECFG_SM_EV_UPDATE_TTLM: Update TTLM due to link reconfig
  * @WLAN_LINK_RECFG_SM_EV_SMD_ROAM_START: Link Reconfiguration event for SMD
  * roam start
- * @WLAN_LINK_RECFG_SM_EV_WAIT_FOR_EXEC: Link Reconfiguration event for wait
- * for execution
+ * @WLAN_LINK_RECFG_SM_EV_WAIT_SMD_EXEC: Link Reconfiguration event for wait
+ * for SMD execution
+ * @WLAN_LINK_RECFG_SM_EV_SMD_ADD_LINK: Link recfg evt for SMD add link.
  * @WLAN_LINK_RECFG_SM_EV_MAX: Max event
  */
 enum wlan_link_recfg_sm_evt {
@@ -152,7 +159,8 @@ enum wlan_link_recfg_sm_evt {
 	WLAN_LINK_RECFG_SM_EV_RX_RSP_TIMEOUT,
 	WLAN_LINK_RECFG_SM_EV_UPDATE_TTLM,
 	WLAN_LINK_RECFG_SM_EV_SMD_ROAM_START,
-	WLAN_LINK_RECFG_SM_EV_WAIT_FOR_EXEC,
+	WLAN_LINK_RECFG_SM_EV_WAIT_SMD_EXEC,
+	WLAN_LINK_RECFG_SM_EV_SMD_ADD_LINK,
 	WLAN_LINK_RECFG_SM_EV_MAX,
 };
 
@@ -203,6 +211,11 @@ enum link_recfg_failure_reason {
  * common link present
  * @link_recfg_two_frm_del_add_common_link: del and add by 2 action
  * frame with common link present
+ * @link_recfg_st_prep_add_link: SMD roaming ST preparation add
+ * target links
+ * @link_recfg_st_exec_add_link: SMD roaming ST execution add
+ * target link
+ * @link_recfg_st_exec: SMD roaming ST execution for link reconfiguration
  */
 enum link_recfg_type {
 	link_recfg_undefined,
@@ -211,24 +224,104 @@ enum link_recfg_type {
 	link_recfg_del_add_common_link,
 	link_recfg_del_add_no_common_link,
 	link_recfg_two_frm_del_add_common_link,
+	link_recfg_st_prep_add_link,
+	link_recfg_st_exec_add_link,
+	link_recfg_st_exec,
+};
+
+/**
+ * struct mlo_link_recfg_status_list - Data Structure for link
+ * reconfiguration response status list
+ * @link_id: IEEE Link id
+ * @status_code: wlan protocol status code
+ */
+struct mlo_link_recfg_status_list {
+	uint8_t link_id;
+	enum wlan_status_code status_code;
+};
+
+/**
+ * struct wlan_mlo_link_recfg_rsp - Data Structure for link
+ * reconfiguration response
+ * @is_valid: Set to true if link reconfig resp is valid
+ * @dialog_token: dialog token received in Link Recfg response frame.
+ * @count: number of reconfig status duple in the mlo_link_recfg_status_list
+ * @recfg_status_list: Reconfiguration status duple list
+ * @grp_key_data: Group key data len and ptr
+ * @oci_ie: OCI IE
+ * @mlo_ie: Basic Multi link IE
+ * @type: Type field (0=ST prep, 1=ST exec) (SMD only)
+ * @status_code: Overall wlan protocol status code (SMD only)
+ * @smd_bss_trans_params: SMD BSS Transition Parameters element (SMD only)
+ * @assigned_aid: AID assigned by target AP MLD (SMD only)
+ * @key_delivery: Key Delivery element (SMD per-PTK mode only)
+ * @mscs_descriptor: MSCS Descriptor element (SMD per-PTK mode only)
+ * @diffie_hellman_param: Diffie-Hellman Parameter element (SMD per-PTK mode only)
+ * @nonce: Nonce element (SMD per-PTK mode only)
+ * @mic: MIC element (SMD per-PTK mode only)
+ */
+struct wlan_mlo_link_recfg_rsp {
+	bool is_valid;
+	uint8_t dialog_token;
+	uint8_t count;
+	struct mlo_link_recfg_status_list recfg_status_list[WLAN_MAX_ML_RECFG_LINK_COUNT];
+	struct element_info grp_key_data;
+	struct element_info oci_ie;
+	struct element_info mlo_ie;
+#ifdef WLAN_FEATURE_11BN_SMD
+	uint8_t type;
+	enum wlan_status_code status_code;
+	struct element_info smd_bss_trans_params;
+	uint16_t assigned_aid;
+	/* Per-PTK mode optional elements */
+	struct element_info key_delivery;
+	struct element_info mscs_descriptor;
+	struct element_info diffie_hellman_param;
+	struct element_info nonce;
+	struct element_info mic;
+#endif /* WLAN_FEATURE_11BN_SMD */
 };
 
 /**
  * struct wlan_mlo_link_recfg_req - Data Structure because of link
  *  reconfiguration request
- * @vdev_id: Hold information regarding all the links of ml connection
- * @add_link_info: Add link info struct
- * @del_link_info: Delete link info struct
- * @is_user_req: Request received from user/framework
- * @is_curr_req: Is current link reconfig request active
- * @is_fw_ind_received: if fw link recfg evt is received or not
- * @recfg_type: link recfg type
- * @join_pending_vdev_id: used on for no-common link recfg,
- * use vdev with join_pending_vdev_id to trigger peer assoc after
- * receive recfg response.
- * @fw_ind_param: received fw link recfg evt params
- * @mld_addr: mld address
- * @send_two_link_recfg_frms: Split 1 Link Recfg request in 2 frames
+ * @vdev_id: VDEV ID of the primary link in the MLO connection. This field
+ *           holds information regarding all the links of the ML connection
+ * @add_link_info: Information about links to be added during reconfiguration.
+ *                 Contains link IDs, addresses, and other parameters for
+ *                 links being added to the MLO connection
+ * @del_link_info: Information about links to be deleted during reconfiguration.
+ *                 Contains link IDs and parameters for links being removed
+ *                 from the MLO connection
+ * @is_user_req: Flag indicating if the request originated from user space or
+ *               framework (true) or from firmware indication (false)
+ * @is_curr_req: Flag indicating if this is the current active link
+ *               reconfiguration request being processed
+ * @is_fw_ind_received: Flag indicating whether a firmware link reconfiguration
+ *                      event/indication has been received
+ * @recfg_type: Type of link reconfiguration operation being performed.
+ *              See enum link_recfg_type for possible values (delete only,
+ *              add only, delete and add with/without common link, etc.)
+ * @join_pending_vdev_id: VDEV ID used for no-common link reconfiguration
+ *                        scenarios. This vdev is used to trigger peer
+ *                        association after receiving the reconfiguration
+ *                        response from the AP
+ * @fw_ind_param: Parameters received from firmware link reconfiguration
+ *                event/indication. Contains firmware-provided information
+ *                about the requested link changes
+ * @mld_addr: Multi-Link Device (MLD) MAC address. This is the MLD-level
+ *            address for the MLO connection
+ * @send_two_link_recfg_frms: Flag to split a single Link Reconfiguration
+ *                            request into 2 separate action frames. Used when
+ *                            the reconfiguration cannot be completed in a
+ *                            single frame
+ * @st_prep_link_recfg: Flag indicating SMD (Seamless Multi-link Device) roaming
+ *                      state preparation for link reconfiguration. Set to true
+ *                      when preparing target links during SMD roaming ST
+ *                      (State Transition) preparation phase
+ * @st_exec_link_recfg: Flag indicating SMD roaming state execution for link
+ *                      reconfiguration. Set to true when executing link
+ *                      reconfiguration during SMD roaming ST execution phase
  */
 struct wlan_mlo_link_recfg_req {
 	uint8_t vdev_id;
@@ -242,6 +335,8 @@ struct wlan_mlo_link_recfg_req {
 	struct wlan_mlo_link_recfg_ind_param fw_ind_param;
 	uint8_t mld_addr[QDF_MAC_ADDR_SIZE];
 	bool send_two_link_recfg_frms;
+	bool st_prep_link_recfg;
+	bool st_exec_link_recfg;
 };
 
 /**
@@ -251,12 +346,26 @@ struct wlan_mlo_link_recfg_req {
  * @del_link_info: del link info
  * @dialog_token: Dialog token
  * @peer_mac: peer mac address to indicate on which link to send recfg frame
+ * @recfg_type: Type of link reconfiguration operation being performed.
+ *              See enum link_recfg_type for possible values (delete only,
+ *              add only, delete and add with/without common link, etc.)
+ * @ctx_notransfer_flags: SMD BSS Transition context no-transfer flags
+ * @scs_list_present: Whether SCS list is present in SMD BSS Transition
+ * @num_scs_ids: Number of valid SCS IDs in scs_ids array
+ * @scs_ids: Array of SCS IDs for SMD BSS Transition
  */
 struct mlo_link_recfg_state_req {
 	struct wlan_mlo_link_recfg_info add_link_info;
 	struct wlan_mlo_link_recfg_info del_link_info;
 	uint8_t dialog_token;
 	struct qdf_mac_addr peer_mac;
+	enum link_recfg_type recfg_type;
+#ifdef WLAN_FEATURE_11BN_SMD
+	uint8_t ctx_notransfer_flags;
+	bool scs_list_present;
+	uint8_t num_scs_ids;
+	uint8_t scs_ids[MLO_LINK_RECFG_MAX_SCS_IDS];
+#endif
 };
 
 /**
@@ -408,37 +517,6 @@ struct mlo_link_recfg_state_sm {
 	qdf_mc_timer_t sm_timer;
 };
 
-/**
- * struct mlo_link_recfg_status_list - Data Structure for link
- * reconfiguration response status list
- * @link_id: IEEE Link id
- * @status_code: wlan protocol status code
- */
-struct mlo_link_recfg_status_list {
-	uint8_t link_id;
-	enum wlan_status_code status_code;
-};
-
-/**
- * struct wlan_mlo_link_recfg_rsp - Data Structure for link
- * reconfiguration response
- * @is_valid: Set to true if link reconfig resp is valid
- * @dialog_token: dialog token received in Link Recfg response frame.
- * @count: number of reconfig status duple in the mlo_link_recfg_status_list
- * @recfg_status_list: Reconfiguration status duple list
- * @grp_key_data: Group key data len and ptr
- * @oci_ie: OCI IE
- * @mlo_ie: Basic Multi link IE
- */
-struct wlan_mlo_link_recfg_rsp {
-	bool is_valid;
-	uint8_t dialog_token;
-	uint8_t count;
-	struct mlo_link_recfg_status_list recfg_status_list[WLAN_MAX_ML_RECFG_LINK_COUNT];
-	struct element_info grp_key_data;
-	struct element_info oci_ie;
-	struct element_info mlo_ie;
-};
 
 /**
  * struct recfg_done_data_hdr - recfg done ctx header
@@ -462,26 +540,81 @@ struct wlan_mlo_link_recfg_bitmap {
 };
 
 /**
+ * struct cached_link_assoc_rsp - Cached link association response
+ * @link_id: Link ID
+ * @assoc_rsp: Association response frame
+ * @valid: Whether this cache entry is valid
+ *
+ * Structure to cache generated link-specific association responses
+ * for firmware use during ST execution phase.
+ */
+struct cached_link_assoc_rsp {
+	uint8_t link_id;
+	struct element_info assoc_rsp;
+	bool valid;
+};
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * enum smd_roam_topology_type - SMD roaming topology type.
+ *
+ * Determined after the UHR ST Prep Response (M2) is received and the number
+ * of accepted target AP links is known. Used by S_ADD_LINK to select the
+ * correct vdev path (idle direct-connect vs active link-switch).
+ *
+ * @SMD_ROAM_TOPO_UNKNOWN: Not yet determined (before M2 parsed).
+ * @SMD_ROAM_TOPO_SL_TO_SL: 1 active src link → 1 accepted dst link.
+ * @SMD_ROAM_TOPO_SL_TO_ML: 1 active src link → 2+ accepted dst links.
+ * @SMD_ROAM_TOPO_ML_TO_ML: 2+ active src links → 2+ accepted dst links.
+ * @SMD_ROAM_TOPO_ML_TO_SL: 2+ active src links → 1 accepted dst link.
+ * @SMD_ROAM_TOPO_MAX: Sentinel.
+ */
+enum smd_roam_topology_type {
+	SMD_ROAM_TOPO_UNKNOWN = 0,
+	SMD_ROAM_TOPO_SL_TO_SL,
+	SMD_ROAM_TOPO_SL_TO_ML,
+	SMD_ROAM_TOPO_ML_TO_ML,
+	SMD_ROAM_TOPO_ML_TO_SL,
+	SMD_ROAM_TOPO_MAX,
+};
+#endif /* WLAN_FEATURE_11BN_SMD */
+
+/**
  * struct mlo_link_recfg_context - Link reconfiguration data structure.
  * @psoc: psoc object
  * @ml_dev: ml dev context
  * @curr_recfg_req: Last link recfg request received from FW or user
  * @curr_recfg_rsp: Last link recfg response received from AP
  * @sm: link reconfig sm context
- * @set_link_req: set link req for link recfg
- * @macaddr_updating_vdev_id: mac addr updating vdev for link add
- * @old_macaddr_updating_vdev: old mac addr of updating vdev
- * @req_frame: Link Reconfiguration request frame
- * @rsp_frame: Link Reconfiguration response frame
- * @link_recfg_bm: User configured Link Reconfiguration bitmap
- * @rsp_rx_frame: Link reconfig response with mac header
- * @link_recfg_rsp_timer: Link Reconfiguration rsp timed out
- * @link_recfg_status: Link Reconfiguration status
- * @last_dialog_token: Last used dialog token
+ * @set_link_req: set link request
+ * @macaddr_updating_vdev_id: vdev id for which mac address is being updated
+ * @old_macaddr_updating_vdev: old mac address of the vdev
+ * @req_frame: link recfg request frame
+ * @rsp_frame: link recfg response frame
+ * @link_recfg_bm: link recfg bitmap
+ * @rsp_rx_frame: link recfg response rx frame
+ * @link_recfg_rsp_timer: link recfg response timer
+ * @link_recfg_status: link recfg status
+ * @last_dialog_token: last dialog token
  * @internal_reason_code: Internal failure reason code
  * @copied_recfg_req: Copied recfg req
  * @recfg_indication_work: recfg done work queue
  * @recfg_done_list: recfg done data struct list
+ * @num_vdev_repurpose_req: Number of vdev repurpose TLVs (priority ordered)
+ * @vdev_repurpose_req: Array to handle up to MAX BSS links TLVs
+ * @smd_transition_ie: SMD Transition IE from FW
+ * @tgt_ap_link_bitmap: Target AP requested setup IEEE links bitmap
+ *                      (from notif_params1). This bitmap indicates which
+ *                      links of the target AP MLD are requested to be set
+ *                      up during SMD roaming.
+ * @smd_roam_in_progress: bool smd roam in progress
+ * @current_link_index: Index of the current link being processed in SMD roaming
+ * @st_exec_in_progress: Flag indicating SMD ST execution is in progress
+ * @cached_sync_ind: Cached roam sync indication
+ * @cached_assoc_rsp: Cached per-link association responses for ST execution
+ * @roam_topology: SMD roaming topology type
+ * @num_src_active_links: Number of active source links in SMD roaming
+ * @num_dst_accepted_links: Number of accepted destination links in SMD roaming
  */
 struct mlo_link_recfg_context {
 	struct wlan_objmgr_psoc *psoc;
@@ -503,6 +636,20 @@ struct mlo_link_recfg_context {
 	struct wlan_mlo_link_recfg_req copied_recfg_req;
 	qdf_work_t recfg_indication_work;
 	qdf_list_t recfg_done_list;
+#ifdef WLAN_FEATURE_11BN_SMD
+	uint8_t num_vdev_repurpose_req;
+	struct smd_vdev_repurpose_req vdev_repurpose_req[WLAN_MAX_ML_BSS_LINKS];
+	struct smd_transition_ie_info smd_transition_ie;
+	uint16_t tgt_ap_link_bitmap;
+	bool smd_roam_in_progress;
+	uint8_t current_link_index;
+	bool st_exec_in_progress;
+	struct roam_offload_synch_ind *cached_sync_ind;
+	struct cached_link_assoc_rsp cached_assoc_rsp[WLAN_MAX_ML_BSS_LINKS];
+	enum smd_roam_topology_type roam_topology;
+	uint8_t num_src_active_links;
+	uint8_t num_dst_accepted_links;
+#endif
 };
 
 static inline void
@@ -756,6 +903,18 @@ void mlo_link_recfg_timer_deinit(struct mlo_link_recfg_context *recfg_ctx);
 void mlo_link_recfg_rx_rsp_timeout_cb(void *user_data);
 
 /**
+ * mlo_link_recfg_sm_transition_to() - Transition the link recfg SM to a
+ *  new state
+ * @recfg_ctx: Link reconfiguration context
+ * @state: State to transition to
+ *
+ * Return: void
+ */
+void
+mlo_link_recfg_sm_transition_to(struct mlo_link_recfg_context *recfg_ctx,
+				enum wlan_link_recfg_sm_state state);
+
+/**
  * mlo_link_recfg_get_state() - API to get SM link recfg state
  * @mlo_dev_ctx: MLO dev context
  *
@@ -899,6 +1058,25 @@ QDF_STATUS mlo_link_recfg_rx_rsp(struct wlan_objmgr_vdev *vdev,
 				 enum wlan_link_recfg_sm_evt event,
 				 uint8_t *rx_pkt_info);
 
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * mlo_uhr_link_recfg_rx_rsp() - Handle UHR Link Reconfiguration Response
+ * @vdev: vdev object
+ * @event: Link reconfiguration state machine event
+ * @rx_pkt_info: RX packet info
+ *
+ * This function handles UHR Link Reconfiguration Response frames received
+ * during SMD roaming. It parses the response and delivers events to the
+ * link reconfiguration state machine.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+mlo_uhr_link_recfg_rx_rsp(struct wlan_objmgr_vdev *vdev,
+			  enum wlan_link_recfg_sm_evt event,
+			  uint8_t *rx_pkt_info);
+#endif /* WLAN_FEATURE_11BN_SMD */
+
 /**
  * mlo_link_recfg_link_add_join_req() - handle add link join request
  * @vdev: vdev pointer
@@ -990,6 +1168,33 @@ mlo_link_recfg_save_unicast_key(struct mlo_link_recfg_context *ctx,
 void
 mlo_link_recfg_install_unicast_keys(struct wlan_objmgr_vdev *vdev);
 
+/**
+ * mlo_link_recfg_get_mlo_ctx() - Get ML dev context
+ * @recfg_ctx: ptr to recfg ctx
+ *
+ * Return: poeintr to mlo dev context
+ */
+struct wlan_mlo_dev_context *
+mlo_link_recfg_get_mlo_ctx(struct mlo_link_recfg_context *recfg_ctx);
+
+/**
+ * mlo_link_recfg_get_psoc() - Get link recfg ctx psoc
+ * @recfg_ctx: ptr to recfg ctx
+ *
+ * Return: psoc pointer
+ */
+struct wlan_objmgr_psoc *
+mlo_link_recfg_get_psoc(struct mlo_link_recfg_context *recfg_ctx);
+
+/**
+ * mlo_link_recfg_get_curr_tran_req() - Get link recfg ctx curr tran req
+ * @recfg_ctx: ptr to recfg ctx
+ *
+ * Return: mlo_link_recfg_state_tran pointer
+ */
+struct mlo_link_recfg_state_tran *
+mlo_link_recfg_get_curr_tran_req(struct mlo_link_recfg_context *recfg_ctx);
+
 #ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
 /**
  * mlo_mgr_link_recfg_req_cmd_handler() - Handle link recfg req
@@ -1015,7 +1220,179 @@ mlo_mgr_link_recfg_req_cmd_handler(
 void
 mlo_link_recfg_abort_if_in_progress(struct wlan_objmgr_vdev *vdev,
 				    bool is_link_switch_discon);
+
+/**
+ * mlo_link_recfg_get_link_bitmap() - Build bitmaps and counts for link-recfg
+ * @recfg_ctx: Link reconfiguration context. Must contain a valid @ml_dev.
+ * @recfg_req: Link reconfiguration request containing add/del link info.
+ * @add_link_set: (out) Bitmap of IEEE link IDs requested to be added
+ *	(from @recfg_req->add_link_info). Bit N set => link_id N is in add list.
+ * @add_link_num: (out) Number of links requested to be added
+ *	(same as @recfg_req->add_link_info.num_links).
+ * @del_link_set: (out) Bitmap of IEEE link IDs requested to be deleted
+ *	(from @recfg_req->del_link_info). Bit N set => link_id N is in del list.
+ * @del_link_num: (out) Number of links requested to be deleted
+ *	(same as @recfg_req->del_link_info.num_links).
+ * @curr_link_set: (out) Bitmap of currently tracked (non-deleted) IEEE link IDs
+ *	for this MLO connection, derived from @recfg_ctx->ml_dev->link_ctx.
+ *	Links are included only if:
+ *	 - ap_link_addr is non-zero
+ *	 - link_id != WLAN_INVALID_LINK_ID
+ *	 - LS_F_AP_REMOVAL_BIT is not set in link_status_flags
+ * @curr_link_num: (out) Count of links contributing to @curr_link_set.
+ * @curr_standby_set: (out) Bitmap of currently tracked standby links (subset of
+ *	@curr_link_set) where vdev_id == WLAN_INVALID_VDEV_ID.
+ * @curr_standby_num: (out) Count of links contributing to @curr_standby_set.
+ *
+ * Note: This API updates output bitmaps via '|=' and increments counts via '++'.
+ * Callers must initialize *add_link_set, *del_link_set, *curr_link_set,
+ * *curr_standby_set and the corresponding counters to 0 before calling.
+ *
+ * Return: QDF_STATUS_SUCCESS on success,
+ *	   QDF_STATUS_E_INVAL if @recfg_ctx does not contain a valid ml_dev.
+ */
+QDF_STATUS
+mlo_link_recfg_get_link_bitmap(struct mlo_link_recfg_context *recfg_ctx,
+			       struct wlan_mlo_link_recfg_req *recfg_req,
+			       uint32_t *add_link_set,
+			       uint8_t *add_link_num,
+			       uint32_t *del_link_set,
+			       uint8_t *del_link_num,
+			       uint32_t *curr_link_set,
+			       uint8_t *curr_link_num,
+			       uint32_t *curr_standby_set,
+			       uint8_t *curr_standby_num);
+
+/**
+ * mlo_link_recfg_set_tx_link_addr() - Select peer (AP link) MAC address for
+ * Link Reconfiguration request frame transmission
+ * @recfg_ctx: Link reconfiguration context. Must contain a valid MLO dev ctx.
+ * @recfg_req: Link reconfiguration request being processed (unused for now but
+ *             kept for symmetry with other helpers / future use).
+ * @req: State-machine request structure to be used for TX. On success, this
+ *       function fills @req->peer_mac with the selected AP link address.
+ * @candidate_link_set: Bitmap of candidate IEEE link IDs that are allowed for
+ *                      transmitting the Link Reconfiguration request action
+ *                      frame. Bit N set => link_id N is eligible.
+ *
+ * This helper chooses which AP link address (BSSID) should be used as the peer
+ * address for sending the Link Reconfiguration request action frame. It prefers
+ * a candidate link that has a valid vdev and is currently connected. If no such
+ * connected candidate is found, it falls back to a candidate standby link (vdev
+ * id is invalid) if available.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, otherwise QDF_STATUS_E_INVAL if no
+ * suitable candidate link is found or required objects are missing.
+ */
+QDF_STATUS
+mlo_link_recfg_set_tx_link_addr(
+			struct mlo_link_recfg_context *recfg_ctx,
+			struct wlan_mlo_link_recfg_req *recfg_req,
+			struct mlo_link_recfg_state_req *req,
+			uint32_t candidate_link_set);
+
+/**
+ * mlo_link_recfg_tranistion_to_next_state() - API to transition to next state
+ * @recfg_ctx: Link reconfiguration context. Must contain a valid MLO dev ctx.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, otherwise QDF_STATUS_E_FAILURE
+ *
+ */
+QDF_STATUS
+mlo_link_recfg_tranistion_to_next_state(
+			struct mlo_link_recfg_context *recfg_ctx);
+
+/**
+ * mlo_link_recfg_update_state_req_from_rsp() - API to update state req from rsp
+ * @recfg_ctx: Link reconfiguration context. Must contain a valid MLO dev ctx.
+ * @tran: Link reconfiguration state tran ptr.
+ *
+ * Return: void
+ *
+ */
+void
+mlo_link_recfg_update_state_req_from_rsp(
+			struct mlo_link_recfg_context *recfg_ctx,
+			struct mlo_link_recfg_state_tran *tran);
+
+/**
+ * mlo_link_recfg_update_scan_mlme() - Update scan entry connection state
+ * during link reconfiguration
+ * @vdev: Pointer to vdev object manager. This vdev is used to identify the
+ *        MLO connection and access the scan database for updating the
+ *        connection state of the corresponding AP link entry.
+ * @ap_link_addr: Pointer to the AP link MAC address (BSSID) for which the
+ *                scan entry connection state needs to be updated. This
+ *                identifies the specific link in the scan database.
+ * @assoc_state: New connection state to be set for the scan entry. This
+ *               indicates whether the link is being connected, disconnected,
+ *               or in another connection state as defined by enum
+ *               scan_entry_connection_state.
+ *
+ * This API updates the connection state of a scan entry in the scan database
+ * during link reconfiguration operations. It is typically called when links
+ * are being added or removed from an MLO connection to reflect the current
+ * association state of each link. The scan entry is identified by the AP link
+ * address (BSSID) and updated with the new connection state.
+ *
+ * Context: This function can be called during link reconfiguration state
+ * transitions, particularly when adding or deleting links in an MLO connection.
+ *
+ * Return: void
+ */
+void
+mlo_link_recfg_update_scan_mlme(struct wlan_objmgr_vdev *vdev,
+				struct qdf_mac_addr *ap_link_addr,
+				enum scan_entry_connection_state
+				assoc_state);
 #else
+static inline void
+mlo_link_recfg_update_scan_mlme(struct wlan_objmgr_vdev *vdev,
+				struct qdf_mac_addr *ap_link_addr,
+				enum scan_entry_connection_state
+				assoc_state)
+{
+}
+
+static inline void
+mlo_link_recfg_update_state_req_from_rsp(
+			struct mlo_link_recfg_context *recfg_ctx,
+			struct mlo_link_recfg_state_tran *tran)
+{
+}
+
+static inline QDF_STATUS
+mlo_link_recfg_tranistion_to_next_state(
+			struct mlo_link_recfg_context *recfg_ctx)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+mlo_link_recfg_set_tx_link_addr(
+			struct mlo_link_recfg_context *recfg_ctx,
+			struct wlan_mlo_link_recfg_req *recfg_req,
+			struct mlo_link_recfg_state_req *req,
+			uint32_t candidate_link_set)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+mlo_link_recfg_get_link_bitmap(struct mlo_link_recfg_context *recfg_ctx,
+			       struct wlan_mlo_link_recfg_req *recfg_req,
+			       uint32_t *add_link_set,
+			       uint8_t *add_link_num,
+			       uint32_t *del_link_set,
+			       uint8_t *del_link_num,
+			       uint32_t *curr_link_set,
+			       uint8_t *curr_link_num,
+			       uint32_t *curr_standby_set,
+			       uint8_t *curr_standby_num)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
 static inline QDF_STATUS
 mlo_link_recfg_validate_roam_invoke(
 		struct wlan_objmgr_psoc *psoc,
@@ -1226,5 +1603,175 @@ mlo_link_recfg_create_transition_list(
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }
+
+static inline struct wlan_mlo_dev_context *
+mlo_link_recfg_get_mlo_ctx(struct mlo_link_recfg_context *recfg_ctx)
+{
+	return NULL;
+}
+
+static inline struct wlan_objmgr_psoc *
+mlo_link_recfg_get_psoc(struct mlo_link_recfg_context *recfg_ctx)
+{
+	return NULL;
+}
+
+static inline struct mlo_link_recfg_state_tran *
+mlo_link_recfg_get_curr_tran_req(struct mlo_link_recfg_context *recfg_ctx)
+{
+	return NULL;
+}
 #endif
-#endif
+
+/* =====================================================================
+ * Target AP Capability Structures (used with WLAN_FEATURE_11BN_SMD)
+ * ===================================================================== */
+
+/**
+ * struct smd_target_ap_link_caps - Target AP link capabilities for SMD roaming
+ * @link_id: Link ID
+ * @capability_info: Capability Information field (2 octets)
+ * @capability_info_present: Whether capability info was extracted
+ * @supported_rates: Supported Rates element
+ * @ext_supported_rates: Extended Supported Rates element
+ * @ht_cap: HT Capabilities element
+ * @ht_cap_present: Whether HT capabilities were extracted
+ * @vht_cap: VHT Capabilities element
+ * @vht_cap_present: Whether VHT capabilities were extracted
+ * @he_cap: HE Capabilities element
+ * @he_cap_present: Whether HE capabilities were extracted
+ * @eht_cap: EHT Capabilities element
+ * @eht_cap_present: Whether EHT capabilities were extracted
+ * @uhr_cap: UHR Capabilities element
+ * @uhr_cap_present: Whether UHR capabilities were extracted
+ * @ext_cap: Extended Capabilities element
+ * @ext_cap_present: Whether extended capabilities were extracted
+ *
+ * Structure to hold extracted capabilities for a single link from
+ * target AP's per-STA profile in Basic ML IE.
+ */
+struct smd_target_ap_link_caps {
+	uint8_t link_id;
+	uint16_t capability_info;
+	bool capability_info_present;
+	struct element_info supported_rates;
+	struct element_info ext_supported_rates;
+	struct element_info ht_cap;
+	bool ht_cap_present;
+	struct element_info vht_cap;
+	bool vht_cap_present;
+	struct element_info he_cap;
+	bool he_cap_present;
+	struct element_info eht_cap;
+	bool eht_cap_present;
+	struct element_info uhr_cap;
+	bool uhr_cap_present;
+	struct element_info ext_cap;
+	bool ext_cap_present;
+};
+
+/**
+ * struct smd_target_ap_caps - Complete target AP capabilities for SMD roaming
+ * @num_links: Number of links with extracted capabilities
+ * @link_caps: Array of per-link capabilities
+ * @mld_capabilities: MLD-level capabilities (EMLSR, max links, etc.)
+ * @mld_cap_present: Whether MLD capabilities were extracted
+ */
+struct smd_target_ap_caps {
+	uint8_t num_links;
+	struct smd_target_ap_link_caps link_caps[WLAN_MAX_ML_BSS_LINKS];
+	/* MLD-level capabilities from Common Info */
+	struct {
+		bool emlsr_support;
+		uint8_t max_simultaneous_links;
+	} mld_capabilities;
+	bool mld_cap_present;
+};
+
+#ifdef WLAN_FEATURE_11BN_SMD
+
+static inline void
+wlan_mlo_init_smd_target_ap_caps(struct smd_target_ap_caps *caps)
+{
+	if (!caps)
+		return;
+	qdf_mem_zero(caps, sizeof(*caps));
+}
+
+static inline void
+wlan_mlo_cleanup_smd_target_ap_caps(struct smd_target_ap_caps *caps)
+{
+	uint8_t i;
+
+	if (!caps)
+		return;
+
+	for (i = 0; i < caps->num_links; i++) {
+		struct smd_target_ap_link_caps *link_cap = &caps->link_caps[i];
+
+		qdf_mem_free(link_cap->supported_rates.ptr);
+		link_cap->supported_rates.ptr = NULL;
+		qdf_mem_free(link_cap->ext_supported_rates.ptr);
+		link_cap->ext_supported_rates.ptr = NULL;
+		qdf_mem_free(link_cap->ht_cap.ptr);
+		link_cap->ht_cap.ptr = NULL;
+		qdf_mem_free(link_cap->vht_cap.ptr);
+		link_cap->vht_cap.ptr = NULL;
+		qdf_mem_free(link_cap->he_cap.ptr);
+		link_cap->he_cap.ptr = NULL;
+		qdf_mem_free(link_cap->eht_cap.ptr);
+		link_cap->eht_cap.ptr = NULL;
+		qdf_mem_free(link_cap->uhr_cap.ptr);
+		link_cap->uhr_cap.ptr = NULL;
+		qdf_mem_free(link_cap->ext_cap.ptr);
+		link_cap->ext_cap.ptr = NULL;
+	}
+
+	qdf_mem_zero(caps, sizeof(*caps));
+}
+
+/**
+ * extract_target_ap_capabilities() - Extract target AP capabilities from scan cache
+ * @mlo_ie: Pointer to ML IE data
+ * @mlo_ie_len: Length of ML IE
+ * @target_caps: Output structure to store extracted capabilities
+ * @ctx: Link reconfiguration context
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+QDF_STATUS
+extract_target_ap_capabilities(uint8_t *mlo_ie,
+                               qdf_size_t mlo_ie_len,
+                               struct smd_target_ap_caps *target_caps,
+                               struct mlo_link_recfg_context *ctx);
+
+QDF_STATUS
+mlo_uhr_link_recfg_parse_st_prep_rsp(
+	struct mlo_link_recfg_context *ctx,
+	struct wlan_mlo_link_recfg_rsp *link_recfg_rsp,
+	uint8_t *rx_pkt_info,
+	struct wlan_action_frame *action_frm,
+	uint16_t *ie_offset);
+
+#else
+static inline QDF_STATUS
+extract_target_ap_capabilities(uint8_t *mlo_ie,
+                               qdf_size_t mlo_ie_len,
+                               struct smd_target_ap_caps *target_caps,
+                               struct mlo_link_recfg_context *ctx)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+mlo_uhr_link_recfg_parse_st_prep_rsp(
+	struct mlo_link_recfg_context *ctx,
+	struct wlan_mlo_link_recfg_rsp *link_recfg_rsp,
+	uint8_t *rx_pkt_info,
+	struct wlan_action_frame *action_frm,
+	uint16_t *ie_offset)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+#endif /* _WLAN_MLO_LINK_RECFG_H_ */

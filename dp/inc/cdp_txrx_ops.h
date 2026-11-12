@@ -544,11 +544,6 @@ struct cdp_cmn_ops {
 				   uint8_t tid, int status);
 
 	QDF_STATUS
-	(*set_addba_response)(struct cdp_soc_t *cdp_soc, uint8_t *peer_mac,
-			      uint16_t vdev_id, uint8_t tid,
-			      uint16_t statuscode);
-
-	QDF_STATUS
 	(*set_vdev_dscp_tid_map)(struct cdp_soc_t *soc_handle,
 				 uint8_t vdev_id, uint8_t map_id);
 	int (*txrx_get_total_per)(struct cdp_soc_t *soc, uint8_t pdev_id);
@@ -672,12 +667,7 @@ struct cdp_cmn_ops {
 	QDF_STATUS (*txrx_peer_flush_rate_stats)(struct cdp_soc_t *soc,
 						 uint8_t pdev_id,
 						 void *buf);
-	void* (*txrx_peer_get_peerstats_ctx)(struct cdp_soc_t *soc,
-					     uint8_t vdev_id,
-					     uint8_t *mac_addr);
 
-	QDF_STATUS (*txrx_flush_rate_stats_request)(struct cdp_soc_t *soc,
-						    uint8_t pdev_id);
 	QDF_STATUS (*set_pdev_pcp_tid_map)(struct cdp_soc_t *soc,
 					   uint8_t pdev_id,
 					   uint8_t pcp, uint8_t tid);
@@ -784,6 +774,9 @@ struct cdp_cmn_ops {
 #endif
 #ifdef FEATURE_DAL_DP_SUPPORT
 	void (*dal_ssr_notify)(struct cdp_soc_t *soc_hdl);
+#endif
+#ifdef QCA_OL_TX_MULTIQ_SUPPORT
+	uint8_t (*get_max_txdesc_pools)(struct cdp_soc_t *soc);
 #endif
 };
 
@@ -929,9 +922,6 @@ struct cdp_ctrl_ops {
 					  uint8_t vdev_id,
 					  enum cdp_vdev_param_type param,
 					  cdp_config_param_type *val);
-	int (*enable_peer_based_pktlog)(struct cdp_soc_t *cdp_soc,
-					uint8_t pdev_id,
-					uint8_t *macaddr, uint8_t enb_dsb);
 
 	QDF_STATUS
 	(*calculate_delay_stats)(struct cdp_soc_t *cdp_soc,
@@ -1012,6 +1002,14 @@ struct cdp_ctrl_ops {
 						uint8_t vdev_id,
 						uint32_t *val);
 #endif
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+	QDF_STATUS (*txrx_bw_request)(struct cdp_soc_t *soc_handle,
+				      uint8_t vdev_id, uint32_t **req);
+
+	QDF_STATUS (*get_tx_retries)(struct cdp_soc_t *soc_handle,
+				     uint8_t vdev_id,
+				     uint32_t *val);
+#endif /* FEATURE_WLAN_PREDICTIVE_ROAMING */
 #ifdef QCA_UNDECODED_METADATA_SUPPORT
 	QDF_STATUS (*txrx_set_pdev_phyrx_error_mask)(struct cdp_soc_t *soc,
 						     uint8_t pdev_id,
@@ -1054,6 +1052,10 @@ struct cdp_ctrl_ops {
 				      struct cdp_qos_latency_stats_req *stats);
 	QDF_STATUS (*txrx_trigger_page_pool_shrink)(struct cdp_soc_t *soc,
 						    uint8_t vdev_id);
+	QDF_STATUS
+	(*trigger_traffic_end_indication)(struct cdp_soc_t *soc,
+					  uint8_t vdev_id,
+					  struct qdf_mac_addr *mac_addr);
 };
 
 struct cdp_me_ops {
@@ -1092,23 +1094,10 @@ struct cdp_me_ops {
 /**
  * struct cdp_mon_ops - host mon ops
  * @txrx_reset_monitor_mode: Handler to reset monitor mode
- * @txrx_deliver_tx_mgmt: deliver mgmt tx frame
  * @txrx_set_advance_monitor_filter: set advanced monitor mode
- * @config_full_mon_mode: configure full monitor mode
- * @soc_config_full_mon_mode: pdev configure full monitor mode
- * @get_mon_pdev_rx_stats: Get monitor mode pdev stats
  * @txrx_enable_mon_reap_timer: Enable/Disable reap timer of monitor status ring
- * @txrx_update_filter_neighbour_peers: config nac peer
- * @txrx_vdev_config_for_nac_rssi: config nac rssi peer
- * @txrx_vdev_get_neighbour_rssi: get nac peer rssi
- * @txrx_set_lite_mon_config:  set lite monitor config
- * @txrx_get_lite_mon_config:  get lite monitor config
- * @txrx_set_lite_mon_peer_config: set lite monitor peer config
- * @txrx_get_lite_mon_peer_config: get lite monitor peer list
- * @txrx_is_lite_mon_enabled: get lite monitor enable/disable status
  * @txrx_enable_enhanced_stats: Enable enhanced stats
  * @txrx_disable_enhanced_stats: Disable enhanced stats
- * @txrx_get_lite_mon_legacy_feature_enabled: returns the legacy filter enabled
  * @txrx_set_mon_pdev_params_rssi_dbm_conv: To set RSSI dbm conversion params
  *                                           in monitor pdev
  * @txrx_update_pdev_mon_telemetry_airtime_stats: update telemetry airtime
@@ -1117,28 +1106,15 @@ struct cdp_me_ops {
  * @start_local_pkt_capture: start local packet capture
  * @stop_local_pkt_capture: stop local packet capture
  * @is_local_pkt_capture_running: is local packet capture running
- * @txrx_set_mu_sniffer: sets mu_sniffer flag in mon_pdev
  */
 struct cdp_mon_ops {
 
 	QDF_STATUS (*txrx_reset_monitor_mode)
 		(ol_txrx_soc_handle soc, uint8_t pdev_id, u_int8_t smart_monitor);
 
-	QDF_STATUS (*txrx_deliver_tx_mgmt)
-		(struct cdp_soc_t *cdp_soc, uint8_t pdev_id, qdf_nbuf_t nbuf);
-
 	QDF_STATUS (*txrx_set_advance_monitor_filter)
 		(struct cdp_soc_t *soc_hdl, uint8_t pdev_id,
 		 struct cdp_monitor_filter *filter_val);
-
-	QDF_STATUS
-		(*config_full_mon_mode)(struct cdp_soc_t *soc, uint8_t val);
-	QDF_STATUS (*soc_config_full_mon_mode)(struct cdp_pdev *cdp_pdev,
-					       uint8_t val);
-
-	QDF_STATUS
-		(*get_mon_pdev_rx_stats)(struct cdp_soc_t *soc, uint8_t pdev_id,
-					 struct cdp_pdev_mon_stats *stats);
 
 	bool (*txrx_enable_mon_reap_timer)(struct cdp_soc_t *soc_hdl,
 					   enum cdp_mon_reap_source source,
@@ -1150,61 +1126,6 @@ struct cdp_mon_ops {
 	QDF_STATUS (*txrx_disable_enhanced_stats)(struct cdp_soc_t *soc,
 						  uint8_t pdev_id);
 
-	int
-		(*txrx_update_filter_neighbour_peers)(
-				struct cdp_soc_t *soc, uint8_t vdev_id,
-				uint32_t cmd, uint8_t *macaddr);
-
-#ifdef ATH_SUPPORT_NAC_RSSI
-	QDF_STATUS (*txrx_vdev_config_for_nac_rssi)(struct cdp_soc_t *cdp_soc,
-						    uint8_t vdev_id,
-						    enum cdp_nac_param_cmd cmd,
-						    char *bssid,
-						    char *client_macaddr,
-						    uint8_t chan_num);
-
-	QDF_STATUS (*txrx_vdev_get_neighbour_rssi)(struct cdp_soc_t *cdp_soc,
-						   uint8_t vdev_id,
-						   char *macaddr,
-						   uint8_t *rssi);
-#endif
-
-#ifdef QCA_SUPPORT_LITE_MONITOR
-	QDF_STATUS
-	(*txrx_set_lite_mon_config)(
-			struct cdp_soc_t *soc,
-			struct cdp_lite_mon_filter_config *mon_config,
-			uint8_t pdev_id);
-
-	QDF_STATUS
-	(*txrx_get_lite_mon_config)(
-			struct cdp_soc_t *soc,
-			struct cdp_lite_mon_filter_config *mon_config,
-			uint8_t pdev_id);
-
-	QDF_STATUS
-	(*txrx_set_lite_mon_peer_config)(
-			struct cdp_soc_t *soc,
-			struct cdp_lite_mon_peer_config *peer_config,
-			uint8_t pdev_id);
-
-	QDF_STATUS
-	(*txrx_get_lite_mon_peer_config)(
-			struct cdp_soc_t *soc,
-			struct cdp_lite_mon_peer_info *info,
-			uint8_t pdev_id);
-
-	int
-	(*txrx_is_lite_mon_enabled)(struct cdp_soc_t *soc,
-				    uint8_t pdev_id,
-				    uint8_t direction);
-
-	/* get the legacy feature enabled */
-	int
-	(*txrx_get_lite_mon_legacy_feature_enabled)(struct cdp_soc_t *soc,
-						    uint8_t pdev_id,
-						    uint8_t direction);
-#endif
 	QDF_STATUS (*txrx_set_mon_pdev_params_rssi_dbm_conv)
 		(struct cdp_soc_t *soc,
 		 struct cdp_rssi_db2dbm_param_dp *params);
@@ -1233,9 +1154,6 @@ struct cdp_mon_ops {
 	bool (*is_local_pkt_capture_running)(struct cdp_soc_t *soc,
 					     uint8_t pdev_id);
 #endif
-	QDF_STATUS
-	(*txrx_set_mu_sniffer)(struct cdp_soc_t *soc_hdl, uint8_t pdev_id,
-			       uint32_t mode);
 };
 
 /**
@@ -1290,7 +1208,6 @@ struct cdp_mon_ops {
  * @txrx_update_pdev_chan_util_stats:
  * @txrx_pdev_erp_stats: fetch erp stats for all links in pdevs
  * @txrx_get_peer_tx_ext_stats: fetch peer tx ext stats
- * @txrx_get_peer_extd_rate_link_stats:
  * @get_pdev_obss_stats:
  * @clear_pdev_obss_pd_stats:
  * @txrx_get_interface_stats:
@@ -1300,6 +1217,11 @@ struct cdp_mon_ops {
  * @tx_latency_stats_register_cb: register tx latency stats callback
  * @txrx_process_ul_delay: Process UL delay
  * @txrx_dump_custom_stats: dump custom stats
+ * @set_vdev_predictive_roaming_stats: enable/disable predictive
+ *   roaming stats collection for a vdev
+ * @is_vdev_predictive_roaming_stats_enabled: query whether predictive roaming
+ *   stats collection is enabled for a vdev
+ * @txrx_get_soc_stats: get soc stats
  */
 struct cdp_host_stats_ops {
 	int (*txrx_host_stats_get)(struct cdp_soc_t *soc, uint8_t vdev_id,
@@ -1510,9 +1432,6 @@ struct cdp_host_stats_ops {
 				void *stats);
 #endif
 	QDF_STATUS
-		(*txrx_get_peer_extd_rate_link_stats)
-				(struct cdp_soc_t *soc, uint8_t *mac_addr);
-	QDF_STATUS
 		(*get_pdev_obss_stats)(struct cdp_soc_t *soc, uint8_t pdev_id,
 				       struct cdp_pdev_obss_pd_stats_tlv *buf,
 				       struct cdp_txrx_stats_req *req);
@@ -1541,6 +1460,18 @@ struct cdp_host_stats_ops {
 	QDF_STATUS (*txrx_dump_custom_stats)(struct cdp_soc_t *soc,
 					     uint8_t vdev_id);
 #endif
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+	void
+	(*set_vdev_predictive_roaming_stats)(struct cdp_soc_t *soc,
+						uint8_t vdev_id,
+						bool value);
+	bool
+	(*is_vdev_predictive_roaming_stats_enabled)(struct cdp_soc_t *soc,
+					      uint8_t vdev_id);
+#endif
+	QDF_STATUS
+		(*txrx_get_soc_stats)(struct cdp_soc_t *soc,
+				      struct cdp_soc_stats *soc_stats);
 };
 
 /**
@@ -1701,12 +1632,6 @@ struct ol_if_ops {
 				    uint8_t *mac_addr);
 #endif
 
-	uint8_t (*freq_to_channel)(struct cdp_ctrl_objmgr_psoc *psoc,
-				   uint8_t pdev_id, uint16_t freq);
-
-	uint8_t (*freq_to_band)(struct cdp_ctrl_objmgr_psoc *psoc,
-				uint8_t pdev_id, uint16_t freq);
-
 	QDF_STATUS(*set_mec_timer)(struct cdp_ctrl_objmgr_psoc *psoc,
 				   uint8_t vdev_id, uint16_t mec_timer_val);
 
@@ -1849,17 +1774,6 @@ struct ol_if_ops {
 					   uint32_t module_id,
 					   uint32_t arg_count, uint32_t *arg);
 
-#ifdef QCA_SUPPORT_LITE_MONITOR
-	int (*config_lite_mon_peer)(struct cdp_ctrl_objmgr_psoc *psoc,
-				    uint8_t pdev_id,
-				    uint8_t vdev_id,
-				    enum cdp_nac_param_cmd cmd,
-				    uint8_t *peer_mac);
-	int (*config_lite_mon_tx_peer)(struct cdp_ctrl_objmgr_psoc *psoc,
-				       uint8_t pdev_id, uint8_t vdev_id,
-				       enum cdp_tx_filter_action cmd,
-				       uint8_t *peer_mac);
-#endif
 #ifdef WLAN_SUPPORT_SCS
 	bool (*peer_scs_rule_match)(struct cdp_ctrl_objmgr_psoc *psoc,
 				    uint8_t vdev_id, uint32_t rule_id,

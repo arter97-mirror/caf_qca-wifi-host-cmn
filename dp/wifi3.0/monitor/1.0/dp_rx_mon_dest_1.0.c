@@ -96,6 +96,7 @@ dp_tx_capture_get_user_id(struct dp_pdev *dp_pdev, void *rx_desc_tlv)
 #endif
 
 #ifdef QCA_MONITOR_PKT_SUPPORT
+#ifdef WLAN_SOFTUMAC_SUPPORT
 /**
  * dp_rx_mon_link_desc_return() - Return a MPDU link descriptor to HW
  *			      (WBM), following error handling
@@ -151,6 +152,7 @@ done:
 	hal_srng_access_end(hal_soc, hal_ring_hdl);
 	return status;
 }
+#endif
 
 /**
  * dp_rx_mon_mpdu_pop() - Return a MPDU link descriptor to HW
@@ -165,15 +167,16 @@ done:
  * @ppdu_id: ppdu id of processing ppdu
  * @head: head of descs list to be freed
  * @tail: tail of decs list to be freed
+ * @rx_bufs_used: number of msdu in MPDU to be popped
  *
- * Return: number of msdu in MPDU to be popped
+ * Return: QDF_STATUS;
  */
-static inline uint32_t
+static inline QDF_STATUS
 dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 	hal_rxdma_desc_t rxdma_dst_ring_desc, qdf_nbuf_t *head_msdu,
 	qdf_nbuf_t *tail_msdu, uint32_t *npackets, uint32_t *ppdu_id,
 	union dp_rx_desc_list_elem_t **head,
-	union dp_rx_desc_list_elem_t **tail)
+	union dp_rx_desc_list_elem_t **tail, uint32_t *rx_bufs_used)
 {
 	struct dp_pdev *dp_pdev = dp_get_pdev_for_lmac_id(soc, mac_id);
 	void *rx_desc_tlv, *first_rx_desc_tlv = NULL;
@@ -184,7 +187,6 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 	uint16_t num_msdus;
 	uint32_t rx_buf_size, rx_pkt_offset;
 	struct hal_buf_info buf_info;
-	uint32_t rx_bufs_used = 0;
 	uint32_t msdu_ppdu_id, msdu_cnt;
 	uint8_t *data = NULL;
 	uint32_t i;
@@ -198,9 +200,11 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 	struct dp_mon_pdev *mon_pdev;
 	struct dp_mon_mac *mon_mac;
 
+	*rx_bufs_used = 0;
+
 	if (qdf_unlikely(!dp_pdev)) {
 		dp_rx_mon_dest_debug("%pK: pdev is null for mac_id = %d", soc, mac_id);
-		return rx_bufs_used;
+		return QDF_STATUS_E_INVAL;
 	}
 
 	mon_pdev = dp_pdev->monitor_pdev;
@@ -244,7 +248,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 		if (qdf_unlikely(mon_mac->mon_last_linkdesc_paddr ==
 		    buf_info.paddr)) {
 			mon_mac->rx_mon_stats.dup_mon_linkdesc_cnt++;
-			return rx_bufs_used;
+			return QDF_STATUS_E_EXISTS;
 		}
 
 		rx_msdu_link_desc =
@@ -282,6 +286,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 				mon_mac->rx_mon_stats.dup_mon_buf_cnt++;
 				mon_mac->mon_last_linkdesc_paddr =
 					buf_info.paddr;
+				rx_desc->in_err_state = 1;
 				continue;
 			}
 
@@ -346,12 +351,12 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 					(msdu_ppdu_id - *ppdu_id) <
 						NOT_PPDU_ID_WRAP_AROUND)) {
 					*ppdu_id = msdu_ppdu_id;
-					return rx_bufs_used;
+					return QDF_STATUS_E_PENDING;
 				} else if ((*ppdu_id > msdu_ppdu_id) && (
 					(*ppdu_id - msdu_ppdu_id) >
 						NOT_PPDU_ID_WRAP_AROUND)) {
 					*ppdu_id = msdu_ppdu_id;
-					return rx_bufs_used;
+					return QDF_STATUS_E_PENDING;
 				}
 
 				dp_tx_capture_get_user_id(dp_pdev,
@@ -406,26 +411,6 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 					+ frag_len;
 
 			dp_rx_mon_buffer_set_pktlen(msdu, rx_buf_size);
-#if 0
-			/* Disable it.see packet on msdu done set to 0 */
-			/*
-			 * Check if DMA completed -- msdu_done is the
-			 * last bit to be written
-			 */
-			if (!hal_rx_attn_msdu_done_get(rx_desc_tlv)) {
-
-				QDF_TRACE(QDF_MODULE_ID_DP,
-					  QDF_TRACE_LEVEL_ERROR,
-					  "%s:%d: Pkt Desc",
-					  __func__, __LINE__);
-
-				QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_DP,
-					QDF_TRACE_LEVEL_ERROR,
-					rx_desc_tlv, 128);
-
-				qdf_assert_always(0);
-			}
-#endif
 			dp_rx_mon_dest_debug("%pK: rx_pkt_offset=%d, l2_hdr_offset=%d, msdu_len=%d, frag_len %u",
 					     soc, rx_pkt_offset, l2_hdr_offset,
 					     msdu_list.msdu_info[i].msdu_len,
@@ -444,7 +429,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 
 next_msdu:
 			mon_mac->mon_last_buf_cookie = msdu_list.sw_cookie[i];
-			rx_bufs_used++;
+			(*rx_bufs_used)++;
 			dp_rx_add_to_free_desc_list(head,
 				tail, rx_desc);
 		}
@@ -474,7 +459,7 @@ next_msdu:
 					   &mon_mac->ppdu_info,
 					   head_msdu, tail_msdu);
 
-	return rx_bufs_used;
+	return QDF_STATUS_SUCCESS;
 }
 
 #if !defined(DISABLE_MON_CONFIG) && \
@@ -869,12 +854,13 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 			continue;
 		}
 
-		mpdu_rx_bufs_used =
+		status =
 			dp_rx_mon_mpdu_pop(soc, mac_id,
 					   rxdma_dst_ring_desc,
 					   &head_msdu, &tail_msdu,
 					   &npackets, &ppdu_id,
-					   &head, &tail);
+					   &head, &tail,
+					   &mpdu_rx_bufs_used);
 
 		rx_bufs_used += mpdu_rx_bufs_used;
 		if (mpdu_rx_bufs_used) {
@@ -890,11 +876,18 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 
 		if (mon_mac->mon_dest_ring_stuck_cnt >
 		    MON_DEST_RING_STUCK_MAX_CNT) {
-			dp_info("destination ring stuck");
+			dp_info("destination ring stuck: %d", status);
 			dp_info("ppdu_id status=%d dest=%d",
 				mon_mac->ppdu_info.com_info.ppdu_id, ppdu_id);
 			rx_mon_stats->mon_rx_dest_stuck++;
 			mon_mac->ppdu_info.com_info.ppdu_id = ppdu_id;
+
+			if (status == QDF_STATUS_E_EXISTS) {
+				hal_srng_dst_get_next(hal_soc, mon_dst_srng);
+				mon_mac->mon_dest_ring_stuck_cnt = 0;
+				break;
+			}
+
 			status = dp_rx_mon_add_mismatch_entry(
 							soc, ppdu_id,
 							rxdma_dst_ring_desc,
@@ -926,7 +919,10 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 
 		if (qdf_likely((head_msdu) && (tail_msdu))) {
 			rx_mon_stats->dest_mpdu_done++;
-			dp_rx_mon_deliver(soc, mac_id, head_msdu, tail_msdu);
+			status = dp_rx_mon_deliver(soc, mac_id,
+						   head_msdu, tail_msdu);
+			if (status != QDF_STATUS_SUCCESS)
+				rx_mon_stats->dest_mpdu_deliver_fail++;
 		}
 
 		rxdma_dst_ring_desc =
@@ -949,6 +945,7 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 	}
 }
 
+#if defined(QCA_MONITOR_PKT_SUPPORT) && !defined(REMOVE_PKT_LOG)
 QDF_STATUS
 dp_rx_pdev_mon_buf_buffers_alloc(struct dp_pdev *pdev, uint32_t mac_id,
 				 bool delayed_replenish)
@@ -977,7 +974,7 @@ dp_rx_pdev_mon_buf_buffers_alloc(struct dp_pdev *pdev, uint32_t mac_id,
 	 * the complete RXDMA monitor buffer ring.
 	 */
 	if (delayed_replenish) {
-		num_entries = soc_cfg_ctx->delayed_replenish_entries + 1;
+		num_entries = 1;
 		status = dp_pdev_rx_buffers_attach(soc, mac_id, mon_buf_ring,
 						   rx_desc_pool,
 						   num_entries - 1);
@@ -997,6 +994,35 @@ dp_rx_pdev_mon_buf_buffers_alloc(struct dp_pdev *pdev, uint32_t mac_id,
 	}
 
 	return status;
+}
+
+QDF_STATUS
+dp_rx_pdev_mon_buf_desc_pool_alloc(struct dp_pdev *pdev, uint32_t mac_id)
+{
+	uint8_t pdev_id = pdev->pdev_id;
+	struct dp_soc *soc = pdev->soc;
+	struct dp_srng *mon_buf_ring;
+	uint32_t num_entries;
+	struct rx_desc_pool *rx_desc_pool;
+	uint32_t rx_desc_pool_size;
+	struct wlan_cfg_dp_soc_ctxt *soc_cfg_ctx = soc->wlan_cfg_ctx;
+
+	mon_buf_ring = &soc->rxdma_mon_buf_ring[mac_id];
+
+	num_entries = mon_buf_ring->num_entries;
+
+	rx_desc_pool = &soc->rx_desc_mon[mac_id];
+
+	dp_debug("Mon RX Desc Pool[%d] entries=%u",
+		 pdev_id, num_entries);
+
+	rx_desc_pool_size = wlan_cfg_get_dp_soc_rx_sw_desc_weight(soc_cfg_ctx) *
+		num_entries;
+
+	if (dp_rx_desc_pool_is_allocated(rx_desc_pool) == QDF_STATUS_SUCCESS)
+		return QDF_STATUS_SUCCESS;
+
+	return dp_rx_desc_pool_alloc(soc, rx_desc_pool_size, rx_desc_pool);
 }
 
 void
@@ -1042,6 +1068,7 @@ dp_rx_pdev_mon_buf_desc_pool_init(struct dp_pdev *pdev, uint32_t mac_id)
 	/* Attach full monitor mode resources */
 	dp_full_mon_attach(pdev);
 }
+#endif
 
 static void
 dp_rx_pdev_mon_buf_desc_pool_free(struct dp_pdev *pdev, uint32_t mac_id)
@@ -1055,35 +1082,6 @@ dp_rx_pdev_mon_buf_desc_pool_free(struct dp_pdev *pdev, uint32_t mac_id)
 	dp_debug("Mon RX Buf Desc Pool Free pdev[%d]", pdev_id);
 
 	dp_rx_desc_pool_free(soc, rx_desc_pool);
-}
-
-QDF_STATUS
-dp_rx_pdev_mon_buf_desc_pool_alloc(struct dp_pdev *pdev, uint32_t mac_id)
-{
-	uint8_t pdev_id = pdev->pdev_id;
-	struct dp_soc *soc = pdev->soc;
-	struct dp_srng *mon_buf_ring;
-	uint32_t num_entries;
-	struct rx_desc_pool *rx_desc_pool;
-	uint32_t rx_desc_pool_size;
-	struct wlan_cfg_dp_soc_ctxt *soc_cfg_ctx = soc->wlan_cfg_ctx;
-
-	mon_buf_ring = &soc->rxdma_mon_buf_ring[mac_id];
-
-	num_entries = mon_buf_ring->num_entries;
-
-	rx_desc_pool = &soc->rx_desc_mon[mac_id];
-
-	dp_debug("Mon RX Desc Pool[%d] entries=%u",
-		 pdev_id, num_entries);
-
-	rx_desc_pool_size = wlan_cfg_get_dp_soc_rx_sw_desc_weight(soc_cfg_ctx) *
-		num_entries;
-
-	if (dp_rx_desc_pool_is_allocated(rx_desc_pool) == QDF_STATUS_SUCCESS)
-		return QDF_STATUS_SUCCESS;
-
-	return dp_rx_desc_pool_alloc(soc, rx_desc_pool_size, rx_desc_pool);
 }
 
 #if !defined(DISABLE_MON_CONFIG) && defined(MON_ENABLE_DROP_FOR_MAC)
@@ -1737,6 +1735,224 @@ void dp_rx_msdus_set_payload(struct dp_soc *soc, qdf_nbuf_t msdu,
 	qdf_nbuf_pull_head(msdu, rx_pkt_offset + l2_hdr_offset);
 }
 
+#ifndef NO_RX_PKT_HDR_TLV
+/**
+ * dp_rx_mon_restitch_mpdu_from_non_raw() - Restitch MPDU from MSDUs
+ * in decap mode
+ * @soc: core txrx main context
+ * @mac_id: mac id
+ * @head_msdu: pointer to head msdu
+ * @last_msdu: pointer to last msdu
+ * @rx_status: pointer to rx status
+ * @buf_info: pointer to buffer info
+ *
+ * Return: pointer to stitched skb
+ */
+static inline qdf_nbuf_t
+dp_rx_mon_restitch_mpdu_from_non_raw(struct dp_soc *soc,
+				     uint32_t mac_id,
+				     qdf_nbuf_t head_msdu,
+				     qdf_nbuf_t last_msdu,
+				     struct cdp_mon_status *rx_status,
+				     struct hal_rx_mon_dest_buf_info
+				     *buf_info)
+{
+	qdf_nbuf_t msdu, mpdu_buf, prev_buf, msdu_orig, head_frag_list;
+	uint32_t wifi_hdr_len, sec_hdr_len, msdu_llc_len,
+		mpdu_buf_len, decap_hdr_pull_bytes, frag_list_sum_len, dir,
+		is_amsdu, is_first_frag, amsdu_pad;
+	void *rx_desc;
+	char *hdr_desc;
+	unsigned char *dest;
+	struct ieee80211_frame *wh;
+	struct ieee80211_qoscntl *qos;
+	struct dp_pdev *dp_pdev = dp_get_pdev_for_lmac_id(soc, mac_id);
+	uint8_t l2_hdr_offset;
+
+	mpdu_buf = NULL;
+
+	/* Decap mode:
+	 * Calculate the amount of header in decapped packet to knock off based
+	 * on the decap type and the corresponding number of raw bytes to copy
+	 * status header
+	 */
+	rx_desc = qdf_nbuf_data(head_msdu);
+
+	hdr_desc = hal_rx_desc_get_80211_hdr(soc->hal_soc, rx_desc);
+
+	if (!hdr_desc)
+		goto mpdu_stitch_fail;
+
+	dp_rx_mon_dest_debug("%pK: decap format not raw", soc);
+
+	/* Base size */
+	wifi_hdr_len = sizeof(struct ieee80211_frame);
+	wh = (struct ieee80211_frame *)hdr_desc;
+
+	dir = wh->i_fc[1] & IEEE80211_FC1_DIR_MASK;
+
+	if (dir == IEEE80211_FC1_DIR_DSTODS)
+		wifi_hdr_len += 6;
+
+	is_amsdu = 0;
+	if (wh->i_fc[0] & QDF_IEEE80211_FC0_SUBTYPE_QOS) {
+		qos = (struct ieee80211_qoscntl *)
+			(hdr_desc + wifi_hdr_len);
+		wifi_hdr_len += 2;
+
+		is_amsdu = (qos->i_qos[0] & IEEE80211_QOS_AMSDU);
+	}
+
+	/* Calculate security header length based on 'Protected'
+	 * and 'EXT_IV' flag
+	 */
+	if (wh->i_fc[1] & IEEE80211_FC1_WEP) {
+		char *iv = (char *)wh + wifi_hdr_len;
+
+		if (iv[3] & KEY_EXTIV)
+			sec_hdr_len = 8;
+		else
+			sec_hdr_len = 4;
+	} else {
+		sec_hdr_len = 0;
+	}
+	wifi_hdr_len += sec_hdr_len;
+
+	/*Calculate +HTC/ORDER header length based on 'Order'
+	 */
+	if (wh->i_fc[1] & IEEE80211_FC1_ORDER)
+		wifi_hdr_len += 4;
+
+	/* MSDU related stuff LLC - AMSDU subframe header etc */
+	msdu_llc_len = is_amsdu ? (14 + 8) : 8;
+
+	mpdu_buf_len = wifi_hdr_len + msdu_llc_len;
+
+	/* "Decap" header to remove from MSDU buffer */
+	decap_hdr_pull_bytes = 14;
+
+	/* Allocate a new nbuf for holding the 802.11 header retrieved from the
+	 * status of the now decapped first msdu. Leave enough headroom for
+	 * accommodating any radio-tap /prism like PHY header
+	 */
+	mpdu_buf = qdf_nbuf_alloc(soc->osdev,
+				  MAX_MONITOR_HEADER + mpdu_buf_len,
+				  MAX_MONITOR_HEADER, 4, FALSE);
+
+	if (!mpdu_buf)
+		goto mpdu_stitch_done;
+
+	/* Copy the MPDU related header and enc headers into the first buffer
+	 * - Note that there can be a 2 byte pad between heaader and enc header
+	 */
+
+	prev_buf = mpdu_buf;
+	dest = qdf_nbuf_put_tail(prev_buf, wifi_hdr_len);
+	if (!dest)
+		goto mpdu_stitch_fail;
+
+	qdf_mem_copy(dest, hdr_desc, wifi_hdr_len);
+	hdr_desc += wifi_hdr_len;
+
+	/* The first LLC len is copied into the MPDU buffer */
+	frag_list_sum_len = 0;
+
+	msdu_orig = head_msdu;
+	is_first_frag = 1;
+	amsdu_pad = 0;
+
+	while (msdu_orig) {
+
+		/* TODO: intra AMSDU padding - do we need it ??? */
+
+		msdu = msdu_orig;
+
+		if (is_first_frag) {
+			head_frag_list  = msdu;
+		} else {
+			/* Reload the hdr ptr only on non-first MSDUs */
+			rx_desc = qdf_nbuf_data(msdu_orig);
+			hdr_desc = hal_rx_desc_get_80211_hdr(soc->hal_soc,
+							     rx_desc);
+		}
+
+		/* Copy this buffers MSDU related status into the prev buffer */
+
+		if (is_first_frag)
+			is_first_frag = 0;
+
+		/* Update protocol and flow tag for MSDU */
+		dp_rx_mon_update_protocol_flow_tag(soc, dp_pdev,
+						   msdu_orig, rx_desc);
+
+		dest = qdf_nbuf_put_tail(prev_buf,
+					 msdu_llc_len + amsdu_pad);
+
+		if (!dest)
+			goto mpdu_stitch_fail;
+
+		dest += amsdu_pad;
+		qdf_mem_copy(dest, hdr_desc, msdu_llc_len);
+
+		l2_hdr_offset = hal_rx_frag_msdu_get_l2_hdr_offset(soc,
+								   buf_info,
+								   rx_desc,
+								   true);
+		dp_rx_msdus_set_payload(soc, msdu, l2_hdr_offset);
+
+		/* Push the MSDU buffer beyond the decap header */
+		qdf_nbuf_pull_head(msdu, decap_hdr_pull_bytes);
+		frag_list_sum_len += msdu_llc_len + qdf_nbuf_len(msdu)
+			+ amsdu_pad;
+
+		/* Set up intra-AMSDU pad to be added to start of next buffer -
+		 * AMSDU pad is 4 byte pad on AMSDU subframe
+		 */
+		amsdu_pad = (msdu_llc_len + qdf_nbuf_len(msdu)) & 0x3;
+		amsdu_pad = amsdu_pad ? (4 - amsdu_pad) : 0;
+
+		/* TODO FIXME How do we handle MSDUs that have fraglist - Should
+		 * probably iterate all the frags cloning them along the way and
+		 * and also updating the prev_buf pointer
+		 */
+
+		/* Move to the next */
+		prev_buf = msdu;
+		msdu_orig = qdf_nbuf_next(msdu_orig);
+	}
+
+	frag_list_sum_len -= msdu_llc_len;
+
+	/* TODO: Convert this to suitable adf routines */
+	qdf_nbuf_append_ext_list(mpdu_buf, head_frag_list,
+				 frag_list_sum_len);
+
+	dp_rx_mon_dest_debug("%pK: mpdu_buf %pK mpdu_buf->len %u",
+			     soc, mpdu_buf, mpdu_buf->len);
+
+mpdu_stitch_done:
+	return mpdu_buf;
+
+mpdu_stitch_fail:
+	if (mpdu_buf)
+		qdf_nbuf_free(mpdu_buf);
+
+	return NULL;
+}
+#else
+static inline qdf_nbuf_t
+dp_rx_mon_restitch_mpdu_from_non_raw(struct dp_soc *soc,
+				     uint32_t mac_id,
+				     qdf_nbuf_t head_msdu,
+				     qdf_nbuf_t last_msdu,
+				     struct cdp_mon_status *rx_status,
+				     struct hal_rx_mon_dest_buf_info
+				     *buf_info)
+{
+	return NULL;
+}
+#endif /* NO_RX_PKT_HDR_TLV */
+
 static inline qdf_nbuf_t
 dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 				   uint32_t mac_id,
@@ -1746,14 +1962,8 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 {
 	qdf_nbuf_t msdu, mpdu_buf, prev_buf, msdu_orig, head_frag_list;
 	qdf_nbuf_t first_rx_msdu;
-	uint32_t wifi_hdr_len, sec_hdr_len, msdu_llc_len,
-		mpdu_buf_len, decap_hdr_pull_bytes, frag_list_sum_len, dir,
-		is_amsdu, is_first_frag, amsdu_pad;
+	uint32_t frag_list_sum_len, is_first_frag;
 	void *rx_desc;
-	char *hdr_desc;
-	unsigned char *dest;
-	struct ieee80211_frame *wh;
-	struct ieee80211_qoscntl *qos;
 	struct dp_pdev *dp_pdev = dp_get_pdev_for_lmac_id(soc, mac_id);
 	struct dp_mon_pdev *mon_pdev;
 	struct hal_rx_mon_dest_buf_info buf_info;
@@ -1855,191 +2065,13 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 		goto mpdu_stitch_done;
 	}
 
-	/* Decap mode:
-	 * Calculate the amount of header in decapped packet to knock off based
-	 * on the decap type and the corresponding number of raw bytes to copy
-	 * status header
-	 */
-	rx_desc = qdf_nbuf_data(head_msdu);
-
-	hdr_desc = hal_rx_desc_get_80211_hdr(soc->hal_soc, rx_desc);
-
-	if (!hdr_desc)
-		goto mpdu_stitch_fail;
-
-	dp_rx_mon_dest_debug("%pK: decap format not raw", soc);
-
-	/* Base size */
-	wifi_hdr_len = sizeof(struct ieee80211_frame);
-	wh = (struct ieee80211_frame *)hdr_desc;
-
-	dir = wh->i_fc[1] & IEEE80211_FC1_DIR_MASK;
-
-	if (dir == IEEE80211_FC1_DIR_DSTODS)
-		wifi_hdr_len += 6;
-
-	is_amsdu = 0;
-	if (wh->i_fc[0] & QDF_IEEE80211_FC0_SUBTYPE_QOS) {
-		qos = (struct ieee80211_qoscntl *)
-			(hdr_desc + wifi_hdr_len);
-		wifi_hdr_len += 2;
-
-		is_amsdu = (qos->i_qos[0] & IEEE80211_QOS_AMSDU);
-	}
-
-	/* Calculate security header length based on 'Protected'
-	 * and 'EXT_IV' flag
-	 */
-	if (wh->i_fc[1] & IEEE80211_FC1_WEP) {
-		char *iv = (char *)wh + wifi_hdr_len;
-
-		if (iv[3] & KEY_EXTIV)
-			sec_hdr_len = 8;
-		else
-			sec_hdr_len = 4;
-	} else {
-		sec_hdr_len = 0;
-	}
-	wifi_hdr_len += sec_hdr_len;
-
-	/*Calculate +HTC/ORDER header length based on 'Order'
-	 */
-	if (wh->i_fc[1] & IEEE80211_FC1_ORDER)
-		wifi_hdr_len += 4;
-
-	/* MSDU related stuff LLC - AMSDU subframe header etc */
-	msdu_llc_len = is_amsdu ? (14 + 8) : 8;
-
-	mpdu_buf_len = wifi_hdr_len + msdu_llc_len;
-
-	/* "Decap" header to remove from MSDU buffer */
-	decap_hdr_pull_bytes = 14;
-
-	/* Allocate a new nbuf for holding the 802.11 header retrieved from the
-	 * status of the now decapped first msdu. Leave enough headroom for
-	 * accommodating any radio-tap /prism like PHY header
-	 */
-	mpdu_buf = qdf_nbuf_alloc(soc->osdev,
-				  MAX_MONITOR_HEADER + mpdu_buf_len,
-				  MAX_MONITOR_HEADER, 4, FALSE);
-
+	mpdu_buf = dp_rx_mon_restitch_mpdu_from_non_raw(soc, mac_id, head_msdu,
+							last_msdu, rx_status,
+							&buf_info);
 	if (!mpdu_buf)
-		goto mpdu_stitch_done;
-
-	/* Copy the MPDU related header and enc headers into the first buffer
-	 * - Note that there can be a 2 byte pad between heaader and enc header
-	 */
-
-	prev_buf = mpdu_buf;
-	dest = qdf_nbuf_put_tail(prev_buf, wifi_hdr_len);
-	if (!dest)
 		goto mpdu_stitch_fail;
-
-	qdf_mem_copy(dest, hdr_desc, wifi_hdr_len);
-	hdr_desc += wifi_hdr_len;
-
-#if 0
-	dest = qdf_nbuf_put_tail(prev_buf, sec_hdr_len);
-	adf_os_mem_copy(dest, hdr_desc, sec_hdr_len);
-	hdr_desc += sec_hdr_len;
-#endif
-
-	/* The first LLC len is copied into the MPDU buffer */
-	frag_list_sum_len = 0;
-
-	msdu_orig = head_msdu;
-	is_first_frag = 1;
-	amsdu_pad = 0;
-
-	while (msdu_orig) {
-
-		/* TODO: intra AMSDU padding - do we need it ??? */
-
-		msdu = msdu_orig;
-
-		if (is_first_frag) {
-			head_frag_list  = msdu;
-		} else {
-			/* Reload the hdr ptr only on non-first MSDUs */
-			rx_desc = qdf_nbuf_data(msdu_orig);
-			hdr_desc = hal_rx_desc_get_80211_hdr(soc->hal_soc,
-							     rx_desc);
-		}
-
-		/* Copy this buffers MSDU related status into the prev buffer */
-
-		if (is_first_frag)
-			is_first_frag = 0;
-
-		/* Update protocol and flow tag for MSDU */
-		dp_rx_mon_update_protocol_flow_tag(soc, dp_pdev,
-						   msdu_orig, rx_desc);
-
-		dest = qdf_nbuf_put_tail(prev_buf,
-					 msdu_llc_len + amsdu_pad);
-
-		if (!dest)
-			goto mpdu_stitch_fail;
-
-		dest += amsdu_pad;
-		qdf_mem_copy(dest, hdr_desc, msdu_llc_len);
-
-		l2_hdr_offset = hal_rx_frag_msdu_get_l2_hdr_offset(soc,
-								   &buf_info,
-								   rx_desc,
-								   true);
-		dp_rx_msdus_set_payload(soc, msdu, l2_hdr_offset);
-
-		/* Push the MSDU buffer beyond the decap header */
-		qdf_nbuf_pull_head(msdu, decap_hdr_pull_bytes);
-		frag_list_sum_len += msdu_llc_len + qdf_nbuf_len(msdu)
-			+ amsdu_pad;
-
-		/* Set up intra-AMSDU pad to be added to start of next buffer -
-		 * AMSDU pad is 4 byte pad on AMSDU subframe
-		 */
-		amsdu_pad = (msdu_llc_len + qdf_nbuf_len(msdu)) & 0x3;
-		amsdu_pad = amsdu_pad ? (4 - amsdu_pad) : 0;
-
-		/* TODO FIXME How do we handle MSDUs that have fraglist - Should
-		 * probably iterate all the frags cloning them along the way and
-		 * and also updating the prev_buf pointer
-		 */
-
-		/* Move to the next */
-		prev_buf = msdu;
-		msdu_orig = qdf_nbuf_next(msdu_orig);
-	}
-
-#if 0
-	/* Add in the trailer section - encryption trailer + FCS */
-	qdf_nbuf_put_tail(prev_buf, HAL_RX_FCS_LEN);
-	frag_list_sum_len += HAL_RX_FCS_LEN;
-#endif
-
-	frag_list_sum_len -= msdu_llc_len;
-
-	/* TODO: Convert this to suitable adf routines */
-	qdf_nbuf_append_ext_list(mpdu_buf, head_frag_list,
-				 frag_list_sum_len);
-
-	dp_rx_mon_dest_debug("%pK: mpdu_buf %pK mpdu_buf->len %u",
-			     soc, mpdu_buf, mpdu_buf->len);
 
 mpdu_stitch_done:
-	/* Check if this buffer contains the PPDU end status for TSF */
-	/* Need revisit this code to see where we can get tsf timestamp */
-#if 0
-	/* PPDU end TLV will be retrieved from monitor status ring */
-	last_mpdu =
-		(*(((u_int32_t *)&rx_desc->attention)) &
-		RX_ATTENTION_0_LAST_MPDU_MASK) >>
-		RX_ATTENTION_0_LAST_MPDU_LSB;
-
-	if (last_mpdu)
-		rx_status->rs_tstamp.tsf = rx_desc->ppdu_end.tsf_timestamp;
-
-#endif
 	return mpdu_buf;
 
 mpdu_stitch_fail:

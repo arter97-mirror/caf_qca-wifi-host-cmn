@@ -110,6 +110,58 @@ QDF_STATUS dp_tx_hw_enqueue_bn(struct dp_soc *soc, struct dp_vdev *vdev,
 			       struct dp_tx_msdu_info_s *msdu_info);
 
 /**
+ * dp_tx_gen_hw_desc_bn() - Generate HW descriptor without HW enqueue for BN
+ * @soc: DP Soc Handle
+ * @vdev: DP vdev handle
+ * @tx_desc: Tx Descriptor Handle
+ * @fw_metadata: Metadata to send to Target Firmware along with frame
+ * @metadata: Handle that holds exception path meta data
+ * @msdu_info: msdu_info containing information about TX buffer
+ * @tcl_desc: Pre-allocated buffer for TCL descriptor (must be non-NULL)
+ *            Buffer size must be at least HAL_TX_DESC_LEN_BYTES
+ *
+ * This function generates a TCL descriptor similar to hw_enqueue but does not
+ * enqueue it to hardware. The TCL descriptor can be used for inspection or
+ * deferred enqueueing. Caller must provide a valid pre-allocated buffer.
+ *
+ * Return: QDF_STATUS_SUCCESS on success
+ *         QDF_STATUS_E_INVAL for invalid parameters
+ */
+QDF_STATUS dp_tx_gen_hw_desc_bn(struct dp_soc *soc,
+				struct dp_vdev *vdev,
+				struct dp_tx_desc_s *tx_desc,
+				uint16_t fw_metadata,
+				struct cdp_tx_exception_metadata *metadata,
+				struct dp_tx_msdu_info_s *msdu_info,
+				void *tcl_desc);
+
+/**
+ * dp_tx_gen_hw_desc_be_bn() - Generate HW descriptor for BE/BN target
+ * @soc: DP Soc Handle
+ * @vdev: DP vdev handle
+ * @tx_desc: Tx Descriptor Handle
+ * @fw_metadata: Metadata to send to Target Firmware along with frame
+ * @metadata: Handle that holds exception path meta data
+ * @msdu_info: msdu_info containing information about TX buffer
+ * @tcl_desc: Pre-allocated buffer for TCL descriptor (must be non-NULL)
+ *
+ * Return: QDF_STATUS_SUCCESS on success
+ *         QDF_STATUS_E_INVAL for invalid parameters
+ */
+static inline
+QDF_STATUS dp_tx_gen_hw_desc_be_bn(struct dp_soc *soc,
+				   struct dp_vdev *vdev,
+				   struct dp_tx_desc_s *tx_desc,
+				   uint16_t fw_metadata,
+				   struct cdp_tx_exception_metadata *metadata,
+				   struct dp_tx_msdu_info_s *msdu_info,
+				   void *tcl_desc)
+{
+	return dp_tx_gen_hw_desc_bn(soc, vdev, tx_desc, fw_metadata, metadata,
+				    msdu_info, tcl_desc);
+}
+
+/**
  * dp_tx_hw_enqueue_be_bn() - Enqueue to TCL HW for transmit for BN target
  * @soc: DP Soc Handle
  * @vdev: DP vdev handle
@@ -183,6 +235,32 @@ QDF_STATUS dp_tx_gen_hw_desc_be(struct dp_soc *soc,
 				void *tcl_desc);
 
 /**
+ * dp_tx_gen_hw_desc_be_bn() - Generate HW descriptor for BE/BN target
+ * @soc: DP Soc Handle
+ * @vdev: DP vdev handle
+ * @tx_desc: Tx Descriptor Handle
+ * @fw_metadata: Metadata to send to Target Firmware along with frame
+ * @metadata: Handle that holds exception path meta data
+ * @msdu_info: msdu_info containing information about TX buffer
+ * @tcl_desc: Pre-allocated buffer for TCL descriptor (must be non-NULL)
+ *
+ * Return: QDF_STATUS_SUCCESS on success
+ *         QDF_STATUS_E_INVAL for invalid parameters
+ */
+static inline
+QDF_STATUS dp_tx_gen_hw_desc_be_bn(struct dp_soc *soc,
+				   struct dp_vdev *vdev,
+				   struct dp_tx_desc_s *tx_desc,
+				   uint16_t fw_metadata,
+				   struct cdp_tx_exception_metadata *metadata,
+				   struct dp_tx_msdu_info_s *msdu_info,
+				   void *tcl_desc)
+{
+	return dp_tx_gen_hw_desc_be(soc, vdev, tx_desc, fw_metadata, metadata,
+				    msdu_info, tcl_desc);
+}
+
+/**
  * dp_tx_hw_enqueue_be_bn() - Enqueue to TCL HW for transmit for BE target
  * @soc: DP Soc Handle
  * @vdev: DP vdev handle
@@ -209,7 +287,48 @@ QDF_STATUS dp_tx_hw_enqueue_be_bn(struct dp_soc *soc, struct dp_vdev *vdev,
 }
 #endif /* !CONFIG_BORON */
 
-#ifdef QCA_DP_TX_NBUF_LIST_FREE
+#ifdef CONFIG_IO_COHERENCY
+static inline
+qdf_dma_addr_t dp_tx_nbuf_map_be(struct dp_vdev *vdev,
+				 struct dp_tx_desc_s *tx_desc,
+				 qdf_nbuf_t nbuf)
+{
+	/* IO coherency: hardware snoops CPU caches, no manual flush needed */
+	return (qdf_dma_addr_t)qdf_mem_virt_to_phys(nbuf->data);
+}
+
+static inline
+void dp_tx_nbuf_unmap_be(struct dp_soc *soc,
+			 struct dp_tx_desc_s *desc)
+{
+	/* virt_to_phys used for map - no DMA API mapping to release */
+}
+#else
+static inline
+qdf_dma_addr_t dp_tx_nbuf_map_be(struct dp_vdev *vdev,
+				 struct dp_tx_desc_s *tx_desc,
+				 qdf_nbuf_t nbuf)
+{
+	/* Only clean headers: L2L payload arrived via DMA RX and was never
+	 * touched by the CPU, so it is already coherent in main memory.
+	 * 256B (4 x 64B ARM64 cache lines) covers the worst-case header
+	 * stack: ETH(14) + VLAN*2(8) + IPv4-max(60) + TCP-max(60) = 142B.
+	 */
+	qdf_nbuf_dma_clean_range_no_dsb((void *)nbuf->data,
+					(void *)(nbuf->data + 256));
+
+	return (qdf_dma_addr_t)qdf_mem_virt_to_phys(nbuf->data);
+}
+
+static inline
+void dp_tx_nbuf_unmap_be(struct dp_soc *soc,
+			 struct dp_tx_desc_s *desc)
+{
+	/* virt_to_phys used for map - no DMA API mapping to release */
+}
+#endif
+
+#if defined(QCA_DP_TX_NBUF_LIST_FREE) && !defined(CONFIG_BORON)
 /**
  * dp_tx_fast_send_be() - Transmit a frame on a given VAP
  * @soc_hdl: DP soc handle
@@ -683,6 +802,7 @@ void dp_tx_desc_update_buffer_info_be_bn(struct dp_soc *soc,
 					 ring_id);
 }
 
+#endif /* !CONFIG_BORON */
 /**
  * dp_dal_tx_comp_check_reserved_cookie_be() - Check if cookie is DAL reserved
  * @soc: DP soc handle
@@ -698,6 +818,5 @@ void dp_tx_desc_update_buffer_info_be_bn(struct dp_soc *soc,
  */
 bool dp_dal_tx_comp_check_reserved_cookie_be(struct dp_soc *soc,
 					     void *tx_comp_hal_desc);
-#endif /* !CONFIG_BORON */
 #endif /* FEATURE_DAL_DP_SUPPORT */
 #endif

@@ -930,30 +930,6 @@ cdp_get_peer_jitter_stats(ol_txrx_soc_handle soc,
 								    tid_stats);
 }
 
-/**
- * cdp_mon_pdev_get_rx_stats() - Call to get monitor pdev rx stats
- * @soc: soc handle
- * @pdev_id: id of dp_pdev handle
- * @stats: user allocated buffer for dp pdev mon stats
- *
- * Return: status Success/Failure
- */
-static inline QDF_STATUS
-cdp_mon_pdev_get_rx_stats(ol_txrx_soc_handle soc, uint8_t pdev_id,
-			  struct cdp_pdev_mon_stats *stats)
-{
-	if (!soc || !soc->ops) {
-		dp_cdp_debug("Invalid Instance");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	if (!soc->ops->mon_ops ||
-	    !soc->ops->mon_ops->get_mon_pdev_rx_stats)
-		return QDF_STATUS_E_FAILURE;
-
-	return soc->ops->mon_ops->get_mon_pdev_rx_stats(soc, pdev_id, stats);
-}
-
 #ifdef WLAN_TX_PKT_CAPTURE_ENH
 /**
  * cdp_get_peer_tx_capture_stats() - Call to get peer tx capture stats
@@ -1329,32 +1305,6 @@ static inline QDF_STATUS cdp_get_pdev_erp_stats(
 #endif
 
 /**
- * cdp_get_peer_extd_rate_link_stats() - cdp function to get peer
- *				extended rate and link stats
- * @soc: soc handle
- * @mac_addr: mac address
- *
- * Return: status
- */
-static inline QDF_STATUS cdp_get_peer_extd_rate_link_stats(
-					ol_txrx_soc_handle soc,
-					uint8_t *mac_addr)
-{
-	if (!soc || !soc->ops) {
-		dp_cdp_debug("Invalid Instance");
-		QDF_BUG(0);
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	if (!soc->ops->host_stats_ops ||
-	    !soc->ops->host_stats_ops->txrx_get_peer_extd_rate_link_stats)
-		return QDF_STATUS_E_FAILURE;
-
-	return soc->ops->host_stats_ops->txrx_get_peer_extd_rate_link_stats(
-								soc, mac_addr);
-}
-
-/**
  * cdp_get_pdev_obss_pd_stats() - function to get pdev obss stats
  * @soc: soc handle
  * @pdev_id: pdev id
@@ -1565,4 +1515,100 @@ cdp_process_ul_delay(ol_txrx_soc_handle soc, uint8_t vdev_id)
 	return QDF_STATUS_SUCCESS;
 }
 #endif /* WLAN_FEATURE_TSF_UPLINK_DELAY */
+
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+/**
+ * cdp_set_vdev_predictive_roaming_stats() - Start/Stop predictive
+ *  roaming stats capture for the given vdev
+ * @soc: soc handle
+ * @vdev_id: vdev id
+ * @value: true to enable predictive roaming stats collection, false to disable
+ *
+ * Return: None
+ */
+static inline void
+cdp_set_vdev_predictive_roaming_stats(ol_txrx_soc_handle soc,
+				      uint8_t vdev_id,
+				      bool value)
+{
+	if (!soc || !soc->ops) {
+		dp_cdp_debug("Invalid Instance");
+		return;
+	}
+
+	if (!soc->ops->host_stats_ops ||
+	    !soc->ops->host_stats_ops->set_vdev_predictive_roaming_stats)
+		return;
+
+	soc->ops->host_stats_ops->set_vdev_predictive_roaming_stats(
+							soc, vdev_id, value);
+}
+
+/**
+ * cdp_is_vdev_predictive_roaming_stats_enabled() - Check if predictive
+ *  roaming stats collection is enabled for the given vdev
+ * @soc: SOC handle
+ * @vdev_id: vdev id
+ *
+ * Return: true if predictive roaming stats are enabled, false otherwise
+ */
+static inline bool
+cdp_is_vdev_predictive_roaming_stats_enabled(ol_txrx_soc_handle soc,
+					uint8_t vdev_id)
+{
+	if (!soc || !soc->ops) {
+		dp_cdp_debug("Invalid Instance");
+		return false;
+	}
+
+	if (!soc->ops->host_stats_ops ||
+	    !soc->ops->host_stats_ops->is_vdev_predictive_roaming_stats_enabled)
+		return false;
+
+	return soc->ops->host_stats_ops->is_vdev_predictive_roaming_stats_enabled(
+								soc, vdev_id);
+}
+#else
+static inline void
+cdp_set_vdev_predictive_roaming_stats(ol_txrx_soc_handle soc,
+				      uint8_t vdev_id,
+				      bool value)
+{
+}
+
+static inline bool
+cdp_is_vdev_predictive_roaming_stats_enabled(ol_txrx_soc_handle soc,
+					uint8_t vdev_id)
+{
+	return false;
+}
+#endif
+
+/**
+ * cdp_host_get_soc_stats() - Get soc-level stats including reo_error[]
+ * @soc: opaque soc handle
+ * @soc_stats: caller-allocated output buffer
+ *
+ * Return: QDF_STATUS
+ */
+static inline QDF_STATUS
+cdp_host_get_soc_stats(ol_txrx_soc_handle soc,
+		       struct cdp_soc_stats *soc_stats)
+{
+	if (!soc || !soc->ops) {
+		dp_cdp_debug("Invalid Instance");
+		QDF_BUG(0);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!soc_stats)
+		return QDF_STATUS_E_FAILURE;
+
+	if (!soc->ops->host_stats_ops ||
+	    !soc->ops->host_stats_ops->txrx_get_soc_stats)
+		return QDF_STATUS_E_FAILURE;
+
+	return soc->ops->host_stats_ops->txrx_get_soc_stats(soc, soc_stats);
+}
+
 #endif /* _CDP_TXRX_HOST_STATS_H_ */

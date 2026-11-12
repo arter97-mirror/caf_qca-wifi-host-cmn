@@ -3206,6 +3206,12 @@ dp_rx_mlo_peer_map_handler(struct dp_soc *soc, uint16_t peer_id,
 
 	DP_STATS_INC(soc, t2h_msg_stats.ml_peer_map, 1);
 
+	if (peer_id > soc->max_peer_id) {
+		dp_err("mlo_peer_map_event (soc:%pK): invalid peer_id %d > max_peer_id %d",
+		       soc, peer_id, soc->max_peer_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	vdev_id = dp_rx_mlo_get_vdev_id_by_chipid(soc, mlo_link_info);
 
 	peer = dp_peer_find_add_id(soc, peer_mac_addr, ml_peer_id,
@@ -3319,6 +3325,11 @@ void dp_vdev_set_tx_classify_idx(struct dp_soc *soc, uint8_t vdev_id,
 		dp_err("invalid vdev, id - %d", vdev_id);
 		return;
 	}
+
+	dp_info("MAC=" QDF_MAC_ADDR_FMT " vdev:%pK vdev_id:%d CI_idx:%u",
+		QDF_MAC_ADDR_REF(vdev->mac_addr.raw), vdev, vdev_id,
+		peer_classify_info_idx);
+
 	vdev->txpt_classify_idx = peer_classify_info_idx;
 	dp_ipa_set_tx_classify_idx(soc, vdev_id,
 				   peer_classify_info_idx);
@@ -3334,12 +3345,26 @@ void dp_vdev_check_n_set_tx_classify_idx(struct dp_soc *soc, uint8_t vdev_id,
 	struct dp_peer *peer;
 	int i;
 	struct dp_peer_link_info *link_peer_info;
+	struct dp_vdev *vdev;
 
 	peer = __dp_peer_get_ref_by_id(soc, peer_id, DP_MOD_ID_HTT);
 	if (!peer) {
 		dp_err("invalid peer, id - %d", peer_id);
 		return;
 	}
+
+	/*
+	 * Update the vdev txpt classify idx only for the self peer
+	 * in passthru mode. This is required to handle UC traffic
+	 * from a peer whose instance cannot be added to FW due to
+	 * max supported peer limit.
+	 */
+	vdev = peer->vdev;
+	if (vdev->opmode == wlan_op_mode_passthru &&
+	    qdf_mem_cmp(peer->mac_addr.raw,
+			vdev->mac_addr.raw,
+			QDF_MAC_ADDR_SIZE))
+		goto exit;
 
 	if (!qdf_atomic_read(&peer->txpt_info_setup_done))
 		goto exit;
@@ -3423,6 +3448,12 @@ dp_rx_peer_map_handler(struct dp_soc *soc, uint16_t peer_id,
 		QDF_MAC_ADDR_REF(peer_mac_addr), vdev_id);
 	DP_STATS_INC(soc, t2h_msg_stats.peer_map, 1);
 
+	if (peer_id > soc->max_peer_id) {
+		dp_err("peer_map_event (soc:%pK): invalid peer_id %d > max_peer_id %d",
+		       soc, peer_id, soc->max_peer_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	/* Peer map event for WDS ast entry get the peer from
 	 * obj map
 	 */
@@ -3463,8 +3494,12 @@ dp_rx_peer_map_handler(struct dp_soc *soc, uint16_t peer_id,
 			/* Only check for STA Vdev and peer is not for TDLS */
 			if ((wlan_op_mode_sta == vdev->opmode &&
 			     !peer->is_tdls_peer) ||
-			    vdev->opmode == wlan_op_mode_passthru) {
-				if (qdf_mem_cmp(peer->mac_addr.raw,
+			    (vdev->opmode == wlan_op_mode_passthru &&
+			     !qdf_mem_cmp(peer->mac_addr.raw,
+					  vdev->mac_addr.raw,
+					  QDF_MAC_ADDR_SIZE))) {
+				if (vdev->opmode == wlan_op_mode_passthru ||
+				    qdf_mem_cmp(peer->mac_addr.raw,
 						vdev->mac_addr.raw,
 						QDF_MAC_ADDR_SIZE) != 0) {
 					dp_info("%pK: vdev bss_peer", soc);
@@ -4509,6 +4544,25 @@ uint8_t *dp_peer_get_peer_mac_addr(void *peer_handle)
 	return peer->mac_addr.raw;
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+static
+void dp_update_passthru_peer_ast_info(struct cdp_peer_output_param *param,
+				      struct dp_peer *peer)
+{
+	if (peer->vdev->opmode == wlan_op_mode_passthru &&
+	    peer->is_peer_assoc_done) {
+		param->is_peer_assoc_done = peer->is_peer_assoc_done;
+		param->ast_idx = peer->ast_idx;
+	}
+}
+#else
+static
+void dp_update_passthru_peer_ast_info(struct cdp_peer_output_param *param,
+				      struct dp_peer *peer)
+{
+}
+#endif
+
 static inline
 QDF_STATUS dp_get_peer_details(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 			       uint8_t *peer_mac,
@@ -4532,6 +4586,7 @@ QDF_STATUS dp_get_peer_details(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	peer_details->state = tgt_peer->state;
 	peer_details->peer_id = tgt_peer->peer_id;
 	dp_peer_get_tx_classify_idx(peer_details, tgt_peer);
+	dp_update_passthru_peer_ast_info(peer_details, tgt_peer);
 
 	if (slowpath)
 		dp_peer_info("peer %pK tgt_peer: %pK peer MAC "
@@ -4698,6 +4753,19 @@ void dp_set_peer_as_tdls_peer(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	dp_peer_unref_delete(peer, DP_MOD_ID_CDP);
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+static inline
+void dp_peer_param_reset_ast_idx(struct cdp_peer_output_param *param)
+{
+	param->ast_idx = CDP_INVALID_PEER_AST_IDX;
+}
+#else
+static inline
+void dp_peer_param_reset_ast_idx(struct cdp_peer_output_param *param)
+{
+}
+#endif
+
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_FEATURE_MULTI_LINK_SAP)
 void dp_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl,
 			     uint8_t *peer_mac,
@@ -4721,7 +4789,9 @@ void dp_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl,
 	tgt_peer = dp_get_tgt_peer_from_peer(peer);
 	param->state = tgt_peer->state;
 	param->vdev_id = tgt_peer->vdev->vdev_id;
+	dp_peer_param_reset_ast_idx(param);
 	dp_peer_get_tx_classify_idx(param, tgt_peer);
+	dp_update_passthru_peer_ast_info(param, tgt_peer);
 
 	/* mlo connection link peer, get mld peer with reference */
 	if (IS_MLO_DP_MLD_PEER(tgt_peer))
@@ -4746,6 +4816,7 @@ void dp_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl,
 {
 	param->vdev_id = vdev_id;
 	param->peer_id = 0xFFFF;
+	dp_peer_param_reset_ast_idx(param);
 	dp_get_peer_details(soc_hdl, vdev_id, peer_mac, param, false);
 }
 #endif

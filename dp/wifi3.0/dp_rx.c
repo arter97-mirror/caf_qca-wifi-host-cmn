@@ -159,7 +159,7 @@ QDF_STATUS dp_rx_desc_nbuf_sanity_check(struct dp_soc *soc,
 					hal_ring_desc_t ring_desc,
 					struct dp_rx_desc *rx_desc)
 {
-	struct hal_buf_info hbi;
+	struct hal_buf_info hbi = {0};
 
 	hal_rx_reo_buf_paddr_get(soc->hal_soc, ring_desc, &hbi);
 	/* Sanity check for possible buffer paddr corruption */
@@ -342,13 +342,47 @@ dp_rx_refill_ring_record_entry(struct dp_soc *soc, uint8_t ring_num,
  *                                          map
  * @dp_soc: struct dp_soc *
  * @mac_id: Mac id
- * @num_entries_avail: num_entries_avail
+ * @num_entries_avail: number of available entries in the replenish ring
  * @nbuf_frag_info_t: nbuf frag info
- * @dp_pdev: struct dp_pdev *
+ * @dp_pdev: DP pdev handle for per-pdev statistics
  * @rx_desc_pool: Rx desc pool
  *
  * Return: QDF_STATUS
  */
+#if defined(QCA_DP_RX_NBUF_NO_MAP_UNMAP) && \
+	defined(QCA_DP_NBUF_FAST_RECYCLE_CHECK) && !defined(BUILD_X86)
+QDF_STATUS
+dp_pdev_nbuf_alloc_and_map_replenish(struct dp_soc *dp_soc,
+				     uint32_t mac_id,
+				     uint32_t num_entries_avail,
+				     struct dp_rx_nbuf_frag_info
+					*nbuf_frag_info_t,
+				     struct dp_pdev *dp_pdev,
+				     struct rx_desc_pool *rx_desc_pool)
+{
+	qdf_nbuf_t nbuf;
+
+	(void)mac_id;
+	(void)num_entries_avail;
+
+	nbuf = dp_rx_nbuf_alloc(dp_soc, rx_desc_pool);
+	if (qdf_unlikely(!nbuf)) {
+		DP_STATS_INC(dp_pdev, replenish.nbuf_alloc_fail, 1);
+		return QDF_STATUS_E_NOMEM;
+	}
+	nbuf_frag_info_t->virt_addr.nbuf = nbuf;
+	nbuf_frag_info_t->paddr =
+		dp_rx_nbuf_sync_no_dsb(dp_soc, nbuf, rx_desc_pool->buf_size);
+	if (qdf_unlikely(!nbuf_frag_info_t->paddr)) {
+		DP_STATS_INC(dp_pdev, replenish.map_err, 1);
+		dp_rx_nbuf_free(nbuf);
+		nbuf_frag_info_t->virt_addr.nbuf = NULL;
+		return QDF_STATUS_E_FAULT;
+	}
+	QDF_NBUF_CB_PADDR(nbuf) = nbuf_frag_info_t->paddr;
+	return QDF_STATUS_SUCCESS;
+}
+#else
 QDF_STATUS
 dp_pdev_nbuf_alloc_and_map_replenish(struct dp_soc *dp_soc,
 				     uint32_t mac_id,
@@ -409,6 +443,7 @@ dp_pdev_nbuf_alloc_and_map_replenish(struct dp_soc *dp_soc,
 
 	return QDF_STATUS_SUCCESS;
 }
+#endif
 
 #if defined(QCA_DP_RX_NBUF_NO_MAP_UNMAP) && !defined(BUILD_X86)
 QDF_STATUS
@@ -1029,7 +1064,7 @@ uint32_t __dp_rx_buffers_replenish(struct dp_soc *dp_soc, uint32_t mac_id,
 	uint16_t num_desc_to_free = 0;
 	struct dp_pdev *dp_pdev = dp_get_pdev_for_lmac_id(dp_soc, mac_id);
 	uint32_t num_entries_avail, num_entries_used;
-	uint32_t count = 0;
+	uint32_t count = 0, map_fail_count = 0;
 	uint32_t extra_buffers;
 	int sync_hw_ptr = 1;
 	struct dp_rx_nbuf_frag_info nbuf_frag_info = {0};
@@ -1129,7 +1164,7 @@ uint32_t __dp_rx_buffers_replenish(struct dp_soc *dp_soc, uint32_t mac_id,
 				     replenish.free_list,
 				     num_alloc_desc);
 		} else
-			dp_err_rl("%pK:  no free rx_descs in freelist", dp_soc);
+			dp_info_rl("%pK: no free rx_descs in freelist", dp_soc);
 	}
 
 	if (qdf_unlikely(!num_req_buffers)) {
@@ -1149,7 +1184,7 @@ uint32_t __dp_rx_buffers_replenish(struct dp_soc *dp_soc, uint32_t mac_id,
 							  tail);
 
 		if (!num_alloc_desc) {
-			dp_rx_err("%pK: no free rx_descs in freelist", dp_soc);
+			dp_rx_info("%pK: no free rx_descs in freelist", dp_soc);
 			DP_STATS_INC(dp_pdev, err.desc_alloc_fail,
 					num_req_buffers);
 			hal_srng_access_end(dp_soc->hal_soc, rxdma_srng);
@@ -1188,11 +1223,17 @@ uint32_t __dp_rx_buffers_replenish(struct dp_soc *dp_soc, uint32_t mac_id,
 					dp_pdev, rx_desc_pool);
 
 		if (qdf_unlikely(QDF_IS_STATUS_ERROR(ret))) {
-			if (qdf_unlikely(ret  == QDF_STATUS_E_FAULT))
+			if (qdf_unlikely(ret  == QDF_STATUS_E_FAULT)) {
+				map_fail_count++;
+				if (map_fail_count >= DP_RX_MAX_MAP_FAIL_CNT) {
+					dp_err_rl("DMA map fail limit reached");
+					break;
+				}
 				continue;
+			}
 			break;
 		}
-
+		map_fail_count = 0;
 		count++;
 
 		rxdma_ring_entry = hal_srng_src_get_next(dp_soc->hal_soc,
@@ -1239,6 +1280,23 @@ uint32_t __dp_rx_buffers_replenish(struct dp_soc *dp_soc, uint32_t mac_id,
 
 	dp_rx_schedule_refill_thread(dp_soc);
 
+	/*
+	 * Account for descriptors that could not be replenished during the
+	 * loop due to nbuf allocation / DMA-map failures.  num_desc_to_free
+	 * was already set to the ring-full portion (descriptors that could
+	 * not be posted because the ring had no available entries); add the
+	 * allocation-failure portion here so that dp_rx_desc_dec_in_use_count
+	 * decrements in_use_count by the *total* number of descriptors being
+	 * returned to the free-list.
+	 *
+	 * NOTE: this line is intentionally placed after the replenish loop
+	 * and before the goto targets (free_descs / exit) so that paths
+	 * which jump directly to free_descs (e.g. num_entries_avail == 0)
+	 * are not affected – in those cases num_desc_to_free already equals
+	 * the full original num_req_buffers and count is still 0.
+	 */
+	num_desc_to_free += (num_req_buffers - count);
+
 	dp_verbose_debug("replenished buffers %d, rx desc added back to free list %u",
 			 count, num_desc_to_free);
 
@@ -1246,10 +1304,33 @@ uint32_t __dp_rx_buffers_replenish(struct dp_soc *dp_soc, uint32_t mac_id,
 	 * Therefore set replenish.pkts.bytes as 0.
 	 */
 	DP_STATS_INC_PKT(dp_pdev, replenish.pkts, count, 0);
-	DP_STATS_INC(dp_pdev, replenish.free_list, num_req_buffers - count);
 
+	/*
+	 * aux_refill flag is set only when direct_refill feature is enabled.
+	 * With direct_refill feature enabled, there would be two replenish
+	 * ring to post buffers:
+	 *	1) aux ring
+	 *	2) direct refill ring
+	 *
+	 * Since the direct refill ring replenish will be attempted after the
+	 * aux ring replenish, releasing the unused descs to freelist and
+	 * then fetching them back for the direct refill ring replenish
+	 * is unnecessary cycles, Do not release the desc for aux refill ring.
+	 * The rx_descs will be released to the pool when attempting
+	 * for direct_refill ring.
+	 */
+	if (dp_rxdma_srng->aux_refill)
+		return count;
+
+	/*
+	 * Only count descriptors actually returned to the free-list here.
+	 * For the aux_refill ring the unused descriptors are kept in
+	 * desc_list for the subsequent direct-refill ring replenish, so
+	 * they must NOT be counted as freed.
+	 */
+	DP_STATS_INC(dp_pdev, replenish.free_list, num_req_buffers - count);
 free_descs:
-	dp_rx_desc_dec_in_use_count(rx_desc_pool, num_req_buffers, count);
+	dp_rx_desc_dec_in_use_count(rx_desc_pool, num_desc_to_free);
 	DP_STATS_INC(dp_pdev, buf_freelist, num_desc_to_free);
 	/*
 	 * add any available free desc back to the free list
@@ -1269,17 +1350,12 @@ qdf_export_symbol(__dp_rx_buffers_replenish);
 #define DP_PPDU_START_TS_LSHIFT_VAL 10
 #define DP_PPDU_START_TS_CLK_HZ 960
 
-static
 int dp_rx_deliver_raw_passthru(struct dp_soc *soc, struct dp_vdev *vdev,
-			       qdf_nbuf_t nbuf)
+			       struct dp_txrx_peer *txrx_peer, qdf_nbuf_t nbuf,
+			       uint8_t *rx_pkt_tlvs)
 {
-	uint8_t *rx_pkt_tlvs;
 	struct mon_rx_status rx_status = {0};
-	uint8_t l3_pad = QDF_NBUF_CB_RX_PACKET_L3_HDR_PAD(nbuf);
-
-	qdf_nbuf_push_head(nbuf, l3_pad + soc->rx_pkt_tlv_size);
-	rx_pkt_tlvs = qdf_nbuf_data(nbuf);
-	qdf_nbuf_pull_head(nbuf, l3_pad + soc->rx_pkt_tlv_size);
+	struct cdp_tid_rx_stats tid_stats;
 
 	rx_status.tsft = hal_rx_tlv_get_ppdu_start_ts(soc->hal_soc,
 						      rx_pkt_tlvs);
@@ -1302,25 +1378,27 @@ int dp_rx_deliver_raw_passthru(struct dp_soc *soc, struct dp_vdev *vdev,
 	else
 		rx_status.cck_flag = 1;
 
-	qdf_nbuf_update_radiotap(&rx_status, nbuf, qdf_nbuf_headroom(nbuf));
+	if (!qdf_nbuf_update_radiotap(&rx_status, nbuf,
+				      qdf_nbuf_headroom(nbuf))) {
+		DP_STATS_INC(vdev->pdev, dropped.mon_radiotap_update_err, 1);
+		return -EINVAL;
+	}
+
+	if (txrx_peer)
+		dp_rx_msdu_stats_update(soc, nbuf, rx_pkt_tlvs, txrx_peer, 0,
+					&tid_stats, 0);
 
 	if (vdev->osif_rx)
 		vdev->osif_rx(vdev->osif_vdev, nbuf);
 
 	return 0;
 }
-#else
-static
-int dp_rx_deliver_raw_passthru(struct dp_soc *soc, struct dp_vdev *vdev,
-			       qdf_nbuf_t nbuf)
-{
-	return -EINVAL;
-}
 #endif
 
 void
 dp_rx_deliver_raw(struct dp_vdev *vdev, qdf_nbuf_t nbuf_list,
-		  struct dp_txrx_peer *txrx_peer, uint8_t link_id)
+		  struct dp_txrx_peer *txrx_peer, uint8_t link_id,
+		  uint8_t *rx_pkt_tlvs)
 {
 	qdf_nbuf_t deliver_list_head = NULL;
 	qdf_nbuf_t deliver_list_tail = NULL;
@@ -1334,7 +1412,9 @@ dp_rx_deliver_raw(struct dp_vdev *vdev, qdf_nbuf_t nbuf_list,
 			if (next)
 				qdf_nbuf_set_next(nbuf, NULL);
 
-			dp_rx_deliver_raw_passthru(vdev->pdev->soc, vdev, nbuf);
+			dp_rx_deliver_raw_passthru(vdev->pdev->soc, vdev,
+						   txrx_peer, nbuf,
+						   rx_pkt_tlvs);
 
 			if (next)
 				goto next_nbuf;
@@ -1431,8 +1511,9 @@ dp_classify_txpt_idx(struct dp_soc *soc,
 		     struct dp_peer *da_peer, qdf_nbuf_t nbuf)
 {
 	if (da_peer && da_peer->txpt_classify_idx_valid) {
-		QDF_NBUF_CB_TXPT_CLASSIFY_INFO_VALID(nbuf) = 1;
-		QDF_NBUF_CB_TXPT_IDX_VALUE(nbuf) = da_peer->txpt_classify_idx;
+		QDF_NBUF_CB_PEER_SEARCH_IDX_VALID(nbuf) = 1;
+		QDF_NBUF_CB_PEER_SEARCH_IDX_VALUE(nbuf) =
+						da_peer->txpt_classify_idx;
 	}
 }
 #else
@@ -1489,8 +1570,8 @@ bool dp_rx_intrabss_mcbc_fwd(struct dp_soc *soc, struct dp_txrx_peer *ta_peer,
 	if (QDF_IS_ADDR_BROADCAST(eh->ether_dhost))
 		nbuf_copy->pkt_type = PACKET_BROADCAST;
 	if (!soc->is_tx_pause &&
-	    !dp_tx_send((struct cdp_soc_t *)soc,
-			ta_peer->vdev->vdev_id, nbuf_copy)) {
+	    !__dp_tx_send((struct cdp_soc_t *)soc,
+			  ta_peer->vdev->vdev_id, nbuf_copy, true)) {
 		DP_PEER_PER_PKT_STATS_INC_PKT(ta_peer, rx.intra_bss.pkts, 1,
 					      len, link_id);
 		tid_stats->intrabss_cnt++;
@@ -1550,8 +1631,8 @@ bool dp_rx_intrabss_ucast_fwd(struct dp_soc *soc, struct dp_txrx_peer *ta_peer,
 	dp_classify_txpt_idx(soc, da_peer, nbuf);
 
 	/* Don't send packets if tx is paused */
-	if (!soc->is_tx_pause && !dp_tx_send((struct cdp_soc_t *)soc,
-					     tx_vdev_id, nbuf)) {
+	if (!soc->is_tx_pause && !__dp_tx_send((struct cdp_soc_t *)soc,
+					       tx_vdev_id, nbuf, true)) {
 		DP_PEER_PER_PKT_STATS_INC_PKT(ta_peer, rx.intra_bss.pkts, 1,
 					      len, link_id);
 	} else {
@@ -1584,7 +1665,6 @@ void dp_rx_fill_mesh_stats(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	uint32_t rate_mcs;
 	uint32_t bw;
 	uint8_t primary_chan_num;
-	uint32_t center_chan_freq;
 	struct dp_soc *soc = vdev->pdev->soc;
 	struct dp_peer *peer;
 	struct dp_peer *primary_link_peer;
@@ -1643,14 +1723,7 @@ void dp_rx_fill_mesh_stats(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 
 	soc = vdev->pdev->soc;
 	primary_chan_num = hal_rx_tlv_get_freq(soc->hal_soc, rx_tlv_hdr);
-	center_chan_freq = hal_rx_tlv_get_freq(soc->hal_soc, rx_tlv_hdr) >> 16;
 
-	if (soc->cdp_soc.ol_ops && soc->cdp_soc.ol_ops->freq_to_band) {
-		rx_info->rs_band = soc->cdp_soc.ol_ops->freq_to_band(
-							soc->ctrl_psoc,
-							vdev->pdev->pdev_id,
-							center_chan_freq);
-	}
 	rx_info->rs_channel = primary_chan_num;
 	pkt_type = hal_rx_tlv_get_pkt_type(soc->hal_soc, rx_tlv_hdr);
 	rate_mcs = hal_rx_tlv_rate_mcs_get(soc->hal_soc, rx_tlv_hdr);
@@ -1924,7 +1997,8 @@ uint8_t dp_rx_process_invalid_peer(struct dp_soc *soc, qdf_nbuf_t mpdu,
 								   rx_tlv_hdr);
 
 			dp_rx_skip_tlvs(soc, mpdu, l3_hdr_pad);
-			if (dp_rx_deliver_raw_passthru(soc, vdev, mpdu))
+			if (dp_rx_deliver_raw_passthru(soc, vdev, NULL, mpdu,
+						       rx_tlv_hdr))
 				goto free;
 			else
 				return 0;
@@ -2142,17 +2216,10 @@ qdf_nbuf_t dp_rx_sg_create(struct dp_soc *soc, qdf_nbuf_t nbuf, bool skip_tlvs)
 	uint8_t *parent_tlvs;
 
 	/*
-	 * Use msdu len got from REO entry descriptor instead since
-	 * there is case the RX PKT TLV is corrupted while msdu_len
-	 * from REO descriptor is right for non-raw RX scatter msdu.
-	 */
-	mpdu_len = QDF_NBUF_CB_RX_PKT_LEN(nbuf);
-
-	/*
 	 * If MSDU length of the first fragment is zero, need to
 	 * use the length of the last fragment to overwrite.
 	 */
-	if (!mpdu_len) {
+	if (!QDF_NBUF_CB_RX_PKT_LEN(nbuf)) {
 		frag_tail = nbuf;
 		while (frag_tail && qdf_nbuf_is_rx_chfrag_cont(frag_tail))
 			frag_tail = frag_tail->next;
@@ -2161,6 +2228,7 @@ qdf_nbuf_t dp_rx_sg_create(struct dp_soc *soc, qdf_nbuf_t nbuf, bool skip_tlvs)
 			QDF_NBUF_CB_RX_PKT_LEN(nbuf) =
 			    QDF_NBUF_CB_RX_PKT_LEN(frag_tail);
 	}
+	mpdu_len = QDF_NBUF_CB_RX_PKT_LEN(nbuf);
 	/*
 	 * this is a case where the complete msdu fits in one single nbuf.
 	 * in this case HW sets both start and end bit and we only need to
@@ -2257,6 +2325,35 @@ qdf_nbuf_t dp_rx_sg_create(struct dp_soc *soc, qdf_nbuf_t nbuf, bool skip_tlvs)
 		qdf_nbuf_pull_head(parent,
 				   soc->rx_pkt_tlv_size + l3_hdr_pad_offset);
 	return parent;
+}
+
+/**
+ * dp_rx_get_last_msdu_tlv() - get rx_pkt_tlvs pointer of the last fragment
+ *                             of a (possibly scatter-gathered) MSDU
+ * @soc: datapath soc handle
+ * @parent: head nbuf as returned by dp_rx_sg_create(), or a non-SG nbuf
+ * @first_tlv: rx_pkt_tlvs pointer of @parent (the first/head fragment)
+ *
+ * dp_rx_sg_create() pulls each inner fragment's TLV header off via
+ * qdf_nbuf_pull_head() while building the frag_list, so by the time it
+ * returns, qdf_nbuf_data() on those fragments no longer points at their
+ * TLVs. Reconstruct the last fragment's TLV pointer by walking the ext
+ * list and backing up over the pulled header -- the underlying buffer
+ * memory itself was not moved or freed.
+ *
+ * Return: rx_pkt_tlvs pointer of the last fragment, or @first_tlv if
+ *         @parent is not scatter-gathered
+ */
+static inline uint8_t *
+dp_rx_get_last_msdu_tlv(struct dp_soc *soc, qdf_nbuf_t parent,
+			uint8_t *first_tlv)
+{
+	qdf_nbuf_t last = qdf_nbuf_get_ext_list(parent);
+
+	while (qdf_nbuf_next(last))
+		last = qdf_nbuf_next(last);
+
+	return qdf_nbuf_data(last) - soc->rx_pkt_tlv_size;
 }
 
 #ifdef DP_RX_SG_FRAME_SUPPORT
@@ -2823,7 +2920,7 @@ QDF_STATUS dp_rx_eapol_deliver_to_stack(struct dp_soc *soc,
  * @rx_tlv_hdr: rx tlv header
  * @txrx_peer: datapath txrx_peer handle
  * @sgi: Short Guard Interval
- * @mcs: Modulation and Coding Set
+ * @mcs_per_stream: per-stream MCS index from the TLV (0-7 for HT)
  * @nss: Number of Spatial Streams
  * @bw: BandWidth
  * @pkt_type: Corresponds to preamble
@@ -2838,7 +2935,7 @@ QDF_STATUS dp_rx_eapol_deliver_to_stack(struct dp_soc *soc,
 static void
 dp_rx_rates_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
 			 uint8_t *rx_tlv_hdr, struct dp_txrx_peer *txrx_peer,
-			 uint32_t sgi, uint32_t mcs,
+			 uint32_t sgi, uint32_t mcs_per_stream,
 			 uint32_t nss, uint32_t bw, uint32_t pkt_type,
 			 uint8_t link_id)
 {
@@ -2846,20 +2943,29 @@ dp_rx_rates_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
 	uint16_t ratecode;
 	uint32_t avg_rx_rate;
 	uint32_t ratekbps;
+	uint32_t mcs_global;
 	enum cdp_punctured_modes punc_mode = NO_PUNCTURE;
 
 	if (qdf_unlikely(dp_rx_data_is_specific(
 				soc->hal_soc, rx_tlv_hdr, nbuf)))
 		return;
 
+	/*
+	 * For display fields, convert mcs_per_stream to the global 802.11n
+	 * MCS index. dp_getrateindex() handles the NSS offset internally.
+	 */
+	mcs_global = mcs_per_stream;
+	if ((pkt_type == DOT11_N) && (nss == 2))
+		mcs_global += 8;
+
 	/* For KPI case, bw mcs info should be updated when tput is high */
-	DP_PEER_EXTD_STATS_UPD(txrx_peer, rx.mcs_info, mcs, link_id);
+	DP_PEER_EXTD_STATS_UPD(txrx_peer, rx.mcs_info, mcs_global, link_id);
 	DP_PEER_EXTD_STATS_UPD(txrx_peer, rx.bw_info, bw, link_id);
 
 	if (soc->high_throughput)
 		return;
 
-	DP_PEER_EXTD_STATS_UPD(txrx_peer, rx.rx_rate, mcs, link_id);
+	DP_PEER_EXTD_STATS_UPD(txrx_peer, rx.rx_rate, mcs_global, link_id);
 
 	/* In 11b mode, the nss we get from tlv is 0, invalid and should be 1 */
 	if (qdf_unlikely(pkt_type == DOT11_B))
@@ -2867,7 +2973,7 @@ dp_rx_rates_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
 
 	/* here pkt_type corresponds to preamble */
 	ratekbps = dp_getrateindex(sgi,
-				   mcs,
+				   mcs_per_stream,
 				   nss - 1,
 				   pkt_type,
 				   bw,
@@ -2888,7 +2994,7 @@ dp_rx_rates_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
 static inline void
 dp_rx_rates_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
 			 uint8_t *rx_tlv_hdr, struct dp_txrx_peer *txrx_peer,
-			 uint32_t sgi, uint32_t mcs,
+			 uint32_t sgi, uint32_t mcs_per_stream,
 			 uint32_t nss, uint32_t bw, uint32_t pkt_type,
 			 uint8_t link_id)
 {
@@ -2900,7 +3006,10 @@ dp_rx_rates_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
  *
  * @soc: datapath soc handle
  * @nbuf: received msdu buffer
- * @rx_tlv_hdr: rx tlv header
+ * @mpdu_tlv_hdr: rx tlv header of the first (head) fragment -- always
+ *                valid for mpdu_start derived fields (e.g. ampdu_flag)
+ * @stats_tlv_hdr: rx tlv header resolved via hal_rx_msdu_stats_tlv_resolve()
+ *                 -- valid for msdu_start/msdu_end derived stats fields
  * @txrx_peer: datapath txrx_peer handle
  * @link_id: link id on which the packet is received
  *
@@ -2908,31 +3017,33 @@ dp_rx_rates_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
  */
 static inline
 void dp_rx_msdu_extd_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
-				  uint8_t *rx_tlv_hdr,
+				  uint8_t *mpdu_tlv_hdr,
+				  uint8_t *stats_tlv_hdr,
 				  struct dp_txrx_peer *txrx_peer,
 				  uint8_t link_id)
 {
 	bool is_ampdu;
 	uint32_t sgi, mcs, tid, nss, bw, reception_type, pkt_type;
+	uint32_t mcs_per_stream;
 	uint8_t dst_mcs_idx;
 
 	/*
 	 * TODO - For KIWI this field is present in ring_desc
 	 * Try to use ring desc instead of tlv.
 	 */
-	is_ampdu = hal_rx_mpdu_info_ampdu_flag_get(soc->hal_soc, rx_tlv_hdr);
+	is_ampdu = hal_rx_mpdu_info_ampdu_flag_get(soc->hal_soc, mpdu_tlv_hdr);
 	DP_PEER_EXTD_STATS_INCC(txrx_peer, rx.ampdu_cnt, 1, is_ampdu, link_id);
 	DP_PEER_EXTD_STATS_INCC(txrx_peer, rx.non_ampdu_cnt, 1, !(is_ampdu),
 				link_id);
 
-	sgi = hal_rx_tlv_sgi_get(soc->hal_soc, rx_tlv_hdr);
-	mcs = hal_rx_tlv_rate_mcs_get(soc->hal_soc, rx_tlv_hdr);
+	sgi = hal_rx_tlv_sgi_get(soc->hal_soc, stats_tlv_hdr);
+	mcs_per_stream = hal_rx_tlv_rate_mcs_get(soc->hal_soc, stats_tlv_hdr);
 	tid = qdf_nbuf_get_tid_val(nbuf);
-	bw = hal_rx_tlv_bw_get(soc->hal_soc, rx_tlv_hdr);
+	bw = hal_rx_tlv_bw_get(soc->hal_soc, stats_tlv_hdr);
 	reception_type = hal_rx_msdu_start_reception_type_get(soc->hal_soc,
-							      rx_tlv_hdr);
-	nss = hal_rx_msdu_start_nss_get(soc->hal_soc, rx_tlv_hdr);
-	pkt_type = hal_rx_tlv_get_pkt_type(soc->hal_soc, rx_tlv_hdr);
+							      stats_tlv_hdr);
+	nss = hal_rx_msdu_start_nss_get(soc->hal_soc, stats_tlv_hdr);
+	pkt_type = hal_rx_tlv_get_pkt_type(soc->hal_soc, stats_tlv_hdr);
 	/* do HW to SW pkt type conversion */
 	pkt_type = (pkt_type >= HAL_DOT11_MAX ? DOT11_MAX :
 		    hal_2_dp_pkt_type_map[pkt_type]);
@@ -2948,7 +3059,13 @@ void dp_rx_msdu_extd_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
 	 * MCS index: HT40 | 0 ~ 7 | 8 ~ 15 | 16 ~ 23 | 24 ~ 31
 	 * ------------------------------------------------------
 	 * Currently, the MAX_NSS=2. If NSS>2, MCS index = 8 * (NSS-1)
+	 *
+	 * mcs_per_stream is the raw per-stream index from the TLV (0-7 for HT).
+	 * rx_mpdu_cnt[] requires the global 802.11n index, so derive mcs by
+	 * adding the NSS offset.
 	 */
+	mcs = mcs_per_stream;
+
 	if ((pkt_type == DOT11_N) && (nss == 2))
 		mcs += 8;
 
@@ -2969,29 +3086,31 @@ void dp_rx_msdu_extd_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
 	DP_PEER_EXTD_STATS_INC(txrx_peer, rx.sgi_count[sgi], 1, link_id);
 	DP_PEER_PER_PKT_STATS_INCC(txrx_peer, rx.err.mic_err, 1,
 				   hal_rx_tlv_mic_err_get(soc->hal_soc,
-				   rx_tlv_hdr), link_id);
+				   stats_tlv_hdr), link_id);
 	DP_PEER_PER_PKT_STATS_INCC(txrx_peer, rx.err.decrypt_err, 1,
 				   hal_rx_tlv_decrypt_err_get(soc->hal_soc,
-				   rx_tlv_hdr), link_id);
+				   stats_tlv_hdr), link_id);
 
 	DP_PEER_EXTD_STATS_INC(txrx_peer, rx.wme_ac_type[TID_TO_WME_AC(tid)], 1,
 			       link_id);
 	DP_PEER_EXTD_STATS_INC(txrx_peer, rx.reception_type[reception_type], 1,
 			       link_id);
 
-	dst_mcs_idx = dp_get_mcs_array_index_by_pkt_type_mcs(pkt_type, mcs);
+	dst_mcs_idx = dp_get_mcs_array_index_by_pkt_type_mcs(pkt_type,
+							     mcs_per_stream);
 	if (MCS_INVALID_ARRAY_INDEX != dst_mcs_idx)
 		DP_PEER_EXTD_STATS_INC(txrx_peer,
 				       rx.pkt_type[pkt_type].mcs_count[dst_mcs_idx],
 				       1, link_id);
 
-	dp_rx_rates_stats_update(soc, nbuf, rx_tlv_hdr, txrx_peer,
-				 sgi, mcs, nss, bw, pkt_type, link_id);
+	dp_rx_rates_stats_update(soc, nbuf, stats_tlv_hdr, txrx_peer, sgi,
+				 mcs_per_stream, nss, bw, pkt_type, link_id);
 }
 #else
 static inline
 void dp_rx_msdu_extd_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
-				  uint8_t *rx_tlv_hdr,
+				  uint8_t *mpdu_tlv_hdr,
+				  uint8_t *stats_tlv_hdr,
 				  struct dp_txrx_peer *txrx_peer,
 				  uint8_t link_id)
 {
@@ -3028,6 +3147,7 @@ dp_peer_update_rx_pkt_per_lmac(struct dp_txrx_peer *txrx_peer,
 }
 #endif
 
+#ifndef WLAN_FAST_L2L_RX
 void dp_rx_msdu_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
 			     uint8_t *rx_tlv_hdr,
 			     struct dp_txrx_peer *txrx_peer,
@@ -3040,6 +3160,7 @@ void dp_rx_msdu_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
 	uint8_t enh_flag;
 	qdf_ether_header_t *eh;
 	uint16_t msdu_len = QDF_NBUF_CB_RX_PKT_LEN(nbuf);
+	uint8_t *stats_tlv_hdr = rx_tlv_hdr;
 
 	dp_rx_msdu_stats_update_prot_cnts(vdev, nbuf, txrx_peer);
 	is_not_amsdu = qdf_nbuf_is_rx_chfrag_start(nbuf) &
@@ -3076,9 +3197,36 @@ void dp_rx_msdu_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
 	txrx_peer->stats[link_id].per_pkt_stats.rx.last_rx_ts =
 							qdf_system_ticks();
 
-	dp_rx_msdu_extd_stats_update(soc, nbuf, rx_tlv_hdr,
+	/*
+	 * For a scatter-gathered MSDU, msdu_start/msdu_end derived stats
+	 * fields may only be valid on a different fragment than rx_tlv_hdr
+	 * (which is always the head fragment). Resolve the correct TLV
+	 * pointer per target before reading those fields.
+	 */
+	if (qdf_unlikely(qdf_nbuf_get_ext_list(nbuf))) {
+		uint8_t *last_tlv = dp_rx_get_last_msdu_tlv(soc, nbuf,
+							    rx_tlv_hdr);
+
+		stats_tlv_hdr = hal_rx_msdu_stats_tlv_resolve(soc->hal_soc,
+							      rx_tlv_hdr,
+							      last_tlv);
+	}
+
+	dp_rx_msdu_extd_stats_update(soc, nbuf, rx_tlv_hdr, stats_tlv_hdr,
 				     txrx_peer, link_id);
 }
+#else
+/* Fast-comp: skip all heavy per-pkt stats; keep only tid msdu count. */
+void dp_rx_msdu_stats_update(struct dp_soc *soc, qdf_nbuf_t nbuf,
+			     uint8_t *rx_tlv_hdr,
+			     struct dp_txrx_peer *txrx_peer,
+			     uint8_t ring_id,
+			     struct cdp_tid_rx_stats *tid_stats,
+			     uint8_t link_id)
+{
+	tid_stats->msdu_cnt++;
+}
+#endif /* WLAN_FAST_L2L_RX */
 
 #ifndef WDS_VENDOR_EXTENSION
 int dp_wds_rx_policy_check(uint8_t *rx_tlv_hdr,
@@ -3339,9 +3487,11 @@ void dp_rx_skip_tlvs(struct dp_soc *soc, qdf_nbuf_t nbuf, uint32_t l3_padding)
 #ifndef QCA_HOST_MODE_WIFI_DISABLED
 
 #ifdef DP_RX_DROP_RAW_FRM
-bool dp_rx_is_raw_frame_dropped(qdf_nbuf_t nbuf)
+bool dp_rx_is_raw_frame_dropped(struct dp_vdev *vdev, qdf_nbuf_t nbuf)
 {
 	if (qdf_nbuf_is_raw_frame(nbuf)) {
+		if (vdev && vdev->opmode == wlan_op_mode_passthru)
+			return false;
 		dp_rx_nbuf_free(nbuf);
 		return true;
 	}
@@ -3749,7 +3899,6 @@ QDF_STATUS dp_rx_pdev_desc_pool_init(struct dp_pdev *pdev)
 	uint32_t rx_sw_desc_num;
 	struct dp_srng *dp_rxdma_srng;
 	struct rx_desc_pool *rx_desc_pool;
-	uint32_t target_type = hal_get_target_type(soc->hal_soc);
 	uint16_t buf_size;
 	QDF_STATUS ret;
 
@@ -3782,14 +3931,7 @@ QDF_STATUS dp_rx_pdev_desc_pool_init(struct dp_pdev *pdev)
 	rx_desc_pool->owner = dp_rx_get_rx_bm_id(soc);
 	rx_desc_pool->buf_size = buf_size;
 	rx_desc_pool->buf_alignment = RX_DATA_BUFFER_OPT_ALIGNMENT;
-	/* Disable monitor dest processing via frag */
-	if (target_type == TARGET_TYPE_QCN9160) {
-		rx_desc_pool->buf_size = RX_MONITOR_BUFFER_SIZE;
-		rx_desc_pool->buf_alignment = RX_MONITOR_BUFFER_ALIGNMENT;
-		dp_rx_enable_mon_dest_frag(rx_desc_pool, true);
-	} else {
-		dp_rx_enable_mon_dest_frag(rx_desc_pool, false);
-	}
+	dp_rx_enable_mon_dest_frag(rx_desc_pool, false);
 
 	dp_rx_desc_pool_init(soc, mac_for_pdev,
 			     rx_sw_desc_num, rx_desc_pool);
@@ -3899,7 +4041,6 @@ static inline QDF_STATUS
 __dp_rx_pdev_buffers_alloc(struct dp_pdev *pdev, struct dp_srng *dp_rxdma_srng)
 {
 	struct dp_soc *soc = pdev->soc;
-	uint32_t target_type = hal_get_target_type(soc->hal_soc);
 	struct rx_desc_pool *rx_desc_pool;
 	uint32_t rxdma_entries;
 	uint32_t num_rx_buffers;
@@ -3912,16 +4053,10 @@ __dp_rx_pdev_buffers_alloc(struct dp_pdev *pdev, struct dp_srng *dp_rxdma_srng)
 	num_rx_buffers = dp_rx_get_num_buffers_required(rx_desc_pool,
 							rxdma_entries);
 
-	if (target_type == TARGET_TYPE_QCN9160)
-		return dp_pdev_rx_buffers_attach(soc, mac_for_pdev,
-						 dp_rxdma_srng,
-						 rx_desc_pool,
-						 num_rx_buffers);
-	else
-		return dp_pdev_rx_buffers_attach_simple(soc, mac_for_pdev,
-							dp_rxdma_srng,
-							rx_desc_pool,
-							num_rx_buffers);
+	return dp_pdev_rx_buffers_attach_simple(soc, mac_for_pdev,
+						dp_rxdma_srng,
+						rx_desc_pool,
+						num_rx_buffers);
 }
 
 #ifdef DP_FEATURE_DIRECT_REFILL
@@ -3987,23 +4122,46 @@ dp_rx_pdev_buffers_alloc(struct dp_pdev *pdev)
 }
 #endif /* FEATURE_DAL_DP_SUPPORT */
 
+#ifdef DP_FEATURE_RX_BUFFER_RECYCLE
 void
 dp_rx_pdev_buffers_free(struct dp_pdev *pdev)
 {
 	int mac_for_pdev = pdev->lmac_id;
 	struct dp_soc *soc = pdev->soc;
 	struct rx_desc_pool *rx_desc_pool;
-	uint32_t target_type = hal_get_target_type(soc->hal_soc);
+	struct dp_rx_page_pool *rx_pp = &soc->rx_pp[mac_for_pdev];
+	struct dp_rx_pp_params *pp = &rx_pp->main_pool[0];
+
+	if (pp->pp) {
+		int bc = qdf_page_pool_get_buf_count(pp->pp, pp->pp_track_id);
+		uint32_t ac = qdf_page_pool_get_alloc_cache_count(pp->pp);
+
+		dp_info("pp deinit pre-free: pp=%pK track_id=%d"
+			" pool_size=%zu buff_count=%d alloc_cache=%u",
+			pp->pp, pp->pp_track_id, pp->pool_size, bc, ac);
+	}
 
 	rx_desc_pool = &soc->rx_desc_buf[mac_for_pdev];
 
-	if (target_type == TARGET_TYPE_QCN9160)
-		dp_rx_desc_frag_free(soc, rx_desc_pool);
-	else
-		dp_rx_desc_nbuf_free(soc, rx_desc_pool, false);
+	dp_rx_desc_nbuf_free(soc, rx_desc_pool, false);
 
 	dp_rx_buffer_pool_deinit(soc, mac_for_pdev);
 }
+#else
+void
+dp_rx_pdev_buffers_free(struct dp_pdev *pdev)
+{
+	int mac_for_pdev = pdev->lmac_id;
+	struct dp_soc *soc = pdev->soc;
+	struct rx_desc_pool *rx_desc_pool;
+
+	rx_desc_pool = &soc->rx_desc_buf[mac_for_pdev];
+
+	dp_rx_desc_nbuf_free(soc, rx_desc_pool, false);
+
+	dp_rx_buffer_pool_deinit(soc, mac_for_pdev);
+}
+#endif
 
 #ifdef DP_RX_SPECIAL_FRAME_NEED
 bool dp_rx_deliver_special_frame(struct dp_soc *soc,

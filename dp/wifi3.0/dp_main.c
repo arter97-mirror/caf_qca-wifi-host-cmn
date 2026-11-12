@@ -2121,11 +2121,7 @@ static int dp_process_rxdma_dst_ring(struct dp_soc *soc,
 	uint32_t target_type;
 
 	target_type = hal_get_target_type(soc->hal_soc);
-	if (target_type == TARGET_TYPE_QCN9160)
-		return dp_monitor_process(soc, int_ctx,
-					  mac_for_pdev, total_budget);
-	else
-		return dp_rxdma_err_process(int_ctx, soc, mac_for_pdev,
+	return dp_rxdma_err_process(int_ctx, soc, mac_for_pdev,
 					    total_budget);
 }
 
@@ -2317,6 +2313,7 @@ static void dp_soc_interrupt_map_calculate_wifi3_pci_legacy(struct dp_soc *soc,
 }
 #endif
 
+#ifdef QCA_SUPPORT_INTEGRATED_INTERRUPTS
 static void
 dp_soc_interrupt_map_calculate_integrated(struct dp_soc *soc, int intr_ctx_num,
 					  int *irq_id_map, int *num_irq_r)
@@ -2403,6 +2400,13 @@ dp_soc_interrupt_map_calculate_integrated(struct dp_soc *soc, int intr_ctx_num,
 	}
 	*num_irq_r = num_irq;
 }
+#else
+static inline void
+dp_soc_interrupt_map_calculate_integrated(struct dp_soc *soc, int intr_ctx_num,
+					  int *irq_id_map, int *num_irq_r)
+{
+}
+#endif /* QCA_SUPPORT_INTEGRATED_INTERRUPTS */
 
 static void
 dp_soc_interrupt_map_calculate_msi(struct dp_soc *soc, int intr_ctx_num,
@@ -2529,6 +2533,7 @@ QDF_STATUS dp_srng_alloc(struct dp_soc *soc, struct dp_srng *srng,
 	srng->hal_srng = NULL;
 	srng->alloc_size = num_entries * entry_size;
 	srng->num_entries = num_entries;
+	cached = DP_SRNG_ALLOC_CACHED ? 1 : cached;
 	srng->cached = cached;
 
 	if (!cached) {
@@ -3232,6 +3237,17 @@ dp_direct_refill_setup(struct dp_soc *soc, struct dp_pdev *pdev)
 	}
 }
 
+static inline void
+dp_dal_save_replenish_ring_info(struct dp_soc *soc,
+				struct dp_srng *direct_refill_ring,
+				uint8_t lmac_id)
+{
+	if (!direct_refill_ring->direct_refill)
+		return;
+
+	dp_dal_save_srng_info(soc, direct_refill_ring, RXDMA_BUF,
+			      DP_DAL_DIRECT_REFILL_RING);
+}
 /**
  * dp_rxdma_ring_alloc() - allocate the RXDMA rings
  * @soc: data path SoC handle
@@ -3289,6 +3305,11 @@ static int dp_rxdma_ring_setup(struct dp_soc *soc, struct dp_pdev *pdev)
 				return QDF_STATUS_E_FAILURE;
 			}
 		}
+
+		dp_dal_save_replenish_ring_info(
+				soc,
+				&pdev->rx_mac_buf_ring[DP_DIR_REFILL_RING_NUM],
+				pdev->lmac_id);
 	}
 	return QDF_STATUS_SUCCESS;
 }
@@ -5497,7 +5518,7 @@ static QDF_STATUS dp_vdev_attach_wifi3(struct cdp_soc_t *cdp_soc,
 	if (wlan_op_mode_monitor == vdev->opmode) {
 		if (dp_monitor_vdev_attach(vdev) == QDF_STATUS_SUCCESS) {
 			dp_monitor_pdev_set_mon_vdev(vdev);
-			return dp_monitor_vdev_set_monitor_mode_buf_rings(pdev);
+			return QDF_STATUS_SUCCESS;
 		}
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -6583,6 +6604,7 @@ dp_peer_create_wifi3(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 
 	/* initialize the peer_id */
 	peer->peer_id = HTT_INVALID_PEER;
+	peer->ast_idx = CDP_INVALID_PEER_AST_IDX;
 
 	qdf_mem_copy(
 		&peer->mac_addr.raw[0], peer_mac_addr, QDF_MAC_ADDR_SIZE);
@@ -6602,7 +6624,13 @@ dp_peer_create_wifi3(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	TAILQ_INIT(&peer->ast_entry_list);
 
 	/* get the vdev reference for new peer */
-	dp_vdev_get_ref(soc, vdev, DP_MOD_ID_CHILD);
+	if (dp_vdev_get_ref(soc, vdev, DP_MOD_ID_CHILD) !=
+	    QDF_STATUS_SUCCESS) {
+		dp_err("%pK: unable to get vdev reference for new peer "
+			QDF_MAC_ADDR_FMT " vdev_id %d",
+			soc, QDF_MAC_ADDR_REF(peer_mac_addr), vdev_id);
+		goto fail_vdev_ref;
+	}
 
 	if ((vdev->opmode == wlan_op_mode_sta) &&
 	    !qdf_mem_cmp(peer_mac_addr, &vdev->mac_addr.raw[0],
@@ -6679,6 +6707,12 @@ dp_peer_create_wifi3(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
 
 	return QDF_STATUS_SUCCESS;
+fail_vdev_ref:
+	dp_monitor_peer_detach(soc, peer);
+	if (IS_MLO_DP_MLD_PEER(peer)) {
+		dp_mld_peer_deinit_link_peers_info(peer);
+		dp_txrx_peer_detach(soc, peer);
+	}
 fail:
 	qdf_mem_free(peer);
 	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
@@ -9482,6 +9516,19 @@ dp_set_peer_freq(struct cdp_soc_t *cdp_soc,  uint8_t vdev_id,
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+static inline
+void dp_peer_set_assoc_state(struct dp_peer *peer, bool peer_param_assoc_done)
+{
+	peer->is_peer_assoc_done = peer_param_assoc_done;
+}
+#else
+static inline
+void dp_peer_set_assoc_state(struct dp_peer *peer, bool peer_param_assoc_done)
+{
+}
+#endif
+
 /**
  * dp_set_peer_param: function to set parameters in peer
  * @cdp_soc: DP soc handle
@@ -9536,6 +9583,9 @@ static QDF_STATUS dp_set_peer_param(struct cdp_soc_t *cdp_soc,  uint8_t vdev_id,
 		break;
 	case CDP_CONFIG_PEER_BW:
 		dp_peer_set_bw(soc, txrx_peer, val.cdp_peer_param_bw);
+		break;
+	case CDP_CONFIG_PEER_ASSOC_STATE:
+		dp_peer_set_assoc_state(peer, val.cdp_peer_param_assoc_done);
 		break;
 	default:
 		break;
@@ -9682,18 +9732,6 @@ static QDF_STATUS dp_get_pdev_param(struct cdp_soc_t *cdp_soc, uint8_t pdev_id,
 	case CDP_TX_PENDING:
 		val->cdp_pdev_param_tx_pending = dp_get_tx_pending(pdev);
 		break;
-	case CDP_FILTER_MCAST_DATA:
-		val->cdp_pdev_param_fltr_mcast =
-				dp_monitor_pdev_get_filter_mcast_data(pdev);
-		break;
-	case CDP_FILTER_NO_DATA:
-		val->cdp_pdev_param_fltr_none =
-				dp_monitor_pdev_get_filter_non_data(pdev);
-		break;
-	case CDP_FILTER_UCAST_DATA:
-		val->cdp_pdev_param_fltr_ucast =
-				dp_monitor_pdev_get_filter_ucast_data(pdev);
-		break;
 	case CDP_CONFIG_RXDMA_BUF_RING_SIZE:
 		val->cdp_rxdma_buf_ring_size =
 			wlan_cfg_get_rx_dma_buf_ring_size(((struct dp_pdev *)pdev)->wlan_cfg_ctx);
@@ -9730,12 +9768,6 @@ static QDF_STATUS dp_set_pdev_param(struct cdp_soc_t *cdp_soc, uint8_t pdev_id,
 		return QDF_STATUS_E_FAILURE;
 
 	switch (param) {
-	case CDP_CONFIG_TX_CAPTURE:
-		return dp_monitor_config_debug_sniffer(pdev,
-						val.cdp_pdev_param_tx_capture);
-	case CDP_CONFIG_DEBUG_SNIFFER:
-		return dp_monitor_config_debug_sniffer(pdev,
-						val.cdp_pdev_param_dbg_snf);
 	case CDP_CONFIG_BPR_ENABLE:
 		return dp_monitor_set_bpr_enable(pdev,
 						 val.cdp_pdev_param_bpr_enable);
@@ -9777,17 +9809,9 @@ static QDF_STATUS dp_set_pdev_param(struct cdp_soc_t *cdp_soc, uint8_t pdev_id,
 		dp_monitor_set_filter_neigh_peers(pdev,
 					val.cdp_pdev_param_fltr_neigh_peers);
 		break;
-	case CDP_CONFIG_BSS_COLOR:
-		dp_monitor_set_bsscolor(pdev, val.cdp_pdev_param_bss_color);
-		break;
 	case CDP_SET_ATF_STATS_ENABLE:
 		dp_monitor_set_atf_stats_enable(pdev,
 					val.cdp_pdev_param_atf_stats_enable);
-		break;
-	case CDP_CONFIG_SPECIAL_VAP:
-		dp_monitor_pdev_config_scan_spcl_vap(pdev,
-					val.cdp_pdev_param_config_special_vap);
-		dp_monitor_vdev_set_monitor_mode_buf_rings(pdev);
 		break;
 	case CDP_RESET_SCAN_SPCL_VAP_STATS_ENABLE:
 		dp_monitor_pdev_reset_scan_spcl_vap_stats_enable(pdev,
@@ -9809,13 +9833,6 @@ static QDF_STATUS dp_set_pdev_param(struct cdp_soc_t *cdp_soc, uint8_t pdev_id,
 		break;
 	case CDP_CONFIG_VOW:
 		pdev->vow_stats = val.cdp_pdev_param_cfg_vow;
-		break;
-	case CDP_CONFIG_MON_FCS_CAP:
-		dp_mon_config_mon_fcs_cap(pdev->soc, pdev,
-					  val.cdp_pdev_param_mon_fcs_cap);
-		break;
-	case CDP_CONFIG_MON_VERSION:
-		dp_set_monitor_version(pdev, val.cdp_monitor_version);
 		break;
 	default:
 		return QDF_STATUS_E_INVAL;
@@ -10401,6 +10418,18 @@ dp_rx_peer_metadata_ver_update(struct dp_soc *soc, uint8_t peer_md_ver)
 				HTT_RX_PEER_META_DATA_V1A_ML_PEER_VALID_S;
 		soc->htt_mld_peer_valid_m =
 				HTT_RX_PEER_META_DATA_V1A_ML_PEER_VALID_M;
+		soc->htt_logical_link_id_s =
+				HTT_RX_PEER_META_DATA_V1A_LOGICAL_LINK_ID_S;
+		soc->htt_logical_link_id_m =
+				HTT_RX_PEER_META_DATA_V1A_LOGICAL_LINK_ID_M;
+		soc->htt_opt_dp_ctrl_refill_s =
+				HTT_RX_PEER_META_DATA_V1A_QDATA_REFILL_S;
+		soc->htt_opt_dp_ctrl_refill_m =
+				HTT_RX_PEER_META_DATA_V1A_QDATA_REFILL_M;
+		soc->htt_passthru_pkt_s =
+				HTT_RX_PEER_META_DATA_V1A_PASSTHRU_PKT_S;
+		soc->htt_passthru_pkt_m =
+				HTT_RX_PEER_META_DATA_V1A_PASSTHRU_PKT_M;
 		break;
 	case 3: /* htt_rx_peer_metadata_v1b */
 		soc->htt_peer_id_s = HTT_RX_PEER_META_DATA_V1B_PEER_ID_S;
@@ -10421,6 +10450,18 @@ dp_rx_peer_metadata_ver_update(struct dp_soc *soc, uint8_t peer_md_ver)
 				HTT_RX_PEER_META_DATA_V2_ML_PEER_VALID_S;
 		soc->htt_mld_peer_valid_m =
 				HTT_RX_PEER_META_DATA_V2_ML_PEER_VALID_M;
+		soc->htt_logical_link_id_s =
+				HTT_RX_PEER_META_DATA_V2_LOGICAL_LINK_ID_S;
+		soc->htt_logical_link_id_m =
+				HTT_RX_PEER_META_DATA_V2_LOGICAL_LINK_ID_M;
+		soc->htt_opt_dp_ctrl_refill_s =
+				HTT_RX_PEER_META_DATA_V2_QDATA_REFILL_S;
+		soc->htt_opt_dp_ctrl_refill_m =
+				HTT_RX_PEER_META_DATA_V2_QDATA_REFILL_M;
+		soc->htt_passthru_pkt_s =
+				HTT_RX_PEER_META_DATA_V2_PASSTHRU_PKT_S;
+		soc->htt_passthru_pkt_m =
+				HTT_RX_PEER_META_DATA_V2_PASSTHRU_PKT_M;
 		break;
 	default:
 		dp_err("invliad rx_peer_metadata version %d", peer_md_ver);
@@ -10429,6 +10470,19 @@ dp_rx_peer_metadata_ver_update(struct dp_soc *soc, uint8_t peer_md_ver)
 
 	soc->rx_peer_metadata_ver = peer_md_ver;
 }
+
+#ifdef DRIVER_PASSTHRU_MODE
+static void dp_set_passthru_ampdu_feature(struct dp_soc *soc,
+					  bool passthru_ampdu_support)
+{
+	soc->features.passthru_ampdu_support = passthru_ampdu_support;
+}
+#else
+static inline void dp_set_passthru_ampdu_feature(struct dp_soc *soc,
+						 bool passthru_ampdu_support)
+{
+}
+#endif
 
 /**
  * dp_set_psoc_param: function to set parameters in psoc
@@ -10446,9 +10500,6 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 	struct wlan_cfg_dp_soc_ctxt *wlan_cfg_ctx = soc->wlan_cfg_ctx;
 
 	switch (param) {
-	case CDP_ENABLE_RATE_STATS:
-		soc->peerstats_enabled = val.cdp_psoc_param_en_rate_stats;
-		break;
 	case CDP_SET_NSS_CFG:
 		wlan_cfg_set_dp_soc_nss_cfg(wlan_cfg_ctx,
 					    val.cdp_psoc_param_en_nss_cfg);
@@ -10584,6 +10635,10 @@ dp_set_psoc_param(struct cdp_soc_t *cdp_soc,
 		dp_info("Dynamic resource manager support: %u",
 			soc->features.dyn_resource_mgr_support);
 		break;
+	case CDP_CFG_PASSTHRU_AMPDU_SUPPORT:
+		dp_set_passthru_ampdu_feature(soc,
+					      val.cdp_passthru_ampdu_support);
+		break;
 	default:
 		break;
 	}
@@ -10630,9 +10685,6 @@ static QDF_STATUS dp_get_psoc_param(struct cdp_soc_t *cdp_soc,
 	wlan_cfg_ctx = soc->wlan_cfg_ctx;
 
 	switch (param) {
-	case CDP_ENABLE_RATE_STATS:
-		val->cdp_psoc_param_en_rate_stats = soc->peerstats_enabled;
-		break;
 	case CDP_CFG_PEER_EXT_STATS:
 		val->cdp_psoc_param_pext_stats =
 			wlan_cfg_is_peer_ext_stats_enabled(wlan_cfg_ctx);
@@ -10813,6 +10865,36 @@ dp_txrx_get_pdev_stats(struct cdp_soc_t *soc, uint8_t pdev_id,
 	dp_aggregate_pdev_stats(pdev);
 
 	qdf_mem_copy(pdev_stats, &pdev->stats, sizeof(struct cdp_pdev_stats));
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * dp_txrx_get_soc_stats() - Copy soc-level stats to caller buffer
+ * @soc_hdl: CDP soc handle
+ * @soc_stats: caller-allocated output buffer
+ *
+ * Copies dp_soc stats fields that map to cdp_soc_stats, including
+ * rx.err.reo_error[] per-error-code counters.
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+dp_txrx_get_soc_stats(struct cdp_soc_t *soc_hdl,
+		      struct cdp_soc_stats *soc_stats)
+{
+	struct dp_soc *soc = (struct dp_soc *)soc_hdl;
+	int i;
+
+	if (!soc)
+		return QDF_STATUS_E_FAILURE;
+
+	qdf_mem_zero(soc_stats, sizeof(*soc_stats));
+
+	/* CDP_REO_CODE_MAX must equal HAL_REO_ERR_MAX */
+	for (i = 0; i < CDP_REO_CODE_MAX; i++)
+		soc_stats->rx.err.reo_error[i] =
+				soc->stats.rx.err.reo_error[i];
+
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -11677,6 +11759,7 @@ dp_fw_stats_process(struct dp_vdev *vdev,
 #define VENDOR_ATTR_NSS_PKT_TX_PACKET_COUNT 0
 #define VENDOR_ATTR_NSS_PKT_RX_PACKET_COUNT 1
 #define SS_COUNT_JITTER 4
+
 static inline QDF_STATUS
 dp_tx_get_fw_nss_stats(struct dp_soc *soc, uint8_t vdev_id, int **stats_req)
 {
@@ -11720,6 +11803,7 @@ end:
 	pdev->pending_tx_nss_response = false;
 	return status;
 }
+
 /**
  * dp_txrx_nss_request - function to get txrx nss stats
  * @soc_handle: soc handle
@@ -11787,7 +11871,8 @@ QDF_STATUS dp_get_avg_ul_jitter(struct cdp_soc_t *soc_handle,
 	jitter_accum = qdf_atomic_read(&vdev->ul_jitter_accum) * 1000;
 	pkts_accum = qdf_atomic_read(&vdev->ul_jitter_pkts_accum) * 1000;
 
-	*val = jitter_accum / pkts_accum; /* jitter is in microsecs */
+	/* jitter is in microsecs */
+	*val = pkts_accum ? jitter_accum / pkts_accum : 0;
 	dp_debug("uplink_jitter %u delay_accum %u pkts_accum %u", *val,
 		 jitter_accum, pkts_accum);
 
@@ -11800,6 +11885,86 @@ QDF_STATUS dp_get_avg_ul_jitter(struct cdp_soc_t *soc_handle,
 	qdf_atomic_set(&vdev->ul_jitter_pkts_accum, 0);
 	qdf_mem_zero(&vdev->stats.tx.hwtx_ul_jitter_tsf,
 		     sizeof(struct cdp_hist_stats));
+
+	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+/* Index into per-BW stats sub-array: 0 = TX count, 1 = RX count */
+#define VENDOR_ATTR_BW_PKT_TX_PACKET_COUNT 0
+#define VENDOR_ATTR_BW_PKT_RX_PACKET_COUNT 1
+
+/**
+ * dp_txrx_bw_request() - Get txrx BW stats for a given vdev
+ * @soc_handle: soc handle
+ * @vdev_id: virtual device ID
+ * @req: 2D array [CDP_PEER_BW_MAX][2] indexed by
+ *       [bw_index][VENDOR_ATTR_BW_PKT_TX/RX_PACKET_COUNT]
+ *
+ * Return: QDF_STATUS
+ */
+static
+QDF_STATUS dp_txrx_bw_request(struct cdp_soc_t *soc_handle,
+			      uint8_t vdev_id,
+			      uint32_t **req)
+{
+	QDF_STATUS status;
+	struct cdp_vdev_stats *vdev_stats;
+	int i;
+
+	if (!soc_handle || !req)
+		return QDF_STATUS_E_INVAL;
+
+	vdev_stats = qdf_mem_malloc(sizeof(*vdev_stats));
+	if (!vdev_stats)
+		return QDF_STATUS_E_NOMEM;
+
+	status = dp_txrx_get_vdev_stats(soc_handle, vdev_id, vdev_stats, true);
+	if (QDF_IS_STATUS_ERROR(status))
+		goto end;
+
+	for (i = 0; i < CDP_PEER_BW_MAX; i++) {
+		if (!req[i])
+			continue;
+		req[i][VENDOR_ATTR_BW_PKT_TX_PACKET_COUNT] =
+							  vdev_stats->tx.bw[i];
+		req[i][VENDOR_ATTR_BW_PKT_RX_PACKET_COUNT] =
+							  vdev_stats->rx.bw[i];
+	}
+
+end:
+	qdf_mem_free(vdev_stats);
+
+	return status;
+}
+
+/**
+ * dp_get_tx_retries() - Get Tx retries for a given vdev's pdev
+ * @soc_handle: soc handle
+ * @vdev_id: virtual device ID
+ * @val: output pointer to store the Tx retry count
+ *
+ * Return: QDF_STATUS
+ */
+static
+QDF_STATUS dp_get_tx_retries(struct cdp_soc_t *soc_handle,
+				uint8_t vdev_id, uint32_t *val)
+{
+	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_handle);
+	struct dp_vdev *vdev;
+	struct dp_pdev *pdev;
+
+	vdev = dp_vdev_get_ref_by_id(soc, vdev_id, DP_MOD_ID_CDP);
+	if (!vdev) {
+		dp_err_rl("vdev %d does not exist", vdev_id);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	pdev = vdev->pdev;
+	*val = pdev->stats.tx.retries;
 
 	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
 
@@ -11857,6 +12022,7 @@ QDF_STATUS dp_txrx_stats_request(struct cdp_soc_t *soc_handle,
 	num_stats  = QDF_ARRAY_SIZE(dp_stats_mapping_table);
 
 	if (stats >= num_stats) {
+		dp_txrx_stats_help();
 		dp_cdp_err("%pK : Invalid stats option: %d", soc, stats);
 		status = QDF_STATUS_E_INVAL;
 		goto fail0;
@@ -13126,186 +13292,6 @@ static void dp_soc_set_rate_stats_ctx(struct cdp_soc_t *soc_handle,
 }
 
 #if defined(FEATURE_PERPKT_INFO) && WDI_EVENT_ENABLE
-/**
- * dp_peer_flush_rate_stats_req() - Flush peer rate stats
- * @soc: Datapath SOC handle
- * @peer: Datapath peer
- * @arg: argument to iter function
- *
- * Return: QDF_STATUS
- */
-static void
-dp_peer_flush_rate_stats_req(struct dp_soc *soc, struct dp_peer *peer,
-			     void *arg)
-{
-	/* Skip self peer */
-	if (!qdf_mem_cmp(peer->mac_addr.raw, peer->vdev->mac_addr.raw,
-			 QDF_MAC_ADDR_SIZE))
-		return;
-
-	dp_wdi_event_handler(
-		WDI_EVENT_FLUSH_RATE_STATS_REQ,
-		soc, dp_monitor_peer_get_peerstats_ctx(soc, peer),
-		peer->peer_id,
-		WDI_NO_VAL, peer->vdev->pdev->pdev_id);
-}
-
-/**
- * dp_flush_rate_stats_req() - Flush peer rate stats in pdev
- * @soc_hdl: Datapath SOC handle
- * @pdev_id: pdev_id
- *
- * Return: QDF_STATUS
- */
-static QDF_STATUS dp_flush_rate_stats_req(struct cdp_soc_t *soc_hdl,
-					  uint8_t pdev_id)
-{
-	struct dp_soc *soc = (struct dp_soc *)soc_hdl;
-	struct dp_pdev *pdev =
-		dp_get_pdev_from_soc_pdev_id_wifi3((struct dp_soc *)soc,
-						   pdev_id);
-	if (!pdev)
-		return QDF_STATUS_E_FAILURE;
-
-	dp_pdev_iterate_peer(pdev, dp_peer_flush_rate_stats_req, NULL,
-			     DP_MOD_ID_CDP);
-
-	return QDF_STATUS_SUCCESS;
-}
-#else
-static inline QDF_STATUS
-dp_flush_rate_stats_req(struct cdp_soc_t *soc_hdl,
-			uint8_t pdev_id)
-{
-	return QDF_STATUS_SUCCESS;
-}
-#endif
-
-#if defined(FEATURE_PERPKT_INFO) && WDI_EVENT_ENABLE
-#ifdef WLAN_FEATURE_11BE_MLO
-/**
- * dp_get_peer_extd_rate_link_stats() - function to get peer
- *				extended rate and link stats
- * @soc_hdl: dp soc handler
- * @mac_addr: mac address of peer
- *
- * Return: QDF_STATUS
- */
-static QDF_STATUS
-dp_get_peer_extd_rate_link_stats(struct cdp_soc_t *soc_hdl, uint8_t *mac_addr)
-{
-	uint8_t i;
-	struct dp_peer *link_peer;
-	struct dp_soc *link_peer_soc;
-	struct dp_mld_link_peers link_peers_info;
-	struct dp_peer *peer = NULL;
-	struct dp_soc *soc = (struct dp_soc *)soc_hdl;
-	struct cdp_peer_info peer_info = { 0 };
-
-	if (!mac_addr) {
-		dp_err("NULL peer mac addr");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	DP_PEER_INFO_PARAMS_INIT(&peer_info, DP_VDEV_ALL, mac_addr, false,
-				 CDP_WILD_PEER_TYPE);
-
-	peer = dp_peer_hash_find_wrapper(soc, &peer_info, DP_MOD_ID_CDP);
-	if (!peer) {
-		dp_err("Peer is NULL");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	if (IS_MLO_DP_MLD_PEER(peer)) {
-		dp_get_link_peers_ref_from_mld_peer(soc, peer,
-						    &link_peers_info,
-						    DP_MOD_ID_CDP);
-		for (i = 0; i < link_peers_info.num_links; i++) {
-			link_peer = link_peers_info.link_peers[i];
-			link_peer_soc = link_peer->vdev->pdev->soc;
-			dp_wdi_event_handler(WDI_EVENT_FLUSH_RATE_STATS_REQ,
-					     link_peer_soc,
-					     dp_monitor_peer_get_peerstats_ctx
-					     (link_peer_soc, link_peer),
-					     link_peer->peer_id,
-					     WDI_NO_VAL,
-					     link_peer->vdev->pdev->pdev_id);
-		}
-		dp_release_link_peers_ref(&link_peers_info, DP_MOD_ID_CDP);
-	} else {
-		dp_wdi_event_handler(
-				WDI_EVENT_FLUSH_RATE_STATS_REQ, soc,
-				dp_monitor_peer_get_peerstats_ctx(soc, peer),
-				peer->peer_id,
-				WDI_NO_VAL, peer->vdev->pdev->pdev_id);
-	}
-
-	dp_peer_unref_delete(peer, DP_MOD_ID_CDP);
-	return QDF_STATUS_SUCCESS;
-}
-#else
-static QDF_STATUS
-dp_get_peer_extd_rate_link_stats(struct cdp_soc_t *soc_hdl, uint8_t *mac_addr)
-{
-	struct dp_peer *peer = NULL;
-	struct dp_soc *soc = (struct dp_soc *)soc_hdl;
-
-	if (!mac_addr) {
-		dp_err("NULL peer mac addr");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	peer = dp_peer_find_hash_find(soc, mac_addr, 0,
-				      DP_VDEV_ALL, DP_MOD_ID_CDP);
-	if (!peer) {
-		dp_err("Peer is NULL");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	dp_wdi_event_handler(
-			WDI_EVENT_FLUSH_RATE_STATS_REQ, soc,
-			dp_monitor_peer_get_peerstats_ctx(soc, peer),
-			peer->peer_id,
-			WDI_NO_VAL, peer->vdev->pdev->pdev_id);
-
-	dp_peer_unref_delete(peer, DP_MOD_ID_CDP);
-	return QDF_STATUS_SUCCESS;
-}
-#endif
-#else
-static inline QDF_STATUS
-dp_get_peer_extd_rate_link_stats(struct cdp_soc_t *soc_hdl, uint8_t *mac_addr)
-{
-	return QDF_STATUS_SUCCESS;
-}
-#endif
-
-static void *dp_peer_get_peerstats_ctx(struct cdp_soc_t *soc_hdl,
-				       uint8_t vdev_id,
-				       uint8_t *mac_addr)
-{
-	struct dp_soc *soc = (struct dp_soc *)soc_hdl;
-	struct dp_peer *peer;
-	void *peerstats_ctx = NULL;
-
-	if (mac_addr) {
-		peer = dp_peer_find_hash_find(soc, mac_addr,
-					      0, vdev_id,
-					      DP_MOD_ID_CDP);
-		if (!peer)
-			return NULL;
-
-		if (!IS_MLO_DP_MLD_PEER(peer))
-			peerstats_ctx = dp_monitor_peer_get_peerstats_ctx(soc,
-									  peer);
-
-		dp_peer_unref_delete(peer, DP_MOD_ID_CDP);
-	}
-
-	return peerstats_ctx;
-}
-
-#if defined(FEATURE_PERPKT_INFO) && WDI_EVENT_ENABLE
 static QDF_STATUS dp_peer_flush_rate_stats(struct cdp_soc_t *soc,
 					   uint8_t pdev_id,
 					   void *buf)
@@ -14238,6 +14224,72 @@ static void dp_dal_send_ssr_notify(struct cdp_soc_t *soc_hdl)
 }
 #endif /* FEATURE_DAL_DP_SUPPORT */
 
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+/**
+ * dp_set_vdev_predictive_roaming_stats() - Start/Stop predictive roaming stats capture
+ * @soc_hdl: DP soc handle
+ * @vdev_id: vdev id
+ * @value: value
+ *
+ * Return: None
+ */
+static void
+dp_set_vdev_predictive_roaming_stats(struct cdp_soc_t *soc_hdl,
+					uint8_t vdev_id,
+					bool value)
+{
+	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
+	struct dp_vdev *vdev = NULL;
+
+	vdev = dp_vdev_get_ref_by_id(soc, vdev_id, DP_MOD_ID_CDP);
+	if (!vdev)
+		return;
+
+	vdev->predictive_roam_stats_enabled = value;
+
+	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
+}
+
+/**
+ * dp_is_vdev_predictive_roaming_stats_enabled() - Check if predictive
+ *     roaming stats collection is enabled on a given vdev
+ * @soc_hdl: CDP SoC handle
+ * @vdev_id: vdev ID to query
+ *
+ * Return: true if predictive roaming stats are enabled, false otherwise
+ */
+static inline bool
+dp_is_vdev_predictive_roaming_stats_enabled(struct cdp_soc_t *soc_hdl,
+					    uint8_t vdev_id)
+{
+	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
+	struct dp_vdev *vdev;
+	bool enabled;
+
+	vdev = dp_vdev_get_ref_by_id(soc, vdev_id, DP_MOD_ID_CDP);
+	if (!vdev)
+		return false;
+
+	enabled = vdev->predictive_roam_stats_enabled;
+	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
+
+	return enabled;
+}
+#endif
+
+#ifdef QCA_OL_TX_MULTIQ_SUPPORT
+/**
+ * dp_get_max_txdesc_pools() - Get the maximum number of TX descriptor pools
+ * @soc_hdl: CDP SoC handle (unused; value is compile-time constant)
+ *
+ * Return: MAX_TXDESC_POOLS for this build configuration
+ */
+static uint8_t dp_get_max_txdesc_pools(struct cdp_soc_t *soc_hdl)
+{
+	return MAX_TXDESC_POOLS;
+}
+#endif /* QCA_OL_TX_MULTIQ_SUPPORT */
+
 static struct cdp_cmn_ops dp_ops_cmn = {
 	.txrx_soc_attach_target = dp_soc_attach_target_wifi3,
 	.txrx_vdev_attach = dp_vdev_attach_wifi3,
@@ -14283,7 +14335,6 @@ static struct cdp_cmn_ops dp_ops_cmn = {
 	.addba_responsesetup = dp_addba_responsesetup_wifi3,
 	.addba_resp_tx_completion = dp_addba_resp_tx_completion_wifi3,
 	.delba_process = dp_delba_process_wifi3,
-	.set_addba_response = dp_set_addba_response,
 	.flush_cache_rx_queue = NULL,
 	.tid_update_ba_win_size = dp_rx_tid_update_ba_win_size,
 #endif
@@ -14334,8 +14385,6 @@ static struct cdp_cmn_ops dp_ops_cmn = {
 	.set_rate_stats_ctx = dp_soc_set_rate_stats_ctx,
 	.get_rate_stats_ctx = dp_soc_get_rate_stats_ctx,
 	.txrx_peer_flush_rate_stats = dp_peer_flush_rate_stats,
-	.txrx_flush_rate_stats_request = dp_flush_rate_stats_req,
-	.txrx_peer_get_peerstats_ctx = dp_peer_get_peerstats_ctx,
 
 	.txrx_cp_peer_del_response = dp_cp_peer_del_resp_handler,
 #ifdef QCA_MULTIPASS_SUPPORT
@@ -14392,6 +14441,9 @@ static struct cdp_cmn_ops dp_ops_cmn = {
 #endif
 #ifdef FEATURE_DAL_DP_SUPPORT
 	.dal_ssr_notify = dp_dal_send_ssr_notify,
+#endif
+#ifdef QCA_OL_TX_MULTIQ_SUPPORT
+	.get_max_txdesc_pools = dp_get_max_txdesc_pools,
 #endif
 };
 
@@ -14461,6 +14513,10 @@ static struct cdp_ctrl_ops dp_ops_ctrl = {
 	.txrx_nss_request = dp_txrx_nss_request,
 	.avg_ul_delay_jitter_stats = dp_get_avg_ul_jitter,
 #endif
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+	.txrx_bw_request = dp_txrx_bw_request,
+	.get_tx_retries = dp_get_tx_retries,
+#endif
 #ifdef QCA_UNDECODED_METADATA_SUPPORT
 	.txrx_set_pdev_phyrx_error_mask = dp_set_pdev_phyrx_error_mask,
 	.txrx_get_pdev_phyrx_error_mask = dp_get_pdev_phyrx_error_mask,
@@ -14481,6 +14537,7 @@ static struct cdp_ctrl_ops dp_ops_ctrl = {
 	.txrx_buffers_replenish_on_demand = dp_rx_buffers_replenish_on_demand,
 #endif
 	.txrx_trigger_page_pool_shrink = dp_tx_trigger_page_pool_shrink,
+	.trigger_traffic_end_indication = dp_trigger_traffic_end_indication,
 };
 
 static struct cdp_me_ops dp_ops_me = {
@@ -14509,6 +14566,7 @@ static struct cdp_host_stats_ops dp_ops_host_stats = {
 	.txrx_get_per_link_stats = dp_txrx_get_per_link_peer_stats,
 	.txrx_reset_peer_stats = dp_txrx_reset_peer_stats,
 	.txrx_get_pdev_stats = dp_txrx_get_pdev_stats,
+	.txrx_get_soc_stats = dp_txrx_get_soc_stats,
 #if defined(IPA_OFFLOAD) && defined(QCA_ENHANCED_STATS_SUPPORT)
 	.txrx_get_peer_stats = dp_ipa_txrx_get_peer_stats,
 	.txrx_get_vdev_stats  = dp_ipa_txrx_get_vdev_stats,
@@ -14547,8 +14605,6 @@ static struct cdp_host_stats_ops dp_ops_host_stats = {
 	.txrx_get_peer_tx_ext_stats = dp_get_peer_tx_ext_stats,
 #endif
 #endif
-	.txrx_get_peer_extd_rate_link_stats =
-					dp_get_peer_extd_rate_link_stats,
 	.get_pdev_obss_stats = dp_get_obss_stats,
 	.clear_pdev_obss_pd_stats = dp_clear_pdev_obss_pd_stats,
 	.txrx_get_interface_stats  = dp_txrx_get_interface_stats,
@@ -14560,6 +14616,12 @@ static struct cdp_host_stats_ops dp_ops_host_stats = {
 #ifdef WLAN_FEATURE_TSF_UPLINK_DELAY
 	.txrx_process_ul_delay = dp_process_ul_delay,
 	.txrx_dump_custom_stats = dp_dump_custom_stats,
+#endif
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+	.set_vdev_predictive_roaming_stats =
+				dp_set_vdev_predictive_roaming_stats,
+	.is_vdev_predictive_roaming_stats_enabled =
+				dp_is_vdev_predictive_roaming_stats_enabled,
 #endif
 	/* TODO */
 };
@@ -14655,6 +14717,9 @@ static struct cdp_sawf_ops dp_ops_sawf = {
 #define DP_TX_COMP_MAX_LATENCY_2ND_STAGE 60
 #define DP_TX_COMP_MAX_DEFERRED_TIMESTAMP_SEC 255
 
+/* Max ring pointer value that can fit in 16 bits */
+#define DP_SRNG_16BIT_MAX_PTR 0xFFFF
+
 static bool dp_check_pending_tx(struct dp_soc *soc)
 {
 	hal_soc_handle_t hal_soc = soc->hal_soc;
@@ -14664,8 +14729,20 @@ static bool dp_check_pending_tx(struct dp_soc *soc)
 		if (dp_ipa_is_ring_ipa_tx(soc, i))
 			continue;
 
-		hal_get_sw_hptp(hal_soc, soc->tcl_data_ring[i].hal_srng,
-				&tp, &hp);
+		/*
+		 * For a SW2TCL source ring whose ring_size exceeds
+		 * DP_SRNG_16BIT_MAX_PTR, the DDR-shadowed TP read by
+		 * hal_get_sw_hptp() is truncated to 16 bits by HW, so read
+		 * hp/tp directly from the HW registers instead.
+		 */
+		if (hal_srng_get_ring_size(hal_soc,
+					   soc->tcl_data_ring[i].hal_srng) >
+		    DP_SRNG_16BIT_MAX_PTR)
+			hal_get_hw_hptp(hal_soc, soc->tcl_data_ring[i].hal_srng,
+					&hp, &tp, TCL_DATA);
+		else
+			hal_get_sw_hptp(hal_soc, soc->tcl_data_ring[i].hal_srng,
+					&tp, &hp);
 
 		if (hp != tp) {
 			dp_info_rl("Pending transactions in TCL DATA Ring[%d] hp=0x%x, tp=0x%x",
@@ -14747,6 +14824,30 @@ static bool dp_tx_comp_delay_check(struct dp_tx_desc_s *tx_desc)
 	return false;
 }
 
+#ifdef QCA_OL_TX_MULTIQ_SUPPORT
+/**
+ * dp_tx_desc_pool_num_desc() - Get number of TX descriptors to scan in a pool
+ * @tx_desc_pool: TX descriptor pool pointer
+ *
+ * Under QCA_OL_TX_MULTIQ_SUPPORT only elem_count descriptors are initialized
+ * per pool; pool_size may reflect a larger allocation. Use elem_count to
+ * avoid iterating over uninitialized entries.
+ *
+ * Return: elem_count if QCA_OL_TX_MULTIQ_SUPPORT, pool_size otherwise
+ */
+static inline uint32_t
+dp_tx_desc_pool_num_desc(struct dp_tx_desc_pool_s *tx_desc_pool)
+{
+	return tx_desc_pool->elem_count;
+}
+#else
+static inline uint32_t
+dp_tx_desc_pool_num_desc(struct dp_tx_desc_pool_s *tx_desc_pool)
+{
+	return tx_desc_pool->pool_size;
+}
+#endif
+
 void dp_find_missing_tx_comp(struct dp_soc *soc)
 {
 	uint8_t i;
@@ -14761,12 +14862,12 @@ void dp_find_missing_tx_comp(struct dp_soc *soc)
 
 	for (i = 0; i < MAX_TXDESC_POOLS; i++) {
 		tx_desc_pool = &soc->tx_desc[i];
-		if (!(tx_desc_pool->pool_size) ||
+		if (!dp_tx_desc_pool_num_desc(tx_desc_pool) ||
 		    IS_TX_DESC_POOL_STATUS_INACTIVE(tx_desc_pool) ||
 		    !(tx_desc_pool->desc_pages.cacheable_pages))
 			continue;
 
-		num_desc = tx_desc_pool->pool_size;
+		num_desc = dp_tx_desc_pool_num_desc(tx_desc_pool);
 		num_desc_per_page =
 			tx_desc_pool->desc_pages.num_element_per_page;
 		for (j = 0; j < num_desc; j++) {
@@ -16601,7 +16702,7 @@ static QDF_STATUS dp_pdev_srng_init(struct dp_pdev *pdev)
 
 		dp_dal_save_srng_info(soc,
 				      &soc->rx_refill_buf_ring[pdev->lmac_id],
-				      RXDMA_BUF, pdev->lmac_id);
+				      RXDMA_BUF, DP_DAL_REFILL_RING);
 
 	}
 

@@ -52,6 +52,7 @@
 #define IPV6BYTES 16 /* IPV6 addr: 128bits/8 = 16bytes */
 #define IPV4BYTES 4 /* IPV4 addr: 32bits/8 = 4bytes */
 #define DP_MAX_SLEEP_TIME 100
+#define DP_CTRL_FLT_ADD_SLEEP_TIME 300
 #define IPV4 0x0008
 #define IPV6 0xdd86
 #define IPV6ARRAY 4
@@ -565,6 +566,39 @@ drop_pkt:
 	return ret;
 }
 
+/**
+ * wlan_ipa_l3_hdr_padding_cfg() - wdi l3 header padding disable notify to fw
+ *
+ * @ipa_ctx: global IPA context
+ *
+ * Return: return SUCCESS if cmd is successfully sent to fw, else failure code.
+ */
+static QDF_STATUS wlan_ipa_l3_hdr_padding_cfg(struct wlan_ipa_priv *ipa_ctx)
+{
+	QDF_STATUS ret;
+	bool l3_hdr_padding_cfg = ipa_ctx->config->l3_hdr_padding_support;
+
+	ipa_ctx->l3_hdr_padding_len = L3_HEADER_PADDING_LEN;
+
+	/* FW default is padding=2; WMI only needed when INI disables it */
+	if (l3_hdr_padding_cfg)
+		return QDF_STATUS_SUCCESS;
+
+	ret = ipa_send_l3_hdr_padding_cfg(ipa_ctx->psoc, l3_hdr_padding_cfg);
+	if (QDF_IS_STATUS_SUCCESS(ret))
+		ipa_ctx->l3_hdr_padding_len = 0;
+	else if (ret == QDF_STATUS_E_NOSUPPORT)
+		/**
+		 * Return SUCCESS if fw does not support l3 header
+		 * padding enable/disable feature.
+		 */
+		ret = QDF_STATUS_SUCCESS;
+	else
+		ipa_err("l3 hdr padding set to fw failed");
+
+	return ret;
+}
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)) || \
 	defined(CONFIG_IPA_WDI_UNIFIED_API)
 /*
@@ -682,6 +716,9 @@ wlan_ipa_wdi_setup(struct wlan_ipa_priv *ipa_ctx,
 		return QDF_STATUS_E_NOMEM;
 
 	wlan_ipa_setup_sys_params(sys_in, ipa_ctx);
+
+	if (QDF_STATUS_SUCCESS != wlan_ipa_l3_hdr_padding_cfg(ipa_ctx))
+		ipa_err("l3 hdr padding set to fw failed");
 
 	qdf_status = cdp_ipa_setup(ipa_ctx->dp_soc, IPA_DEF_PDEV_ID,
 				   wlan_ipa_i2w_cb, wlan_ipa_w2i_cb,
@@ -1150,6 +1187,9 @@ static inline int wlan_ipa_wdi_is_smmu_enabled(struct wlan_ipa_priv *ipa_ctx,
 static inline QDF_STATUS wlan_ipa_wdi_setup(struct wlan_ipa_priv *ipa_ctx,
 					    qdf_device_t osdev)
 {
+	if (QDF_STATUS_SUCCESS != wlan_ipa_l3_hdr_padding_cfg(ipa_ctx))
+		ipa_err("l3 hdr padding set to fw failed");
+
 	return cdp_ipa_setup(ipa_ctx->dp_soc, IPA_DEF_PDEV_ID,
 			     wlan_ipa_i2w_cb, wlan_ipa_w2i_cb,
 			     wlan_ipa_wdi_meter_notifier_cb,
@@ -3329,6 +3369,11 @@ bool wlan_ipa_is_tx_pending(struct wlan_ipa_priv *ipa_ctx)
 		return false;
 	}
 
+	if (qdf_atomic_read(&ipa_ctx->ipa_tx_pending)) {
+		ipa_debug("IPA tx completion pending");
+		return true;
+	}
+
 	if (!qdf_atomic_read(&ipa_ctx->waiting_on_pending_tx)) {
 		ipa_debug("nothing pending");
 		return false;
@@ -3505,6 +3550,7 @@ void wlan_ipa_intrabss_enable_disable(struct wlan_ipa_priv *ipa_ctx,
 {}
 #endif
 
+#ifdef MDM_PLATFORM
 /**
  * wlan_ipa_uc_offload_enable_disable() - wdi enable/disable notify to fw
  * @ipa_ctx: global IPA context
@@ -3552,7 +3598,14 @@ static void wlan_ipa_uc_offload_enable_disable(struct wlan_ipa_priv *ipa_ctx,
 
 	wlan_ipa_intrabss_enable_disable(ipa_ctx, session_id, enable);
 }
-
+#else
+static void wlan_ipa_uc_offload_enable_disable(struct wlan_ipa_priv *ipa_ctx,
+					       uint32_t offload_type,
+					       uint8_t session_id,
+					       bool enable)
+{
+}
+#endif
 #ifdef WDI3_STATS_BW_MONITOR
 static void wlan_ipa_uc_bw_monitor(struct wlan_ipa_priv *ipa_ctx, bool stop)
 {
@@ -3622,7 +3675,9 @@ static QDF_STATUS wlan_ipa_send_msg(struct wlan_ipa_iface_context *iface,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	qdf_mem_copy(QDF_IPA_WLAN_MSG_MAC_ADDR(msg), mac_addr, QDF_NET_ETH_LEN);
+	if (mac_addr)
+		qdf_mem_copy(QDF_IPA_WLAN_MSG_MAC_ADDR(msg), mac_addr,
+			     QDF_NET_ETH_LEN);
 	QDF_IPA_WLAN_MSG_NETDEV_IF_ID(msg) = net_dev->ifindex;
 
 	if (type == QDF_IPA_AP_CONNECT)
@@ -5368,7 +5423,8 @@ static inline QDF_STATUS __wlan_ipa_reg_flt_cbs(
 		return QDF_STATUS_SUCCESS;
 	}
 	if (ipa_ctx->fw_cap_opt_dp_ctrl) {
-		ctrl_flt_add_cb	= &wlan_ipa_wdi_opt_dpath_ctrl_flt_add_cb;
+		ctrl_flt_add_cb =
+			&wlan_ipa_wdi_opt_dpath_ctrl_flt_add_cb_wrapper;
 		ctrl_flt_rem_cb =
 			&wlan_ipa_wdi_opt_dpath_ctrl_flt_rem_cb_wrapper;
 		clk_cb = &wlan_ipa_wdi_opt_dpath_clk_status_cb;
@@ -5510,6 +5566,28 @@ static inline QDF_STATUS wlan_ipa_reg_flt_cbs(struct wlan_ipa_priv *ipa_ctx)
 	return status;
 }
 
+#define IPA_TX_COMP_DELAYED_WORK_MS	1000
+
+/**
+ * wlan_ipa_tx_comp_pending_check() - Delayed work to poll IPA tx completion
+ * @context: IPA context
+ *
+ * Return: None
+ */
+static void wlan_ipa_tx_comp_pending_check(void *context)
+{
+	struct wlan_ipa_priv *ipa_ctx = (struct wlan_ipa_priv *)context;
+	ol_txrx_soc_handle soc = (ol_txrx_soc_handle)ipa_ctx->dp_soc;
+
+	if (cdp_ipa_is_completion_pending(soc)) {
+		qdf_delayed_work_start(&ipa_ctx->ipa_tx_comp_delayed_work,
+				       IPA_TX_COMP_DELAYED_WORK_MS);
+		return;
+	}
+
+	qdf_atomic_set(&ipa_ctx->ipa_tx_pending, 0);
+}
+
 /**
  * wlan_ipa_opt_dp_init() - Check if OPT_WIFI_DP enabled from both IPA
  * and WLAN, and perform required init steps
@@ -5543,6 +5621,13 @@ QDF_STATUS wlan_ipa_opt_dp_init(struct wlan_ipa_priv *ipa_ctx)
 	} else {
 		ipa_log_debug("opt_dp: Disabled from IPA");
 	}
+
+	status = qdf_delayed_work_create(&ipa_ctx->ipa_tx_comp_delayed_work,
+					 wlan_ipa_tx_comp_pending_check,
+					 ipa_ctx);
+	if (QDF_IS_STATUS_ERROR(status))
+		ipa_err("Failed to create ipa_tx_comp_delayed_work: %d",
+			status);
 
 	return status;
 }
@@ -5666,6 +5751,9 @@ void wlan_ipa_ctrl_flt_db_deinit(struct wlan_ipa_priv *ipa_obj,
 static inline
 void wlan_ipa_opt_dp_deinit(struct wlan_ipa_priv *ipa_ctx)
 {
+	qdf_delayed_work_stop_sync(&ipa_ctx->ipa_tx_comp_delayed_work);
+	qdf_delayed_work_destroy(&ipa_ctx->ipa_tx_comp_delayed_work);
+
 	if (ipa_ctx->opt_wifi_datapath && wlan_ipa_config_is_opt_wifi_dp_enabled()) {
 		qdf_runtime_lock_deinit(&ipa_ctx->opt_dp_runtime_lock);
 		qdf_wake_lock_destroy(&ipa_ctx->opt_dp_wake_lock);
@@ -5707,7 +5795,9 @@ wlan_ipa_opt_dp_wait_for_completion(struct wlan_ipa_priv *ipa_ctx)
 
 	if (retry_count == IPA_TX_COMP_CHECK_CNT) {
 		dp_err("Tx completion pending");
-		ipa_ctx->ipa_tx_pending = true;
+		qdf_atomic_set(&ipa_ctx->ipa_tx_pending, 1);
+		qdf_delayed_work_start(&ipa_ctx->ipa_tx_comp_delayed_work,
+				       IPA_TX_COMP_DELAYED_WORK_MS);
 	}
 }
 
@@ -5842,7 +5932,7 @@ QDF_STATUS wlan_ipa_setup(struct wlan_ipa_priv *ipa_ctx,
 		qdf_atomic_set(&ipa_ctx->pipes_disabled, 1);
 		qdf_atomic_set(&ipa_ctx->autonomy_disabled, 1);
 		ipa_ctx->wdi_enabled = false;
-		ipa_ctx->ipa_tx_pending = false;
+		qdf_atomic_set(&ipa_ctx->ipa_tx_pending, 0);
 
 		status = wlan_ipa_wdi_init(ipa_ctx);
 
@@ -6297,19 +6387,19 @@ void wlan_ipa_opt_dp_reset_tx_doorbell(struct wlan_ipa_priv *ipa_obj)
 static inline void wlan_ipa_smmu_unmap_rx_buf(struct wlan_ipa_priv *ipa_ctx)
 {
 	ipa_log_info("opt_dp: IPA smmu pool unmap");
+	cdp_ipa_set_smmu_mapped(ipa_ctx->dp_soc, 0);
 	cdp_ipa_rx_buf_smmu_pool_mapping(ipa_ctx->dp_soc,
 					 IPA_DEF_PDEV_ID, false,
 					 false, __func__, __LINE__);
-	cdp_ipa_set_smmu_mapped(ipa_ctx->dp_soc, 0);
 }
 
 static inline void wlan_ipa_smmu_map_rx_buf(struct wlan_ipa_priv *ipa_ctx)
 {
 	ipa_log_info("opt_dp: IPA smmu pool map");
+	cdp_ipa_set_smmu_mapped(ipa_ctx->dp_soc, 1);
 	cdp_ipa_rx_buf_smmu_pool_mapping(ipa_ctx->dp_soc,
 					 IPA_DEF_PDEV_ID, false,
 					 true, __func__, __LINE__);
-	cdp_ipa_set_smmu_mapped(ipa_ctx->dp_soc, 1);
 }
 
 #ifndef IPA_OPT_WIFI_DP
@@ -6438,6 +6528,7 @@ static void wlan_ipa_uc_op_cb(struct op_msg_type *op_msg,
 			     msg->rsvd);
 		qdf_mutex_acquire(&ipa_ctx->ipa_lock);
 		wlan_ipa_opt_dp_set_tx_doorbell(ipa_ctx);
+		cdp_ipa_rx_pp_cntrs_init(ipa_ctx->dp_soc);
 		wlan_ipa_smmu_map_rx_buf(ipa_ctx);
 		qdf_ipa_wdi_opt_dpath_notify_flt_rsvd_per_inst(ipa_ctx->hdl,
 							       msg->rsvd);
@@ -6920,6 +7011,36 @@ QDF_STATUS wlan_ipa_uc_ol_deinit(struct wlan_ipa_priv *ipa_ctx)
 	return status;
 }
 
+#ifdef WLAN_STA_SEAMLESS_ROAMING
+void wlan_ipa_sw_routing_set(struct wlan_ipa_priv *ipa_ctx,
+			     qdf_netdev_t net_dev, uint8_t device_mode,
+			     uint8_t session_id, uint8_t *mac_addr,
+			     bool is_enable)
+{
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct wlan_ipa_iface_context *iface_ctx = NULL;
+	qdf_ipa_wlan_event type;
+
+	if (ipa_ctx && device_mode == QDF_STA_MODE) {
+		iface_ctx = wlan_ipa_get_iface_by_mode_netdev(
+				ipa_ctx, net_dev, QDF_STA_MODE,
+				session_id);
+		if (is_enable)
+			type = QDF_IPA_SW_ROUTING_ENABLE;
+		else
+			type = QDF_IPA_SW_ROUTING_DISABLE;
+
+		ipa_debug("set ipa sw routing %s",
+			  is_enable ? "enable" : "disable");
+		status = wlan_ipa_send_msg(iface_ctx, net_dev,
+					   type, mac_addr);
+		if (status != QDF_STATUS_SUCCESS)
+			ipa_err("set ipa sw routing %s failed!",
+				is_enable ? "enable" : "disable");
+	}
+}
+#endif
+
 /**
  * wlan_ipa_uc_send_evt() - send event to ipa
  * @net_dev: Interface net device
@@ -7190,13 +7311,6 @@ int wlan_ipa_wdi_opt_dpath_flt_rsrv_cb(
 	error = wlan_ipa_tx_buff_alloc_smmu_map(ipa_ctx);
 	if (error) {
 		ipa_log_info("opt_dp: TX buffer alloc or smmu map failed");
-		return QDF_STATUS_FILT_REQ_ERROR;
-	}
-
-	status = cdp_ipa_rx_pp_cntrs_init(ipa_obj->dp_soc);
-
-	if (status != QDF_STATUS_SUCCESS) {
-		ipa_log_err("Failed to init rx pp counters");
 		return QDF_STATUS_FILT_REQ_ERROR;
 	}
 
@@ -7973,7 +8087,7 @@ int wlan_ipa_wdi_opt_dpath_ctrl_flt_add_cb(
 	}
 
 	status = qdf_wait_single_event(&ipa_obj->ipa_ctrl_flt_evnt,
-				       DP_MAX_SLEEP_TIME);
+				       DP_CTRL_FLT_ADD_SLEEP_TIME);
 
 	for (i = 0; i < IPA_WDI_MAX_TX_FILTER; i++)
 		dp_flt_param->flt_addr_params[i].ipa_flt_evnt_required = 0;
@@ -8000,6 +8114,25 @@ int wlan_ipa_wdi_opt_dpath_ctrl_flt_add_cb(
 clean_db:
 	dp_ipa_clean_tx_filter_db(ipa_ctx, indices);
 	return QDF_STATUS_FILT_REQ_ERROR;
+}
+
+int wlan_ipa_wdi_opt_dpath_ctrl_flt_add_cb_wrapper(
+			    void *ipa_ctx,
+			    struct ipa_wdi_opt_dpath_flt_add_cb_params *in_out)
+{
+	struct qdf_op_sync *op_sync;
+	int code;
+
+	if (qdf_op_protect(&op_sync)) {
+		ipa_log_debug("opt_dp_ctrl: driver operation inprogress!");
+		return QDF_STATUS_FILT_REQ_ERROR;
+	}
+
+	code = wlan_ipa_wdi_opt_dpath_ctrl_flt_add_cb(ipa_ctx, in_out);
+	ipa_log_debug("opt_dp_ctrl: flt add requested from ipa, return code - %d",
+		      code);
+	qdf_op_unprotect(op_sync);
+	return code;
 }
 
 int wlan_ipa_wdi_opt_dpath_ctrl_flt_rem_cb_wrapper(
@@ -8209,6 +8342,10 @@ void wlan_ipa_wdi_opt_dpath_ctrl_notify_flt_install(struct filter_response
 	struct wlan_ipa_priv *ipa_obj = gp_ipa;
 	struct wifi_dp_tx_flt_setup *dp_flt_params = NULL;
 
+	if (!ipa_obj) {
+		ipa_log_err("opt_dp_ctrl: IPA context is NULL, dropping late FW response");
+		return;
+	}
 	dp_flt_params = &ipa_obj->dp_tx_super_rule_flt_param;
 
 	for (i = 0; i < TX_SUPER_RULE_SETUP_NUM; i++) {

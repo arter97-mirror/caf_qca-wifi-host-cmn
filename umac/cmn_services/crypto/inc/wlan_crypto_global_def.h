@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -191,6 +191,7 @@ typedef enum wlan_crypto_rsn_cap {
 	WLAN_CRYPTO_RSN_CAP_MFP_ENABLED   = 0x80,
 	WLAN_CRYPTO_RSN_CAP_MFP_REQUIRED  = 0x40,
 	WLAN_CRYPTO_RSN_CAP_OCV_SUPPORTED  = 0x4000,
+	WLAN_CRYPTO_RSN_CAP_EXTENDED_KEY_ID = 0x2000,
 } wlan_crypto_rsn_cap;
 
 /**
@@ -241,7 +242,7 @@ typedef enum wlan_crypto_rsn_cap {
  *
  * @WLAN_CRYPTO_RSNX_CAP_RSVD_16: Reserved (bit 16).
  * @WLAN_CRYPTO_RSNX_CAP_RSVD_17: Reserved (bit 17).
- * @WLAN_CRYPTO_RSNX_CAP_RSVD_18: Reserved (bit 18).
+ * @WLAN_CRYPTO_RSNX_CAP_KEK_IN_PASN: KEK in PASN support (bit 18).
  * @WLAN_CRYPTO_RSNX_CAP_RSVD_19: Reserved (bit 19).
  * @WLAN_CRYPTO_RSNX_CAP_RSVD_20: Reserved (bit 20).
  *
@@ -289,6 +290,9 @@ typedef enum wlan_crypto_rsn_cap {
  *   Beamforming/CSI/CQI Frame Non-TB Tx Support.
  *   Set if Non-TB Tx is supported for individually addressed BF/CSI/CQI frames.
  *
+ * @WLAN_CRYPTO_RSNX_CAP_SAE_PASSWORD_ID_CHANGE: SAE Password Identifier Change
+ *   Support per IEEE 802.11bi.
+ *
  * Definition: (IEEE Std 802.11-2024, 9.4.2.240, Table 9-373)
  */
 enum wlan_crypto_rsnx_cap {
@@ -312,7 +316,7 @@ enum wlan_crypto_rsnx_cap {
 
 	WLAN_CRYPTO_RSNX_CAP_RSVD_16         = BIT(16),
 	WLAN_CRYPTO_RSNX_CAP_RSVD_17         = BIT(17),
-	WLAN_CRYPTO_RSNX_CAP_RSVD_18         = BIT(18),
+	WLAN_CRYPTO_RSNX_CAP_KEK_IN_PASN     = BIT(18),
 	WLAN_CRYPTO_RSNX_CAP_RSVD_19         = BIT(19),
 	WLAN_CRYPTO_RSNX_CAP_RSVD_20         = BIT(20),
 
@@ -330,7 +334,22 @@ enum wlan_crypto_rsnx_cap {
 
 	/* bit 32 requires 64-bit backing if stored in u32 */
 	WLAN_CRYPTO_RSNX_CAP_EDP_BF_CSI_NTB_TX = BIT_ULL(32),
+	WLAN_CRYPTO_RSNX_CAP_SAE_PASSWORD_ID_CHANGE = BIT_ULL(34),
 };
+
+/*
+ * WLAN_CRYPTO_RSNX_CAP_MIN_LEN_BYTE2 - minimum cap_len (n-1 encoded) needed
+ * to access byte 2 of the RSNXE capability field (bits 16-23, incl. BIT(18)).
+ * Value 2 corresponds to 3 capability bytes per the (n-1) length encoding.
+ */
+#define WLAN_CRYPTO_RSNX_CAP_MIN_LEN_BYTE2  2
+
+/*
+ * WLAN_CRYPTO_RSNX_CAP_MIN_LEN_BYTE3 - minimum cap_len (n-1 encoded) needed
+ * to access byte 3 of the RSNXE capability field (bits 24-31, incl. BIT(27)).
+ * Value 3 corresponds to 4 capability bytes per the (n-1) length encoding.
+ */
+#define WLAN_CRYPTO_RSNX_CAP_MIN_LEN_BYTE3  3
 
 /**
  * enum wlan_crypto_vdev_11az_security_capab  - 11az related vdev
@@ -399,6 +418,8 @@ typedef enum wlan_crypto_key_mgmt {
 	WLAN_CRYPTO_KEY_MGMT_FT_SAE_EXT_KEY        = 28,
 	WLAN_CRYPTO_KEY_MGMT_PASN                  = 29,
 	WLAN_CRYPTO_KEY_MGMT_EPPKE                 = 30,
+	/* 802.1X with SHA-384 key derivation (AKM suite 23, 00-0F-AC:23) */
+	WLAN_CRYPTO_KEY_MGMT_IEEE8021X_SHA384      = 31,
 	/** Keep WLAN_CRYPTO_KEY_MGMT_MAX at the end. */
 	WLAN_CRYPTO_KEY_MGMT_MAX,
 } wlan_crypto_key_mgmt;
@@ -415,7 +436,7 @@ enum wlan_crypto_key_type {
 #define DEFAULT_KEYMGMT_6G_MASK 0xFFFFFFFF
 
 /* AKM wlan_crypto_key_mgmt 1, 6, 8, 25 and 26 are not allowed. */
-#define ALLOWED_KEYMGMT_6G_MASK 0x19FFFEBD
+#define ALLOWED_KEYMGMT_6G_MASK 0x79FFFEBD
 
 /*
  * enum fils_erp_cryptosuite: this enum defines the cryptosuites used
@@ -555,6 +576,7 @@ struct key_mgmt_list {
  * @rsnx_caps:          rsnx capability
  * @akm_list:           order of AKM present in RSN IE of Beacon/Probe response
  * @random_pmkid_cnt:   count of random PMKIDs to be added in assoc request
+ * @auth_algo:          Authentication algorithm
  *
  * This structure holds crypto params for peer or vdev
  */
@@ -572,6 +594,7 @@ struct wlan_crypto_params {
 	struct key_mgmt_list akm_list[WLAN_CRYPTO_KEY_MGMT_MAX];
 #endif
 	uint8_t random_pmkid_cnt;
+	uint32_t auth_algo;
 };
 
 /**
@@ -603,6 +626,7 @@ typedef enum wlan_crypto_param_type {
 	WLAN_CRYPTO_PARAM_KEY_MGMT,
 	WLAN_CRYPTO_PARAM_PMKSA,
 	WLAN_CRYPTO_PARAM_RANDOM_PMKID,
+	WLAN_CRYPTO_PARAM_AUTH_ALGO,
 } wlan_crypto_param_type;
 
 /**
@@ -755,6 +779,7 @@ struct wlan_crypto_req_key {
  * @delkey: function pointer to delkey in hw
  * @defaultkey: function pointer to set default key
  * @set_key: converged function pointer to set key in hw
+ * @del_ndi_key: function pointer to delete an NDI key in hw
  * @getpn: function pointer to get current pn value of peer
  * @set_ltf_keyseed: Set LTF keyseed
  * @set_vdev_param: Set the vdev crypto parameter
@@ -776,6 +801,9 @@ struct wlan_lmac_if_crypto_tx_ops {
 	QDF_STATUS (*set_key)(struct wlan_objmgr_vdev *vdev,
 			      struct wlan_crypto_key *key,
 			      enum wlan_crypto_key_type key_type);
+	QDF_STATUS (*del_ndi_key)(struct wlan_objmgr_vdev *vdev,
+				  uint8_t key_index, bool pairwise,
+				  const uint8_t *macaddr);
 	QDF_STATUS(*getpn)(struct wlan_objmgr_vdev *vdev,
 			   uint8_t *macaddr, uint8_t keyix, uint32_t key_type);
 	QDF_STATUS (*set_ltf_keyseed)(struct wlan_objmgr_psoc *psoc,

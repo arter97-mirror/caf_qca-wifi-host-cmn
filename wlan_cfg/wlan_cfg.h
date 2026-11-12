@@ -167,6 +167,7 @@ struct wlan_srng_cfg {
  * @num_tx_comp_rings: Number of Tx comp rings supported by device
  * @num_tcl_data_rings: Number of TCL Data rings supported by device
  * @num_nss_tcl_data_rings:
+ * @num_embedded_tx_paths: Number of TX rings for embedded path
  * @per_pdev_rx_ring: 0: REO ring is not mapped per radio
  *		       1: Each REO ring is mapped to one radio/pdev
  * @per_pdev_lmac_ring:
@@ -309,7 +310,6 @@ struct wlan_srng_cfg {
  * @is_rx_fisa_enabled: flag to enable/disable FISA Rx
  * @is_rx_fisa_lru_del_enabled:
  * @is_tso_desc_attach_defer:
- * @delayed_replenish_entries:
  * @reo_rings_mapping:
  * @num_rx_context: number of RX contexts
  * @rx_rings_mapping: DP RX rings mapping mask
@@ -416,6 +416,7 @@ struct wlan_cfg_dp_soc_ctxt {
 	int num_tx_comp_rings;
 	int num_tcl_data_rings;
 	int num_nss_tcl_data_rings;
+	int num_embedded_tx_paths;
 	int per_pdev_rx_ring;
 	int per_pdev_lmac_ring;
 	int num_reo_dest_rings;
@@ -553,7 +554,6 @@ struct wlan_cfg_dp_soc_ctxt {
 	uint8_t *rx_toeplitz_hash_key;
 	uint8_t pktlog_buffer_size;
 	bool is_tso_desc_attach_defer;
-	uint32_t delayed_replenish_entries;
 	uint32_t reo_rings_mapping;
 	uint32_t num_rx_context;
 	uint32_t rx_rings_mapping;
@@ -647,7 +647,7 @@ struct wlan_cfg_dp_soc_ctxt {
 	bool local_pkt_capture;
 #endif
 	uint32_t special_frame_msk;
-#ifdef WLAN_SUPPORT_RX_FLOW_TAG
+#ifdef WLAN_SUPPORT_RX_FISA
 	bool rx_rr;
 #endif
 #ifdef DP_UMAC_HW_RESET_SUPPORT
@@ -820,26 +820,6 @@ int wlan_cfg_set_rx_wbm_rel_ring_mask(struct wlan_cfg_dp_soc_ctxt *cfg,
 int wlan_cfg_set_reo_status_ring_mask(struct wlan_cfg_dp_soc_ctxt *cfg,
 					int context, int mask);
 
-/**
- * wlan_cfg_set_mon_delayed_replenish_entries() - number of buffers to replenish
- *				for monitor buffer ring at initialization
- * @wlan_cfg_ctx: Configuration Handle
- * @replenish_entries: number of entries to replenish at initialization
- *
- */
-void wlan_cfg_set_mon_delayed_replenish_entries(struct wlan_cfg_dp_soc_ctxt
-						*wlan_cfg_ctx,
-						uint32_t replenish_entries);
-
-/**
- * wlan_cfg_get_mon_delayed_replenish_entries() - get num of buffer to replenish
- *				for monitor buffer ring at initialization
- * @wlan_cfg_ctx: Configuration Handle
- *
- * Return: delayed_replenish_entries;
- */
-int wlan_cfg_get_mon_delayed_replenish_entries(struct wlan_cfg_dp_soc_ctxt
-					       *wlan_cfg_ctx);
 /**
  * wlan_cfg_get_num_contexts() - Number of interrupt contexts to be registered
  * @wlan_cfg_ctx: Configuration Handle

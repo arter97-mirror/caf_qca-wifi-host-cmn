@@ -29,9 +29,6 @@
 #include <hal_be_api_mon.h>
 #include <dp_be.h>
 #include <htt_ppdu_stats.h>
-#ifdef QCA_SUPPORT_LITE_MONITOR
-#include "dp_lite_mon.h"
-#endif
 
 #ifdef WLAN_FEATURE_LOCAL_PKT_CAPTURE
 struct mon_ingress_ring gtx_mon_buf_ring_entry_symbol __attribute__((used));
@@ -230,6 +227,7 @@ QDF_STATUS dp_vdev_set_monitor_mode_buf_rings_rx_2_0(struct dp_pdev *pdev)
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifndef REMOVE_PKT_LOG
 static
 QDF_STATUS dp_vdev_set_monitor_mode_buf_rings_2_0(struct dp_pdev *pdev)
 {
@@ -245,7 +243,7 @@ QDF_STATUS dp_vdev_set_monitor_mode_buf_rings_2_0(struct dp_pdev *pdev)
 
 	return QDF_STATUS_SUCCESS;
 }
-
+#endif
 #endif
 
 #ifdef QCA_ENHANCED_STATS_SUPPORT
@@ -1291,6 +1289,7 @@ QDF_STATUS dp_mcopy_check_deliver_2_0(struct dp_pdev *pdev,
 }
 #endif
 
+#ifdef DISABLE_MON_CONFIG
 /**
  * dp_mon_register_feature_ops_2_0() - register feature ops
  *
@@ -1308,20 +1307,14 @@ dp_mon_register_feature_ops_2_0(struct dp_soc *soc)
 		return;
 	}
 
-	mon_ops->mon_config_debug_sniffer = dp_config_debug_sniffer;
 	mon_ops->mon_peer_tx_init = NULL;
 	mon_ops->mon_peer_tx_cleanup = NULL;
 	mon_ops->mon_htt_ppdu_stats_attach = dp_htt_ppdu_stats_attach;
 	mon_ops->mon_htt_ppdu_stats_detach = dp_htt_ppdu_stats_detach;
 	mon_ops->mon_print_pdev_rx_mon_stats = dp_print_pdev_rx_mon_stats;
-	mon_ops->mon_set_bsscolor = dp_mon_set_bsscolor;
-	mon_ops->mon_pdev_get_filter_ucast_data =
-					dp_lite_mon_get_filter_ucast_data;
-	mon_ops->mon_pdev_get_filter_mcast_data =
-					dp_lite_mon_get_filter_mcast_data;
-	mon_ops->mon_pdev_get_filter_non_data =
-					dp_lite_mon_get_filter_non_data;
+#ifdef FEATURE_WDS
 	mon_ops->mon_neighbour_peer_add_ast = NULL;
+#endif
 #ifdef WLAN_TX_PKT_CAPTURE_ENH_BE
 	mon_ops->mon_peer_tid_peer_id_update = NULL;
 	mon_ops->mon_tx_capture_debugfs_init = NULL;
@@ -1383,7 +1376,7 @@ dp_mon_register_feature_ops_2_0(struct dp_soc *soc)
 #ifdef WLAN_RX_PKT_CAPTURE_ENH
 	mon_ops->mon_filter_setup_rx_enh_capture = NULL;
 #endif
-#ifdef WDI_EVENT_ENABLE
+#if defined(WDI_EVENT_ENABLE) && !defined(REMOVE_PKT_LOG)
 	mon_ops->mon_set_pktlog_wifi3 = dp_set_pktlog_wifi3;
 #ifdef WLAN_PKT_CAPTURE_RX_2_0
 	mon_ops->mon_filter_setup_rx_pkt_log_full =
@@ -1418,9 +1411,11 @@ dp_mon_register_feature_ops_2_0(struct dp_soc *soc)
 	mon_ops->rx_enable_mpdu_logging = dp_rx_mon_enable_mpdu_logging;
 #endif
 	mon_ops->mon_neighbour_peers_detach = NULL;
-#ifdef WLAN_PKT_CAPTURE_RX_2_0
+#if defined(WLAN_PKT_CAPTURE_RX_2_0) && !defined(REMOVE_PKT_LOG)
 	mon_ops->mon_vdev_set_monitor_mode_buf_rings =
 				dp_vdev_set_monitor_mode_buf_rings_2_0;
+#endif
+#ifdef WLAN_PKT_CAPTURE_RX_2_0
 	mon_ops->mon_vdev_set_monitor_mode_rings = NULL;
 #endif
 #ifdef QCA_ENHANCED_STATS_SUPPORT
@@ -1444,11 +1439,10 @@ dp_mon_register_feature_ops_2_0(struct dp_soc *soc)
 #endif
 	mon_ops->mon_rx_print_advanced_stats =
 		dp_mon_rx_print_advanced_stats_2_0;
-	mon_ops->mon_config_mon_fcs_cap = dp_rx_mon_config_fcs_cap;
 }
+#endif
 
 struct dp_mon_ops monitor_ops_2_0 = {
-	.mon_soc_cfg_init = dp_mon_soc_cfg_init,
 	.mon_soc_attach[0] = NULL,
 	.mon_soc_attach[1] = dp_mon_soc_attach_2_0,
 	.mon_soc_detach[0] = NULL,
@@ -1467,7 +1461,6 @@ struct dp_mon_ops monitor_ops_2_0 = {
 	.mon_vdev_detach = dp_mon_vdev_detach,
 	.mon_peer_attach = dp_mon_peer_attach,
 	.mon_peer_detach = dp_mon_peer_detach,
-	.mon_peer_get_peerstats_ctx = dp_mon_peer_get_peerstats_ctx,
 	.mon_peer_reset_stats = dp_mon_peer_reset_stats,
 	.mon_peer_get_stats = dp_mon_peer_get_stats,
 	.mon_invalid_peer_update_pdev_stats =
@@ -1519,7 +1512,9 @@ struct dp_mon_ops monitor_ops_2_0 = {
 #ifdef WLAN_PKT_CAPTURE_RX_2_0
 	.mon_register_intr_ops = dp_mon_register_intr_ops_2_0,
 #endif
+#ifdef DISABLE_MON_CONFIG
 	.mon_register_feature_ops = dp_mon_register_feature_ops_2_0,
+#endif
 #ifdef WLAN_TX_PKT_CAPTURE_ENH_BE
 	.mon_tx_ppdu_stats_attach = dp_tx_ppdu_stats_attach_2_0,
 	.mon_tx_ppdu_stats_detach = dp_tx_ppdu_stats_detach_2_0,
@@ -1532,11 +1527,6 @@ struct dp_mon_ops monitor_ops_2_0 = {
 #endif
 	.mon_pdev_ext_init = dp_mon_pdev_ext_init_2_0,
 	.mon_pdev_ext_deinit = dp_mon_pdev_ext_deinit_2_0,
-	.mon_lite_mon_alloc = dp_lite_mon_alloc,
-	.mon_lite_mon_dealloc = dp_lite_mon_dealloc,
-	.mon_lite_mon_vdev_delete = dp_lite_mon_vdev_delete,
-	.mon_lite_mon_disable_rx = dp_lite_mon_disable_rx,
-	.mon_lite_mon_is_rx_adv_filter_enable = dp_lite_mon_is_rx_adv_filter_enable,
 #ifdef QCA_KMEM_CACHE_SUPPORT
 	.mon_rx_ppdu_info_cache_create = dp_rx_mon_ppdu_info_cache_create,
 	.mon_rx_ppdu_info_cache_destroy = dp_rx_mon_ppdu_info_cache_destroy,
@@ -1552,31 +1542,11 @@ struct cdp_mon_ops dp_ops_mon_2_0 = {
 	.txrx_reset_monitor_mode = dp_reset_monitor_mode,
 	/* Added support for HK advance filter */
 	.txrx_set_advance_monitor_filter = NULL,
-	.txrx_deliver_tx_mgmt = dp_deliver_tx_mgmt,
-	.config_full_mon_mode = NULL,
-	.soc_config_full_mon_mode = NULL,
-	.get_mon_pdev_rx_stats = dp_pdev_get_rx_mon_stats,
 	.txrx_enable_mon_reap_timer = NULL,
 #ifdef QCA_ENHANCED_STATS_SUPPORT
 	.txrx_enable_enhanced_stats = dp_enable_enhanced_stats,
 	.txrx_disable_enhanced_stats = dp_disable_enhanced_stats,
 #endif /* QCA_ENHANCED_STATS_SUPPORT */
-#if defined(ATH_SUPPORT_NAC_RSSI) || defined(ATH_SUPPORT_NAC)
-	.txrx_update_filter_neighbour_peers = dp_lite_mon_config_nac_peer,
-#endif
-#ifdef ATH_SUPPORT_NAC_RSSI
-	.txrx_vdev_config_for_nac_rssi = dp_lite_mon_config_nac_rssi_peer,
-	.txrx_vdev_get_neighbour_rssi = dp_lite_mon_get_nac_peer_rssi,
-#endif
-#ifdef QCA_SUPPORT_LITE_MONITOR
-	.txrx_set_lite_mon_config = dp_lite_mon_set_config,
-	.txrx_get_lite_mon_config = dp_lite_mon_get_config,
-	.txrx_set_lite_mon_peer_config = dp_lite_mon_set_peer_config,
-	.txrx_get_lite_mon_peer_config = dp_lite_mon_get_peer_config,
-	.txrx_is_lite_mon_enabled = dp_lite_mon_is_enabled,
-	.txrx_get_lite_mon_legacy_feature_enabled =
-				dp_lite_mon_get_legacy_feature_enabled,
-#endif
 	.txrx_set_mon_pdev_params_rssi_dbm_conv =
 				dp_mon_pdev_params_rssi_dbm_conv,
 #ifdef WLAN_CONFIG_TELEMETRY_AGENT
@@ -1588,7 +1558,6 @@ struct cdp_mon_ops dp_ops_mon_2_0 = {
 	.stop_local_pkt_capture = NULL,
 	.is_local_pkt_capture_running = NULL,
 #endif /* WLAN_FEATURE_LOCAL_PKT_CAPTURE */
-	.txrx_set_mu_sniffer = dp_pdev_set_mu_sniffer,
 };
 
 #if defined(WLAN_PKT_CAPTURE_TX_2_0) || \

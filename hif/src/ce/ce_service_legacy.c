@@ -71,7 +71,6 @@
  */
 
 /* NB: Modeled after ce_completed_send_next */
-/* Shift bits to convert IS_*_RING_*_WATERMARK_MASK to CE_WM_FLAG_*_* */
 #define CE_WM_SHFT 1
 
 #ifdef WLAN_FEATURE_FASTPATH
@@ -139,7 +138,7 @@ int ce_send_fast(struct CE_handle *copyeng, qdf_nbuf_t msdu,
 			     QDF_DP_TRACE_CE_FAST_PACKET_PTR_RECORD,
 			     QDF_TRACE_DEFAULT_PDEV_ID,
 			     qdf_nbuf_data_addr(msdu),
-			     sizeof(qdf_nbuf_data(msdu)), QDF_TX));
+			     qdf_nbuf_len(msdu), QDF_TX));
 
 	qdf_spin_lock_bh(&ce_state->ce_index_lock);
 
@@ -264,7 +263,7 @@ int ce_send_fast(struct CE_handle *copyeng, qdf_nbuf_t msdu,
 				     QDF_DP_TRACE_CE_FAST_PACKET_PTR_RECORD,
 				     QDF_TRACE_DEFAULT_PDEV_ID,
 				     qdf_nbuf_data_addr(msdu),
-				     sizeof(qdf_nbuf_data(msdu)), QDF_TX));
+				     qdf_nbuf_len(msdu), QDF_TX));
 	}
 
 	src_ring->write_index = write_index;
@@ -272,8 +271,8 @@ int ce_send_fast(struct CE_handle *copyeng, qdf_nbuf_t msdu,
 	if (ok_to_send) {
 		if (qdf_likely(ce_state->state == CE_RUNNING)) {
 			type = FAST_TX_WRITE_INDEX_UPDATE;
-			war_ce_src_ring_write_idx_set(scn, ctrl_addr,
-						      write_index);
+			CE_SRC_RING_WRITE_IDX_SET(scn, ctrl_addr,
+						  write_index);
 			Q_TARGET_ACCESS_END(scn);
 		} else {
 			ce_state->state = CE_PENDING;
@@ -605,8 +604,8 @@ ce_send_nolock_legacy(struct CE_handle *copyeng,
 			CE_state->state = CE_PENDING;
 		} else {
 			event_type = HIF_TX_DESC_POST;
-			war_ce_src_ring_write_idx_set(scn, ctrl_addr,
-						      write_index);
+			CE_SRC_RING_WRITE_IDX_SET(scn, ctrl_addr,
+						  write_index);
 		}
 
 		/* src_ring->write index hasn't been updated event though
@@ -686,7 +685,7 @@ ce_sendlist_send_legacy(struct CE_handle *copyeng,
 			QDF_DP_TRACE_CE_PACKET_PTR_RECORD,
 			QDF_TRACE_DEFAULT_PDEV_ID,
 			(uint8_t *)&(((qdf_nbuf_t)per_transfer_context)->data),
-			sizeof(((qdf_nbuf_t)per_transfer_context)->data),
+			qdf_nbuf_len((qdf_nbuf_t)per_transfer_context),
 			QDF_TX));
 	} else {
 		/*
@@ -854,6 +853,8 @@ ce_completed_recv_next_nolock_legacy(struct CE_state *CE_state,
 	*transfer_idp = dest_desc_info.meta_data;
 	*flagsp = (dest_desc_info.byte_swap) ? CE_RECV_FLAG_SWAPPED : 0;
 
+	qdf_mem_zero(dest_desc, sizeof(struct CE_dest_desc));
+
 	if (per_CE_contextp)
 		*per_CE_contextp = CE_state->recv_context;
 
@@ -950,6 +951,7 @@ ce_completed_send_next_nolock_legacy(struct CE_state *CE_state,
 	unsigned int sw_index = src_ring->sw_index;
 	unsigned int read_index;
 	struct hif_softc *scn = CE_state->scn;
+	void *ctx = NULL;
 
 	if (src_ring->hw_index == sw_index) {
 		/*
@@ -995,6 +997,12 @@ ce_completed_send_next_nolock_legacy(struct CE_state *CE_state,
 		*bufferp = HIF_CE_DESC_ADDR_TO_DMA(shadow_src_desc);
 		*nbytesp = shadow_src_desc->nbytes;
 		*transfer_idp = shadow_src_desc->meta_data;
+
+		if (CE_state->id == CE_ID_3) {
+			ctx = src_ring->per_transfer_context[sw_index];
+			hif_ce_tx_desc_data_record(scn, *bufferp,
+						   (qdf_nbuf_t)ctx);
+		}
 #ifdef QCA_WIFI_3_0
 		*toeplitz_hash_result = src_desc->toeplitz_hash_result;
 #else
@@ -1116,10 +1124,7 @@ ce_per_engine_handler_adjust_legacy(struct CE_state *CE_state,
 	else
 		CE_COPY_COMPLETE_INTR_DISABLE(scn, ctrl_addr);
 
-	if (CE_state->watermark_cb)
-		CE_WATERMARK_INTR_ENABLE(scn, ctrl_addr);
-	else
-		CE_WATERMARK_INTR_DISABLE(scn, ctrl_addr);
+	CE_WATERMARK_INTR_DISABLE(scn, ctrl_addr);
 	Q_TARGET_ACCESS_END(scn);
 }
 
@@ -1151,7 +1156,7 @@ int ce_enqueue_desc(struct CE_handle *copyeng, qdf_nbuf_t msdu,
 			     QDF_DP_TRACE_CE_FAST_PACKET_PTR_RECORD,
 			     QDF_TRACE_DEFAULT_PDEV_ID,
 			     qdf_nbuf_data_addr(msdu),
-			     sizeof(qdf_nbuf_data(msdu)), QDF_TX));
+			     qdf_nbuf_len(msdu), QDF_TX));
 
 	DATA_CE_UPDATE_SWINDEX(src_ring->sw_index, scn, ctrl_addr);
 
@@ -1262,7 +1267,7 @@ int ce_enqueue_desc(struct CE_handle *copyeng, qdf_nbuf_t msdu,
 				     QDF_DP_TRACE_CE_FAST_PACKET_PTR_RECORD,
 				     QDF_TRACE_DEFAULT_PDEV_ID,
 				     qdf_nbuf_data_addr(msdu),
-				     sizeof(qdf_nbuf_data(msdu)), QDF_TX));
+				     qdf_nbuf_len(msdu), QDF_TX));
 	}
 
 	src_ring->write_index = write_index;

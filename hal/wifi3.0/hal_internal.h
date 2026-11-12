@@ -1449,6 +1449,8 @@ struct hal_hw_txrx_ops {
 	uint8_t (*hal_rx_err_status_get)(hal_ring_desc_t rx_desc);
 	uint8_t (*hal_rx_reo_buf_type_get)(hal_ring_desc_t rx_desc);
 	bool (*hal_rx_mpdu_info_ampdu_flag_get)(uint8_t *buf);
+	uint8_t *(*hal_rx_msdu_stats_tlv_resolve)(uint8_t *first_msdu_tlv,
+						  uint8_t *last_msdu_tlv);
 	uint32_t (*hal_rx_tlv_mpdu_len_err_get)(void *hw_desc_addr);
 	uint32_t (*hal_rx_tlv_mpdu_fcs_err_get)(void *hw_desc_addr);
 	void (*hal_rx_tlv_get_pkt_capture_flags)(uint8_t *rx_tlv_hdr,
@@ -1860,6 +1862,7 @@ struct hal_srng *hal_ring_handle_to_hal_srng(hal_ring_handle_t hal_ring)
  * @HAL_DOT11BE: 802.11be PPDU type
  * @HAL_DOT11AZ: 802.11az (ranging) PPDU type
  * @HAL_DOT11N_GF: 802.11n Green Field PPDU type
+ * @HAL_DOT11BN: 802.11bn PPDU type
  * @HAL_DOT11_MAX: Maximum enumeration
  *
  * Enum indicating the packet type reported by HW in rx_pkt_tlvs (RX data)
@@ -1875,6 +1878,7 @@ enum hal_pkt_type {
 	HAL_DOT11BE = 6,
 	HAL_DOT11AZ = 7,
 	HAL_DOT11N_GF = 8,
+	HAL_DOT11BN = 9,
 	HAL_DOT11_MAX,
 };
 

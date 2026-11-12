@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -572,13 +572,25 @@ ucfg_scan_cancel_sync(struct scan_cancel_request *req)
 	bool cancel_vdev = false, cancel_pdev = false;
 	struct wlan_objmgr_vdev *vdev;
 	struct wlan_objmgr_pdev *pdev;
-	uint32_t max_wait_iterations = SCM_CANCEL_SCAN_WAIT_ITERATION;
+	uint32_t poll_interval_ms;
+	uint32_t max_wait_iterations;
 
 	if (!req || !req->vdev) {
 		scm_err("req or vdev within req is NULL");
 		if (req)
 			qdf_mem_free(req);
 		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	poll_interval_ms = req->wait_poll_interval_ms ?
+			   req->wait_poll_interval_ms :
+			   SCM_CANCEL_SCAN_WAIT_TIME;
+	if (req->max_wait_time_ms) {
+		max_wait_iterations = req->max_wait_time_ms / poll_interval_ms;
+		if (!max_wait_iterations)
+			max_wait_iterations = 1;
+	} else {
+		max_wait_iterations = SCM_CANCEL_SCAN_WAIT_ITERATION;
 	}
 
 	if (req->cancel_req.req_type == WLAN_SCAN_CANCEL_PDEV_ALL)
@@ -597,14 +609,14 @@ ucfg_scan_cancel_sync(struct scan_cancel_request *req)
 		while ((wlan_get_pdev_status(pdev) !=
 		     SCAN_NOT_IN_PROGRESS) && max_wait_iterations) {
 			scm_debug("wait for all pdev scan to get complete");
-			qdf_sleep(SCM_CANCEL_SCAN_WAIT_TIME);
+			qdf_sleep(poll_interval_ms);
 			max_wait_iterations--;
 		}
 	} else if (cancel_vdev) {
 		while ((wlan_get_vdev_status(vdev) !=
 		     SCAN_NOT_IN_PROGRESS) && max_wait_iterations) {
 			scm_debug("wait for all vdev scan to get complete");
-			qdf_sleep(SCM_CANCEL_SCAN_WAIT_TIME);
+			qdf_sleep(poll_interval_ms);
 			max_wait_iterations--;
 		}
 	}
@@ -830,6 +842,8 @@ wlan_scan_global_init(struct wlan_objmgr_psoc *psoc,
 	scan_obj->aux_mac_support = false;
 	scan_obj->scan_def.scan_cache_report_max_time_in_sec =
 		cfg_get(psoc, CFG_SCAN_CACHE_REPORT_MAX_TIME_IN_SEC);
+	scan_obj->scan_def.p2p_scan_dwell_time_en_on_single_chan =
+		cfg_get(psoc, CFG_P2P_SCAN_EN_DWELL_TIME);
 
 	/* init scan id seed */
 	qdf_atomic_init(&scan_obj->scan_ids);

@@ -189,6 +189,7 @@ static QDF_STATUS send_cfr_rcc_cmd_tlv(wmi_unified_t wmi_handle,
 {
 	wmi_cfr_capture_filter_cmd_fixed_param *cmd;
 	wmi_cfr_filter_group_config *param;
+	wmi_cfr_capture_fix_agc_gain_config *agc_gain;
 	uint8_t *buf_ptr, grp_id;
 	wmi_buf_t buf;
 	uint32_t len;
@@ -197,6 +198,8 @@ static QDF_STATUS send_cfr_rcc_cmd_tlv(wmi_unified_t wmi_handle,
 
 	len = sizeof(*cmd) + WMI_TLV_HDR_SIZE;
 	len += rcc->num_grp_tlvs * sizeof(wmi_cfr_filter_group_config);
+	len += WMI_TLV_HDR_SIZE;
+	len += sizeof(wmi_cfr_capture_fix_agc_gain_config);
 	buf = wmi_buf_alloc(wmi_handle, len);
 
 	if (!buf) {
@@ -257,9 +260,9 @@ static QDF_STATUS send_cfr_rcc_cmd_tlv(wmi_unified_t wmi_handle,
 
 	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
 		       rcc->num_grp_tlvs * sizeof(wmi_cfr_filter_group_config));
+	buf_ptr += WMI_TLV_HDR_SIZE;
 
 	if (rcc->num_grp_tlvs) {
-		buf_ptr += WMI_TLV_HDR_SIZE;
 		param = (wmi_cfr_filter_group_config *)buf_ptr;
 
 		for (grp_id = 0; grp_id < MAX_TA_RA_ENTRIES; grp_id++) {
@@ -271,6 +274,19 @@ static QDF_STATUS send_cfr_rcc_cmd_tlv(wmi_unified_t wmi_handle,
 			}
 		}
 	}
+
+	buf_ptr += rcc->num_grp_tlvs * sizeof(wmi_cfr_filter_group_config);
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
+		       sizeof(wmi_cfr_capture_fix_agc_gain_config));
+	buf_ptr += WMI_TLV_HDR_SIZE;
+
+	agc_gain = (wmi_cfr_capture_fix_agc_gain_config *)buf_ptr;
+	WMITLV_SET_HDR(&agc_gain->tlv_header,
+		       WMITLV_TAG_STRUC_wmi_cfr_capture_fix_agc_gain_config,
+		       WMITLV_GET_STRUCT_TLVLEN
+		       (wmi_cfr_capture_fix_agc_gain_config));
+	agc_gain->cfr_fix_agc_gain_enable = rcc->agc_gain_fixed;
+
 	status = wmi_unified_cmd_send(wmi_handle, buf, len,
 				      WMI_CFR_CAPTURE_FILTER_CMDID);
 	if (status)
@@ -378,15 +394,28 @@ extract_cfr_enh_phase_fixed_param_tlv
 static QDF_STATUS
 populate_enhanced_aoa_data(uint32_t *dst_array, uint32_t *src_array,
 			   wmi_enhanced_aoa_gain_phase_data_hdr *data_hdr,
-			   uint32_t offset, uint32_t dst_size)
+			   uint32_t offset, uint32_t dst_size,
+			   uint32_t src_buf_entries)
 {
-	uint32_t src_size = WMI_AOA_NUM_ENTIRES_GET(data_hdr->data_info) *
-				sizeof(uint32_t);
+	uint32_t num_entries = WMI_AOA_NUM_ENTIRES_GET(data_hdr->data_info);
+	uint32_t src_size;
 
-	if (src_size > dst_size) {
+	/* offset and num_entries are element counts; src_buf_entries is also
+	 * an element count (num_aoa_data_buf from the TLV array header).
+	 */
+	if (offset > src_buf_entries ||
+	    num_entries > src_buf_entries - offset) {
+		wmi_err("src OOB: offset %u num_entries %u src_buf_entries %u",
+			offset, num_entries, src_buf_entries);
+		return QDF_STATUS_E_RANGE;
+	}
+
+	if (num_entries > dst_size / sizeof(uint32_t)) {
 		wmi_err("the amount of data can not fit in the host array");
 		return QDF_STATUS_E_RANGE;
 	}
+
+	src_size = num_entries * sizeof(uint32_t);
 
 	qdf_mem_copy(dst_array, src_array + offset, src_size);
 
@@ -437,7 +466,8 @@ extract_cfr_enh_phase_data_tlv(wmi_unified_t wmi_handle,
 
 		status = populate_enhanced_aoa_data
 				(dst_array, ev_buf->aoa_data_buf,
-				 data_hdr, offset, param->array_size);
+				 data_hdr, offset, param->array_size,
+				 ev_buf->num_aoa_data_buf);
 		if (status) {
 			wmi_err("error in populating aoa data");
 			return status;

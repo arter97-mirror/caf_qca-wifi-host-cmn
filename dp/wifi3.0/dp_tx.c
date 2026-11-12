@@ -1255,6 +1255,32 @@ static void dp_tx_pp_orig_nbuf_free(struct dp_tx_desc_s *tx_desc)
 }
 
 #define TX_BUF_ALIGN 256
+
+#if defined(IPA_OFFLOAD) && !defined(DP_RX_BUFFER_OPTIMIZATION)
+/**
+ * dp_tx_get_pp_align() - Return TX page pool buffer alignment
+ * @is_intrabss: true if the packet is an intrabss forwarded packet
+ *
+ * RX page pool buffers (4K PAGE_SIZE) are always placed at a page
+ * boundary, so their DMA addresses are inherently 256-byte aligned.
+ * For intrabss forwarded packets skip the TX_BUF_ALIGN padding to avoid
+ * wasting headroom. For all other packets return TX_BUF_ALIGN (256).
+ *
+ * Return: 0 for intrabss packets, TX_BUF_ALIGN otherwise
+ */
+static inline int dp_tx_get_pp_align(bool is_intrabss)
+{
+	if (is_intrabss)
+		return 0;
+	return TX_BUF_ALIGN;
+}
+#else
+static inline int dp_tx_get_pp_align(bool is_intrabss)
+{
+	return TX_BUF_ALIGN;
+}
+#endif
+
 /**
  * dp_tx_page_pool_alloc_from_pool() - Allocate nbuf from specific pool
  * @pp_params: Pool parameters
@@ -1262,18 +1288,21 @@ static void dp_tx_pp_orig_nbuf_free(struct dp_tx_desc_s *tx_desc)
  * @size: Size of buffer to allocate
  * @offset: Pointer to store offset (output parameter)
  * @page: pointer to store page start address (output parameter)
+ * @is_intrabss: true if packet is an intrabss forwarded packet
  *
  * Helper function to allocate nbuf from a specific page pool.
- * Extracted to eliminate goto and improve code clarity.
+ * Alignment is determined internally via dp_tx_get_pp_align().
  *
  * Return: Allocated nbuf on success, NULL on failure
  */
 static inline qdf_nbuf_t
 dp_tx_page_pool_alloc_from_pool(struct dp_tx_pp_params *pp_params,
 				qdf_device_t osdev, size_t size,
-				uint32_t *offset, qdf_page_t *page)
+				uint32_t *offset, qdf_page_t *page,
+				bool is_intrabss)
 {
-	return qdf_nbuf_page_pool_alloc(osdev, size, 0, TX_BUF_ALIGN,
+	return qdf_nbuf_page_pool_alloc(osdev, size, 0,
+					dp_tx_get_pp_align(is_intrabss),
 					pp_params->pp, offset, page);
 }
 
@@ -1349,6 +1378,7 @@ dp_tx_page_pool_update_cache(struct dp_tx_page_pool *tx_pp,
  * @size: Size of buffer to allocate
  * @offset: Pointer to store offset (output parameter)
  * @page: pointer to store the start address of the page (output parameter)
+ * @is_intrabss: is the source nbuf from intrabss
  *
  * Helper function to attach an idle pool from idle lists to active list.
  * Tries higher-order pools first, then falls back to lower-order pools.
@@ -1358,7 +1388,8 @@ dp_tx_page_pool_update_cache(struct dp_tx_page_pool *tx_pp,
  */
 static inline qdf_nbuf_t
 dp_tx_page_pool_attach_idle(struct dp_tx_page_pool *tx_pp, qdf_device_t osdev,
-			    size_t size, uint32_t *offset, qdf_page_t *page)
+			    size_t size, uint32_t *offset, qdf_page_t *page,
+			    bool is_intrabss)
 {
 	struct dp_tx_pp_params *idle_pp = NULL;
 	struct dp_tx_pp_params *new_active_pp, *next;
@@ -1373,7 +1404,8 @@ dp_tx_page_pool_attach_idle(struct dp_tx_page_pool *tx_pp, qdf_device_t osdev,
 			continue;
 
 		nbuf = dp_tx_page_pool_alloc_from_pool(idle_pp, osdev, size,
-						       offset, page);
+						       offset, page,
+						       is_intrabss);
 		if (qdf_likely(nbuf)) {
 			qdf_list_remove_node(&tx_pp->inactive_list,
 					     &idle_pp->node);
@@ -1386,7 +1418,8 @@ dp_tx_page_pool_attach_idle(struct dp_tx_page_pool *tx_pp, qdf_device_t osdev,
 	if (qdf_likely(tx_pp->idle_pool_ho_cnt > 0)) {
 		idle_pp = &tx_pp->idle_pool_ho[tx_pp->idle_pool_ho_cnt - 1];
 		nbuf = dp_tx_page_pool_alloc_from_pool(idle_pp, osdev, size,
-						       offset, page);
+						       offset, page,
+						       is_intrabss);
 		if (qdf_likely(nbuf)) {
 			tx_pp->idle_pool_ho_cnt--;
 			goto attach_pool;
@@ -1397,7 +1430,8 @@ dp_tx_page_pool_attach_idle(struct dp_tx_page_pool *tx_pp, qdf_device_t osdev,
 	if (qdf_likely(tx_pp->idle_pool_lo_cnt > 0)) {
 		idle_pp = &tx_pp->idle_pool_lo[tx_pp->idle_pool_lo_cnt - 1];
 		nbuf = dp_tx_page_pool_alloc_from_pool(idle_pp, osdev, size,
-						       offset, page);
+						       offset, page,
+						       is_intrabss);
 		if (qdf_likely(nbuf)) {
 			tx_pp->idle_pool_lo_cnt--;
 			goto attach_pool;
@@ -1428,6 +1462,7 @@ attach_pool:
  * @size: Size of buffer to allocate
  * @offset: Pointer to store offset (output parameter)
  * @page: pointer to store the page start address (output parameter)
+ * @is_intrabss: true if packet is an intrabss forwarded packet
  *
  * Helper function to attempt growing the last pool in the active list.
  * Allocates the requested buffer directly instead of just a page.
@@ -1438,7 +1473,8 @@ static inline qdf_nbuf_t
 dp_tx_page_pool_try_grow_last(struct dp_tx_page_pool *tx_pp,
 			      struct dp_tx_pp_params *pp_params,
 			      qdf_device_t osdev, size_t size,
-			      uint32_t *offset, qdf_page_t *page)
+			      uint32_t *offset, qdf_page_t *page,
+			      bool is_intrabss)
 {
 	qdf_nbuf_t nbuf;
 
@@ -1456,7 +1492,7 @@ dp_tx_page_pool_try_grow_last(struct dp_tx_page_pool *tx_pp,
 
 	/* Try to allocate the requested buffer */
 	nbuf = dp_tx_page_pool_alloc_from_pool(pp_params, osdev, size,
-					       offset, page);
+					       offset, page, is_intrabss);
 	if (qdf_likely(nbuf)) {
 		tx_pp->grow_successes++;
 		return nbuf;
@@ -1542,6 +1578,7 @@ dp_tx_trace_attach_idle(struct dp_tx_page_pool *tx_pp,
  * @size: Size of buffer to allocate
  * @offset: Pointer to store offset (output parameter)
  * @page: pointer to store page start address (output parameter)
+ * @is_intrabss: true if packet is an intrabss forwarded packet
  *
  * Helper function to select and allocated from page pool
  *
@@ -1549,7 +1586,8 @@ dp_tx_trace_attach_idle(struct dp_tx_page_pool *tx_pp,
  */
 static inline qdf_nbuf_t
 dp_tx_page_pool_alloc_nbuf(struct dp_tx_page_pool *tx_pp, struct dp_soc *soc,
-			   size_t size, uint32_t *offset, qdf_page_t *page)
+			   size_t size, uint32_t *offset, qdf_page_t *page,
+			   bool is_intrabss)
 {
 	struct dp_tx_pp_params *pp_params;
 	qdf_device_t osdev = soc->osdev;
@@ -1567,8 +1605,9 @@ dp_tx_page_pool_alloc_nbuf(struct dp_tx_page_pool *tx_pp, struct dp_soc *soc,
 	/* FAST PATH: cache check (most common case ~90%) */
 	pp_params = tx_pp->last_used_pool;
 	if (qdf_likely(pp_params && !qdf_page_pool_empty(pp_params->pp))) {
-		nbuf = dp_tx_page_pool_alloc_from_pool(pp_params, osdev, size,
-						       offset, page);
+		nbuf = dp_tx_page_pool_alloc_from_pool(pp_params, osdev,
+						       size, offset,
+						       page, is_intrabss);
 		if (qdf_likely(nbuf)) {
 			qdf_nbuf_set_tx_page_pool_id(nbuf, pp_params->pool_id);
 			dp_tx_trace_alloc(pp_params, *offset, true,
@@ -1589,7 +1628,9 @@ dp_tx_page_pool_alloc_nbuf(struct dp_tx_page_pool *tx_pp, struct dp_soc *soc,
 
 		if (qdf_likely(!qdf_page_pool_empty(pp_params->pp))) {
 			nbuf = dp_tx_page_pool_alloc_from_pool(pp_params, osdev,
-							       size, offset, page);
+							       size, offset,
+							       page,
+							       is_intrabss);
 			if (qdf_likely(nbuf)) {
 				qdf_nbuf_set_tx_page_pool_id(nbuf, pp_params->pool_id);
 				dp_tx_trace_alloc(pp_params, *offset, false,
@@ -1604,8 +1645,9 @@ dp_tx_page_pool_alloc_nbuf(struct dp_tx_page_pool *tx_pp, struct dp_soc *soc,
 	/* All active pools empty. Try to grow last pool. */
 	if (qdf_likely(tx_pp->active_pool_count)) {
 		pp_params = &tx_pp->active_pool[tx_pp->active_pool_count - 1];
-		nbuf = dp_tx_page_pool_try_grow_last(tx_pp, pp_params, osdev,
-						     size, offset, page);
+		nbuf = dp_tx_page_pool_try_grow_last(tx_pp, pp_params,
+						     osdev, size, offset,
+						     page, is_intrabss);
 		if (qdf_likely(nbuf)) {
 			qdf_nbuf_set_tx_page_pool_id(nbuf, pp_params->pool_id);
 			dp_tx_trace_grow(pp_params, start_time, trace_enabled);
@@ -1616,7 +1658,8 @@ dp_tx_page_pool_alloc_nbuf(struct dp_tx_page_pool *tx_pp, struct dp_soc *soc,
 	}
 
 	/* Last resort: Attach idle pool */
-	nbuf = dp_tx_page_pool_attach_idle(tx_pp, osdev, size, offset, page);
+	nbuf = dp_tx_page_pool_attach_idle(tx_pp, osdev, size, offset,
+					   page, is_intrabss);
 
 	dp_tx_trace_attach_idle(tx_pp, start_time, trace_enabled);
 
@@ -1628,6 +1671,7 @@ dp_tx_page_pool_alloc_nbuf(struct dp_tx_page_pool *tx_pp, struct dp_soc *soc,
  * @tx_pp: TX page pool handle
  * @soc: SOC handle
  * @size: Size of buffer to allocate
+ * @is_intrabss: true if packet is an intrabss forwarded packet
  *
  * Allocates nbuf from page pool and sets nbuff CB paddr.
  *
@@ -1636,7 +1680,8 @@ dp_tx_page_pool_alloc_nbuf(struct dp_tx_page_pool *tx_pp, struct dp_soc *soc,
  */
 static inline qdf_nbuf_t
 dp_tx_page_pool_nbuf_alloc_map(struct dp_tx_page_pool *tx_pp,
-			       struct dp_soc *soc, size_t size)
+			       struct dp_soc *soc, size_t size,
+			       bool is_intrabss)
 {
 	qdf_nbuf_t nbuf;
 	qdf_page_t page = NULL;
@@ -1645,7 +1690,8 @@ dp_tx_page_pool_nbuf_alloc_map(struct dp_tx_page_pool *tx_pp,
 	if (qdf_unlikely(!tx_pp))
 		return NULL;
 
-	nbuf = dp_tx_page_pool_alloc_nbuf(tx_pp, soc, size, &offset, &page);
+	nbuf = dp_tx_page_pool_alloc_nbuf(tx_pp, soc, size, &offset,
+					  &page, is_intrabss);
 	if (!nbuf)
 		return NULL;
 
@@ -1661,6 +1707,7 @@ dp_tx_page_pool_nbuf_alloc_map(struct dp_tx_page_pool *tx_pp,
  * @nbuf: skb
  * @tx_desc: SW TX descriptor
  * @new_nbuf: Newly allocated buffer
+ * @msdu_info: msdu information
  *
  * This function allocates an nbuf from page pool memory, copies the
  * network layer generated TX packet into the page pool nbuf.
@@ -1668,7 +1715,8 @@ dp_tx_page_pool_nbuf_alloc_map(struct dp_tx_page_pool *tx_pp,
 static QDF_STATUS
 dp_tx_page_pool_handle_nbuf_single(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 				   struct dp_tx_desc_s *tx_desc,
-				   qdf_nbuf_t *new_nbuf)
+				   qdf_nbuf_t *new_nbuf,
+				   struct dp_tx_msdu_info_s *msdu_info)
 {
 	struct dp_soc *soc = vdev->pdev->soc;
 	struct dp_tx_page_pool *tx_pp = soc->tx_pp[vdev->vdev_id];
@@ -1720,6 +1768,10 @@ dp_tx_page_pool_handle_nbuf_single(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 		 * SW TSO segments.
 		 */
 		*new_nbuf = nbuf;
+
+		if (msdu_info->orig_nbuf)
+			tx_desc->orig_nbuf = msdu_info->orig_nbuf;
+
 		return QDF_STATUS_SUCCESS;
 	}
 
@@ -1730,7 +1782,8 @@ dp_tx_page_pool_handle_nbuf_single(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 		return QDF_STATUS_E_INVAL;
 	}
 
-	pp_nbuf = dp_tx_page_pool_alloc_nbuf(tx_pp, soc, size, &offset, &page);
+	pp_nbuf = dp_tx_page_pool_alloc_nbuf(tx_pp, soc, size, &offset, &page,
+					     msdu_info->is_intrabss);
 	if (qdf_likely(pp_nbuf)) {
 		tx_pp->alloc_success++;
 		dp_tx_page_pool_inc_usage(tx_pp);
@@ -1783,11 +1836,21 @@ dp_tx_release_pp_nbuf(struct dp_tx_desc_s *tx_desc, qdf_nbuf_t nbuf)
 		return nbuf;
 
 	pp_buf = qdf_is_pp_nbuf(nbuf);
-	qdf_nbuf_free(nbuf);
-
 	if (pp_buf && tx_desc->pdev)
 		dp_tx_page_pool_dec_usage(tx_desc->pdev->soc, tx_desc->vdev_id);
 
+	/* If the nbuf originates from the software TSO path, return nbuf itself
+	 * instead of orig_nbuf, since the caller is responsible for freeing the
+	 * nbuf returned here. Returning orig_nbuf could lead to the orig_nbuf
+	 * being freed twice: once by dp_tx_sw_tso_handler and again by
+	 * dp_start_xmit.
+	 */
+	if (qdf_nbuf_get_dev_scratch(nbuf) == QDF_NBUF_SW_TSO_DEV_SCRATCH_VAL) {
+		tx_desc->orig_nbuf = NULL;
+		return nbuf;
+	}
+
+	qdf_nbuf_free(nbuf);
 	orig_nbuf = tx_desc->orig_nbuf;
 	tx_desc->nbuf = orig_nbuf;
 	tx_desc->orig_nbuf = NULL;
@@ -1807,7 +1870,8 @@ static inline void dp_tx_pp_orig_nbuf_free(struct dp_tx_desc_s *tx_desc)
 static inline QDF_STATUS
 dp_tx_page_pool_handle_nbuf_single(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 				   struct dp_tx_desc_s *tx_desc,
-				   qdf_nbuf_t *new_nbuf)
+				   qdf_nbuf_t *new_nbuf,
+				   struct dp_tx_msdu_info_s *msdu_info)
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }
@@ -2675,23 +2739,27 @@ static void dp_tx_trace_pkt(struct dp_soc *soc,
 			    qdf_nbuf_t skb, uint16_t msdu_id,
 			    uint8_t vdev_id, enum QDF_OPMODE op_mode)
 {
+	uint8_t tx_info = QDF_TRACE_DEFAULT_TX_INFO;
 	if (dp_is_tput_high(soc))
 		return;
+
+	if (QDF_NBUF_CB_PEER_SEARCH_IDX_VALID(skb))
+		tx_info = QDF_NBUF_CB_PEER_SEARCH_IDX_VALUE(skb);
 
 	QDF_NBUF_CB_TX_PACKET_TRACK(skb) = QDF_NBUF_TX_PKT_DATA_TRACK;
 	QDF_NBUF_CB_TX_DP_TRACE(skb) = 1;
 	DPTRACE(qdf_dp_trace_ptr(skb,
 				 QDF_DP_TRACE_LI_DP_TX_PACKET_PTR_RECORD,
-				 QDF_TRACE_DEFAULT_PDEV_ID,
+				 tx_info,
 				 qdf_nbuf_data_addr(skb),
-				 sizeof(qdf_nbuf_data(skb)),
+				 sizeof(uint8_t *),
 				 msdu_id, vdev_id, 0,
 				 op_mode));
 
-	qdf_dp_trace_log_pkt(vdev_id, skb, QDF_TX, QDF_TRACE_DEFAULT_PDEV_ID,
-			     op_mode);
+	qdf_dp_trace_log_pkt(vdev_id, skb, QDF_TX, tx_info,
+			     op_mode, 0);
 
-	DPTRACE(qdf_dp_trace_data_pkt(skb, QDF_TRACE_DEFAULT_PDEV_ID,
+	DPTRACE(qdf_dp_trace_data_pkt(skb, tx_info,
 				      QDF_DP_TRACE_LI_DP_TX_PACKET_RECORD,
 				      msdu_id, QDF_TX));
 }
@@ -2924,6 +2992,93 @@ dp_tx_send_msdu_multiple_wrapper(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 		dp_tx_send_traffic_end_indication_pkt(vdev, end_nbuf,
 						      msdu_info, peer_id);
 	return nbuf;
+}
+
+static inline qdf_nbuf_t
+dp_create_traffic_end_indication_pkt(struct dp_vdev *vdev,
+				     struct qdf_mac_addr *mac_addr)
+{
+	/* Packet length should be enough to copy upto L3 header */
+	uint8_t end_nbuf_len = 64;
+	uint8_t htt_desc_size_aligned;
+	uint8_t htt_desc_size;
+	qdf_nbuf_t end_nbuf;
+	uint16_t alloc_len = 0;
+	qdf_ether_header_t eth_header;
+
+	/* Filling a dummy ethernet header */
+	qdf_mem_zero(&eth_header, sizeof(eth_header));
+	qdf_mem_copy(&eth_header.ether_shost[0], vdev->mac_addr.raw,
+		     QDF_MAC_ADDR_SIZE);
+	qdf_mem_copy(&eth_header.ether_dhost[0], mac_addr->bytes,
+		     QDF_MAC_ADDR_SIZE);
+	eth_header.ether_type = 0x0800;
+
+	htt_desc_size = sizeof(struct htt_tx_msdu_desc_ext2_t);
+	htt_desc_size_aligned = (htt_desc_size + 7) & ~0x7;
+	alloc_len += htt_desc_size_aligned + end_nbuf_len + NET_SKB_PAD;
+
+	qdf_spin_lock(&vdev->end_ind_pkt_lock);
+	end_nbuf = qdf_nbuf_queue_remove(&vdev->end_ind_pkt_q);
+	qdf_spin_unlock(&vdev->end_ind_pkt_lock);
+	if (!end_nbuf) {
+		end_nbuf = qdf_nbuf_alloc(NULL, alloc_len,
+					  htt_desc_size_aligned, 8, false);
+		if (!end_nbuf) {
+			dp_err("Packet allocation failed");
+			goto out;
+		}
+	} else {
+		qdf_nbuf_reset(end_nbuf, htt_desc_size_aligned, 8);
+	}
+	qdf_mem_copy(qdf_nbuf_data(end_nbuf), &eth_header, sizeof(eth_header));
+	qdf_nbuf_set_pktlen(end_nbuf, end_nbuf_len);
+
+	return end_nbuf;
+out:
+	return NULL;
+}
+
+QDF_STATUS dp_trigger_traffic_end_indication(struct cdp_soc_t *soc,
+					     uint8_t vdev_id,
+					     struct qdf_mac_addr *mac_addr)
+{
+	struct dp_vdev *dp_vdev = NULL;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct dp_soc *dp_soc = cdp_soc_t_to_dp_soc(soc);
+	qdf_nbuf_t nbuf;
+	struct dp_tx_msdu_info_s msdu_info = {0};
+
+	if (qdf_unlikely(!mac_addr)) {
+		status = QDF_STATUS_E_INVAL;
+		goto end;
+	}
+
+	if (qdf_unlikely(vdev_id >= MAX_VDEV_CNT)) {
+		status = QDF_STATUS_E_INVAL;
+		goto end;
+	}
+
+	dp_vdev = dp_soc->vdev_id_map[vdev_id];
+	if (qdf_unlikely(!dp_vdev)) {
+		status = QDF_STATUS_E_INVAL;
+		goto end;
+	}
+
+	msdu_info.tid = HTT_TX_EXT_TID_INVALID;
+	msdu_info.xmit_type = 0;
+	msdu_info.tx_queue.ring_id = DP_TX_GET_RING_ID(dp_vdev);
+	msdu_info.tx_queue.desc_pool_id = DP_TX_GET_DESC_POOL_ID(dp_vdev);
+
+	nbuf = dp_create_traffic_end_indication_pkt(dp_vdev, mac_addr);
+	if (qdf_unlikely(!nbuf)) {
+		status = QDF_STATUS_E_NOMEM;
+		goto end;
+	}
+	dp_tx_send_traffic_end_indication_pkt(dp_vdev, nbuf, &msdu_info,
+					      HTT_INVALID_PEER);
+end:
+	return status;
 }
 
 #else
@@ -3608,7 +3763,7 @@ void dp_tx_update_stats(struct dp_soc *soc,
 			struct dp_tx_desc_s *tx_desc,
 			uint8_t ring_id)
 {
-	uint32_t stats_len = dp_tx_get_pkt_len(tx_desc);
+	uint32_t stats_len __maybe_unused = dp_tx_get_pkt_len(tx_desc);
 
 	DP_STATS_INC_PKT(soc, tx.egress[ring_id], 1, stats_len);
 }
@@ -3783,6 +3938,15 @@ QDF_STATUS dp_try_hp_update(struct dp_haps *haps_ctx, bool is_direct_reg_write)
 			if (delta > HP_UPDATE_TIME_LIMIT)
 				dp_err("HAPS: hp update time(%zu) is high for vdev(%u)",
 				       delta, haps_ctx->vdev_id);
+
+			if (qdf_trace_dp_del_reg_write_enabled())
+				qdf_trace_dp_del_reg_write(ring_id,
+							   hp,
+							   hp,
+							   0,
+							   0,
+							   delta);
+
 		} else {
 			dp_tx_ring_access_end_wrapper(soc, hal_ring_hdl, 0);
 		}
@@ -3828,16 +3992,13 @@ void dp_tx_msdu_info_set_dport(struct dp_tx_msdu_info_s *msdu_info,
 static void dp_tx_get_tid(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 			  struct dp_tx_msdu_info_s *msdu_info)
 {
-	uint8_t tos = 0, dscp_tid_override = 0;
 	uint8_t *hdr_ptr, *L3datap;
 	uint8_t is_mcast = 0;
 	qdf_ether_header_t *eh = NULL;
 	qdf_ethervlan_header_t *evh = NULL;
 	uint16_t ether_type;
 	struct llc_snap_hdr_t *llc_hdr;
-	struct dp_pdev *pdev = (struct dp_pdev *)vdev->pdev;
 
-	DP_TX_TID_OVERRIDE(msdu_info, nbuf);
 	if (qdf_likely(vdev->tx_encap_type != htt_cmn_pkt_type_raw)) {
 		eh = (qdf_ether_header_t *)nbuf->data;
 		hdr_ptr = (uint8_t *)(eh->ether_dhost);
@@ -3891,22 +4052,7 @@ static void dp_tx_get_tid(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	 * Find priority from IP TOS DSCP field
 	 */
 	if (qdf_nbuf_is_ipv4_pkt(nbuf)) {
-		qdf_net_iphdr_t *ip = (qdf_net_iphdr_t *) L3datap;
-		if (qdf_nbuf_is_ipv4_dhcp_pkt(nbuf)) {
-			/* Only for unicast frames */
-			if (!is_mcast) {
-				/* send it on VO queue */
-				msdu_info->tid = DP_VO_TID;
-			}
-		} else {
-			/*
-			 * IP frame: exclude ECN bits 0-1 and map DSCP bits 2-7
-			 * from TOS byte.
-			 */
-			tos = ip->ip_tos;
-			dscp_tid_override = 1;
-
-		}
+		qdf_net_iphdr_t *ip __maybe_unused = (qdf_net_iphdr_t *)L3datap;
 		DP_TX_MSDU_INFO_SET_L4_PROTO(msdu_info, ip->ip_proto);
 		dp_tx_msdu_info_set_dport(msdu_info, L3datap,
 					  QDF_NBUF_TRAC_IPV4_HEADER_SIZE);
@@ -3915,42 +4061,12 @@ static void dp_tx_get_tid(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 		 * use flowlabel
 		 *igmpmld cases to be handled in phase 2
 		 */
-		unsigned long ver_pri_flowlabel;
-		unsigned long pri;
 		uint8_t ip_proto;
 
-		ver_pri_flowlabel = *(unsigned long *) L3datap;
-		pri = (ntohl(ver_pri_flowlabel) & IPV6_FLOWINFO_PRIORITY) >>
-			DP_IPV6_PRIORITY_SHIFT;
-		tos = pri;
-		dscp_tid_override = 1;
 		ip_proto = ((qdf_net_ipv6hdr_t *)L3datap)->ipv6_nexthdr;
 		DP_TX_MSDU_INFO_SET_L4_PROTO(msdu_info, ip_proto);
 		dp_tx_msdu_info_set_dport(msdu_info, L3datap,
 					  QDF_NBUF_TRAC_IPV6_HEADER_SIZE);
-	} else if (qdf_nbuf_is_ipv4_eapol_pkt(nbuf))
-		msdu_info->tid = DP_VO_TID;
-	else if (qdf_nbuf_is_ipv4_arp_pkt(nbuf)) {
-		/* Only for unicast frames */
-		if (!is_mcast) {
-			/* send ucast arp on VO queue */
-			msdu_info->tid = DP_VO_TID;
-		}
-	}
-
-	/*
-	 * Assign all MCAST packets to BE
-	 */
-	if (qdf_unlikely(vdev->tx_encap_type != htt_cmn_pkt_type_raw)) {
-		if (is_mcast) {
-			tos = 0;
-			dscp_tid_override = 1;
-		}
-	}
-
-	if (dscp_tid_override == 1) {
-		tos = (tos >> DP_IP_DSCP_SHIFT) & DP_IP_DSCP_MASK;
-		msdu_info->tid = pdev->dscp_tid_map[vdev->dscp_tid_map_id][tos];
 	}
 
 	/*
@@ -3965,8 +4081,6 @@ static void dp_tx_get_tid(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 
 	if (msdu_info->tid >= CDP_MAX_DATA_TIDS)
 		msdu_info->tid = CDP_MAX_DATA_TIDS - 1;
-
-	DP_TX_MSDU_INFO_SET_DSCP(msdu_info, tos);
 
 	return;
 }
@@ -4268,13 +4382,30 @@ qdf_dma_addr_t dp_tx_rmnet_nbuf_map(struct dp_tx_msdu_info_s *msdu_info,
 }
 #endif
 
-#if defined(QCA_DP_TX_NBUF_NO_MAP_UNMAP) && !defined(BUILD_X86)
+#if defined(CONFIG_IO_COHERENCY)
 static inline
 qdf_dma_addr_t dp_tx_nbuf_map(struct dp_vdev *vdev,
 			      struct dp_tx_desc_s *tx_desc,
 			      qdf_nbuf_t nbuf)
 {
-	if (qdf_likely(tx_desc->flags & DP_TX_DESC_FLAG_FAST)) {
+	/* IO coherency: hardware snoops CPU caches, no manual flush needed */
+	return (qdf_dma_addr_t)qdf_mem_virt_to_phys(nbuf->data);
+}
+
+static inline
+void dp_tx_nbuf_unmap(struct dp_soc *soc,
+		      struct dp_tx_desc_s *desc)
+{
+	/* IO coherency: no DMA unmap needed */
+}
+#elif defined(QCA_DP_TX_NBUF_NO_MAP_UNMAP) && !defined(BUILD_X86)
+static inline
+qdf_dma_addr_t dp_tx_nbuf_map(struct dp_vdev *vdev,
+			      struct dp_tx_desc_s *tx_desc,
+			      qdf_nbuf_t nbuf)
+{
+	if (qdf_likely(tx_desc->flags &
+		       (DP_TX_DESC_FLAG_FAST | DP_TX_DESC_FLAG_RMNET))) {
 		qdf_nbuf_dma_clean_range((void *)nbuf->data,
 					 (void *)(nbuf->data + nbuf->len));
 		return (qdf_dma_addr_t)qdf_mem_virt_to_phys(nbuf->data);
@@ -4287,8 +4418,15 @@ static inline
 void dp_tx_nbuf_unmap(struct dp_soc *soc,
 		      struct dp_tx_desc_s *desc)
 {
+	/*
+	 * Skip DMA unmap only when dp_tx_nbuf_map() used virt_to_phys
+	 * (DP_TX_DESC_FLAG_FAST, set for recycler pages) or the buffer
+	 * is RMNET-managed.  DP_TX_DESC_FLAG_SIMPLE is a fast-completion
+	 * hint set for all normal packets via pdev->tx_fast_flag, so it
+	 * cannot be used to infer that no real DMA mapping was done.
+	 */
 	if (qdf_unlikely(!(desc->flags &
-			   (DP_TX_DESC_FLAG_SIMPLE | DP_TX_DESC_FLAG_RMNET))))
+			   (DP_TX_DESC_FLAG_FAST | DP_TX_DESC_FLAG_RMNET))))
 		return dp_tx_nbuf_unmap_regular(soc, desc);
 }
 #else
@@ -5384,7 +5522,8 @@ dp_tx_send_msdu_single(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	dp_tx_update_tdls_flags(soc, vdev, tx_desc);
 
 	status = dp_tx_page_pool_handle_nbuf_single(vdev, nbuf,
-						    tx_desc, &pp_nbuf);
+						    tx_desc, &pp_nbuf,
+						    msdu_info);
 	if (QDF_IS_STATUS_SUCCESS(status)) {
 		nbuf = pp_nbuf;
 	} else if (qdf_is_pp_nbuf(nbuf) && status == QDF_STATUS_E_NOMEM) {
@@ -5877,7 +6016,7 @@ static qdf_nbuf_t dp_tx_prepare_sg(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	uint32_t cur_frag, nr_frags, i;
 	qdf_dma_addr_t paddr;
 	struct dp_tx_sg_info_s *sg_info;
-	uint8_t xmit_type = msdu_info->xmit_type;
+	uint8_t xmit_type __maybe_unused = msdu_info->xmit_type;
 
 	sg_info = &msdu_info->u.sg_info;
 	nr_frags = qdf_nbuf_get_nr_frags(nbuf);
@@ -6231,7 +6370,7 @@ void dp_tx_nawds_handler(struct dp_soc *soc, struct dp_vdev *vdev,
 	qdf_nbuf_t nbuf_clone = NULL;
 	uint16_t peer_id = DP_INVALID_PEER;
 	struct dp_txrx_peer *txrx_peer;
-	uint8_t link_id = 0;
+	uint8_t link_id __maybe_unused = 0;
 
 	/* This check avoids pkt forwarding which is entered
 	 * in the ast table but still doesn't have valid peerid.
@@ -6521,7 +6660,7 @@ dp_tx_send_exception_vdev_id_check(struct cdp_soc_t *soc_hdl,
 	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
 	struct dp_vdev *vdev = dp_vdev_get_ref_by_id(soc, vdev_id,
 						     DP_MOD_ID_TX_EXCEPTION);
-	uint8_t xmit_type = qdf_nbuf_get_vdev_xmit_type(nbuf);
+	uint8_t xmit_type __maybe_unused = qdf_nbuf_get_vdev_xmit_type(nbuf);
 
 	if (qdf_unlikely(!vdev))
 		goto fail;
@@ -6684,7 +6823,7 @@ static inline void dp_vdev_tx_mark_to_fw(qdf_nbuf_t nbuf, struct dp_vdev *vdev)
  * @soc: soc handle
  * @nbuf: TCP jumbo packet
  * @head_nbuf: formed skb list
- * @vdev_id: VDEV ID
+ * @tx_pp: Page pool pointer
  *
  * Return: QDF_STATUS
  */
@@ -6692,9 +6831,8 @@ static QDF_STATUS
 dp_tx_sw_tso_prepare_nbuf_list(struct dp_soc *soc,
 			       qdf_nbuf_t nbuf,
 			       qdf_nbuf_t *head_nbuf,
-			       uint8_t vdev_id)
+			       struct dp_tx_page_pool *tx_pp)
 {
-	struct dp_tx_page_pool *tx_pp = soc->tx_pp[vdev_id];
 	qdf_nbuf_t alloc_list_head = NULL;
 	qdf_nbuf_t alloc_list_tail = NULL;
 	qdf_nbuf_t tail_nbuf = NULL;
@@ -6760,7 +6898,8 @@ dp_tx_sw_tso_prepare_nbuf_list(struct dp_soc *soc,
 			new_nbuf =
 				dp_tx_page_pool_nbuf_alloc_map(tx_pp, soc,
 							       ori_gso_size +
-							       eit_hdr_len);
+							       eit_hdr_len,
+							       false);
 			if (qdf_unlikely(!new_nbuf))
 				break;
 
@@ -6985,13 +7124,16 @@ dp_tx_sw_tso_handler(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 		     struct dp_tx_msdu_info_s *msdu_info, bool is_tso)
 {
 	struct dp_soc *soc = vdev->pdev->soc;
+	struct dp_tx_page_pool *tx_pp = soc->tx_pp[vdev->vdev_id];
 	qdf_nbuf_t buff = NULL;
 	qdf_nbuf_t next;
 	QDF_STATUS status;
 	int count = 0;
 
-	status = dp_tx_sw_tso_prepare_nbuf_list(soc, nbuf, &buff,
-						vdev->vdev_id);
+	if (!tx_pp || !tx_pp->page_pool_init)
+		return QDF_STATUS_E_NOSUPPORT;
+
+	status = dp_tx_sw_tso_prepare_nbuf_list(soc, nbuf, &buff, tx_pp);
 
 	if (status != QDF_STATUS_SUCCESS) {
 		dp_err_rl("sw tso: failed to prepare sw tso nbuf list status %d",
@@ -7002,6 +7144,9 @@ dp_tx_sw_tso_handler(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	while (buff) {
 		next = qdf_nbuf_next(buff);
 		qdf_nbuf_set_next(buff, NULL);
+
+		if (!next && !qdf_nbuf_is_cloned(nbuf))
+			msdu_info->orig_nbuf = nbuf;
 
 		buff = dp_tx_send_msdu_single(vdev, buff, msdu_info,
 					      HTT_INVALID_PEER, NULL);
@@ -7036,8 +7181,8 @@ dp_tx_sw_tso_handler(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 }
 #endif
 
-qdf_nbuf_t dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
-		      qdf_nbuf_t nbuf)
+qdf_nbuf_t __dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
+			qdf_nbuf_t nbuf, bool is_intrabss)
 {
 	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
 	uint16_t peer_id = HTT_INVALID_PEER;
@@ -7067,6 +7212,13 @@ qdf_nbuf_t dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	vdev = soc->vdev_id_map[vdev_id];
 	if (qdf_unlikely(!vdev))
 		return nbuf;
+
+#ifdef DP_FEATURE_TX_PAGE_POOL
+	msdu_info.is_intrabss = is_intrabss;
+#endif
+
+	QDF_NBUF_CB_TX_VDEV_CTX(nbuf) = vdev_id;
+
 	/*
 	 * Get HW Queue to use for this frame.
 	 * TCL supports upto 4 DMA rings, out of which 3 rings are
@@ -7141,9 +7293,12 @@ qdf_nbuf_t dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 			status = dp_tx_sw_tso_handler(vdev, nbuf,
 						      &msdu_info, is_tso);
 			if (status == QDF_STATUS_SUCCESS) {
-				qdf_nbuf_free(nbuf);
+				if (qdf_nbuf_is_cloned(nbuf))
+					qdf_nbuf_free(nbuf);
+
 				return NULL;
-			} else if (status != QDF_STATUS_E_NOMEM) {
+			} else if (status != QDF_STATUS_E_NOMEM &&
+				   status != QDF_STATUS_E_NOSUPPORT) {
 				DP_STATS_SEL_INCC(soc, tx.sw_tso_fail,
 						  tx.sw_uso_fail, 1, is_tso);
 				return nbuf;
@@ -7263,12 +7418,18 @@ send_multiple:
 	return nbuf;
 }
 
+qdf_nbuf_t dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
+		      qdf_nbuf_t nbuf)
+{
+	return __dp_tx_send(soc_hdl, vdev_id, nbuf, false);
+}
+
 qdf_nbuf_t dp_tx_send_vdev_id_check(struct cdp_soc_t *soc_hdl,
 				    uint8_t vdev_id, qdf_nbuf_t nbuf)
 {
 	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
 	struct dp_vdev *vdev = NULL;
-	uint8_t xmit_type = qdf_nbuf_get_vdev_xmit_type(nbuf);
+	uint8_t xmit_type __maybe_unused = qdf_nbuf_get_vdev_xmit_type(nbuf);
 
 	if (qdf_unlikely(vdev_id >= MAX_VDEV_CNT))
 		return nbuf;
@@ -7419,7 +7580,7 @@ void dp_tx_reinject_handler(struct dp_soc *soc,
 	struct ieee80211_frame_addr4 *wh = (struct ieee80211_frame_addr4 *)(qdf_nbuf_data(nbuf));
 #endif
 	struct dp_txrx_peer *txrx_peer;
-	uint8_t xmit_type = qdf_nbuf_get_vdev_xmit_type(nbuf);
+	uint8_t xmit_type __maybe_unused = qdf_nbuf_get_vdev_xmit_type(nbuf);
 
 	qdf_assert(vdev);
 
@@ -7532,7 +7693,8 @@ void dp_tx_inspect_handler(struct dp_soc *soc,
 			   struct dp_tx_desc_s *tx_desc,
 			   uint8_t *status)
 {
-	uint8_t xmit_type = qdf_nbuf_get_vdev_xmit_type(tx_desc->nbuf);
+	uint8_t xmit_type __maybe_unused =
+		qdf_nbuf_get_vdev_xmit_type(tx_desc->nbuf);
 	QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_INFO,
 			"%s Tx inspect path",
 			__func__);
@@ -7955,7 +8117,7 @@ void dp_update_tx_delay_stats(struct dp_vdev *vdev, uint32_t delay, uint8_t tid,
 }
 #endif
 
-#ifdef WLAN_FEATURE_UL_JITTER
+#if defined(WLAN_FEATURE_UL_JITTER) && defined(HW_TX_DELAY_STATS_ENABLE)
 /**
  * dp_update_tx_delay_jitter_stats() - update the delay jitter stats
  * @vdev: vdev handle
@@ -8624,82 +8786,6 @@ static inline void dp_tx_notify_completion(struct dp_soc *soc,
 		tx_compl_cbk(netbuf, osif_dev, flag);
 }
 
-/**
- * dp_tx_sojourn_stats_process() - Collect sojourn stats
- * @pdev: pdev handle
- * @txrx_peer: DP peer context
- * @tid: tid value
- * @txdesc_ts: timestamp from txdesc
- * @ppdu_id: ppdu id
- * @link_id: link id
- *
- * Return: none
- */
-#ifdef FEATURE_PERPKT_INFO
-static inline void dp_tx_sojourn_stats_process(struct dp_pdev *pdev,
-					       struct dp_txrx_peer *txrx_peer,
-					       uint8_t tid,
-					       uint64_t txdesc_ts,
-					       uint32_t ppdu_id,
-					       uint8_t link_id)
-{
-	uint64_t delta_ms;
-	struct cdp_tx_sojourn_stats *sojourn_stats;
-	struct dp_peer *primary_link_peer = NULL;
-	struct dp_soc *link_peer_soc = NULL;
-
-	if (qdf_unlikely(!pdev->enhanced_stats_en))
-		return;
-
-	if (qdf_unlikely(tid == HTT_INVALID_TID ||
-			 tid >= CDP_DATA_TID_MAX))
-		return;
-
-	if (qdf_unlikely(!pdev->sojourn_buf))
-		return;
-
-	primary_link_peer = dp_get_primary_link_peer_by_id(pdev->soc,
-							   txrx_peer->peer_id,
-							   DP_MOD_ID_TX_COMP);
-
-	if (qdf_unlikely(!primary_link_peer))
-		return;
-
-	sojourn_stats = (struct cdp_tx_sojourn_stats *)
-		qdf_nbuf_data(pdev->sojourn_buf);
-
-	link_peer_soc = primary_link_peer->vdev->pdev->soc;
-	sojourn_stats->cookie = (void *)
-			dp_monitor_peer_get_peerstats_ctx(link_peer_soc,
-							  primary_link_peer);
-
-	delta_ms = qdf_ktime_to_ms(qdf_ktime_real_get()) -
-				txdesc_ts;
-	qdf_ewma_tx_lag_add(&txrx_peer->stats[link_id].per_pkt_stats.tx.avg_sojourn_msdu[tid],
-			    delta_ms);
-	sojourn_stats->sum_sojourn_msdu[tid] = delta_ms;
-	sojourn_stats->num_msdus[tid] = 1;
-	sojourn_stats->avg_sojourn_msdu[tid].internal =
-		txrx_peer->stats[link_id].
-			per_pkt_stats.tx.avg_sojourn_msdu[tid].internal;
-	dp_wdi_event_handler(WDI_EVENT_TX_SOJOURN_STAT, pdev->soc,
-			     pdev->sojourn_buf, HTT_INVALID_PEER,
-			     WDI_NO_VAL, pdev->pdev_id);
-	sojourn_stats->sum_sojourn_msdu[tid] = 0;
-	sojourn_stats->num_msdus[tid] = 0;
-	sojourn_stats->avg_sojourn_msdu[tid].internal = 0;
-
-	dp_peer_unref_delete(primary_link_peer, DP_MOD_ID_TX_COMP);
-}
-#else
-static inline void dp_tx_sojourn_stats_process(struct dp_pdev *pdev,
-					       struct dp_txrx_peer *txrx_peer,
-					       uint8_t tid,
-					       uint64_t txdesc_ts,
-					       uint32_t ppdu_id)
-{
-}
-#endif
 
 #ifdef WLAN_FEATURE_PKT_CAPTURE_V2
 void dp_send_completion_to_pkt_capture(struct dp_soc *soc,
@@ -10063,19 +10149,12 @@ void dp_tx_comp_process_tx_status(struct dp_soc *soc,
 	dp_tx_send_pktlog(soc, vdev->pdev, tx_desc, nbuf, dp_status);
 	dp_tx_latency_stats_update(soc, txrx_peer, tx_desc, ts, link_id);
 
-#ifdef QCA_SUPPORT_RDK_STATS
-	if (soc->peerstats_enabled)
-		dp_tx_sojourn_stats_process(vdev->pdev, txrx_peer, ts->tid,
-					    qdf_ktime_to_ms(tx_desc->timestamp),
-					    ts->ppdu_id, link_id);
-#endif
-
 out_log:
 	DPTRACE(qdf_dp_trace_ptr(tx_desc->nbuf,
 			 QDF_DP_TRACE_LI_DP_FREE_PACKET_PTR_RECORD,
-			 QDF_TRACE_DEFAULT_PDEV_ID,
+			 tx_desc->tx_info,
 			 qdf_nbuf_data_addr(nbuf),
-			 sizeof(qdf_nbuf_data(nbuf)),
+			 sizeof(uint8_t *),
 			 tx_desc->id, ts->status, dp_status, op_mode));
 out:
 	return;
@@ -10316,6 +10395,7 @@ dp_tx_comp_process_desc_list(struct dp_soc *soc,
 		if (qdf_likely(desc->flags & DP_TX_DESC_FLAG_FAST)) {
 			vdev_id = desc->vdev_id;
 			pp_buf = qdf_is_pp_nbuf(desc->nbuf);
+			dp_tx_outstanding_dec(desc->pdev);
 			dp_tx_nbuf_dev_queue_free(&h, desc);
 			dp_tx_desc_free(soc, desc, desc->pool_id);
 			if (pp_buf)
@@ -11011,8 +11091,8 @@ dp_tx_desc_reset_vdev(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 	TX_DESC_LOCK_UNLOCK(&pool->lock);
 }
 
-void __dp_tx_desc_flush(struct dp_pdev *pdev, struct dp_vdev *vdev,
-			bool force_free, bool spcl_pool)
+static void __dp_tx_desc_flush(struct dp_pdev *pdev, struct dp_vdev *vdev,
+			       bool force_free, bool spcl_pool)
 {
 	uint8_t i, num_pool;
 	uint32_t j;
@@ -11128,6 +11208,7 @@ static void dp_tx_spcl_delete_static_pools(struct dp_soc *soc, int num_pool)
 {
 }
 #else /* QCA_LL_TX_FLOW_CONTROL_V2! */
+#ifdef QCA_SUPPORT_DP_GLOBAL_CTX
 static QDF_STATUS dp_tx_alloc_static_pools(struct dp_soc *soc, int num_pool)
 {
 	uint8_t i, count;
@@ -11305,6 +11386,107 @@ static void dp_tx_spcl_delete_static_pools(struct dp_soc *soc, int num_pool)
 			dp_tx_desc_pool_free(soc, i, true);
 	}
 }
+
+#else /* QCA_SUPPORT_DP_GLOBAL_CTX */
+
+static QDF_STATUS dp_tx_alloc_static_pools(struct dp_soc *soc, int num_pool)
+{
+	uint8_t i, count;
+	uint32_t num_desc = 0;
+
+	for (i = 0; i < num_pool; i++) {
+		num_desc = wlan_cfg_get_num_tx_desc(soc->wlan_cfg_ctx, i);
+		if (num_desc > WLAN_CFG_NUM_TX_DESC_MAX)
+			goto fail;
+
+		if (dp_tx_desc_pool_alloc(soc, i, num_desc, false)) {
+			QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
+				  FL("Tx Desc Pool alloc %d failed %pK"),
+				  i, soc);
+			goto fail;
+		}
+	}
+	return QDF_STATUS_SUCCESS;
+
+fail:
+	for (count = 0; count < i; count++)
+		dp_tx_desc_pool_free(soc, count, false);
+	return QDF_STATUS_E_NOMEM;
+}
+
+static QDF_STATUS dp_tx_spcl_alloc_static_pools(struct dp_soc *soc,
+						int num_pool,
+						uint32_t num_spcl_desc)
+{
+	/* spcl pool not used when QCA_SUPPORT_DP_GLOBAL_CTX is not defined */
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS dp_tx_init_static_pools(struct dp_soc *soc, int num_pool)
+{
+	uint8_t i;
+	uint32_t num_desc;
+
+	for (i = 0; i < num_pool; i++) {
+		num_desc = wlan_cfg_get_num_tx_desc(soc->wlan_cfg_ctx, i);
+		if (num_desc > WLAN_CFG_NUM_TX_DESC_MAX)
+			goto fail;
+
+		if (dp_tx_desc_pool_init(soc, i, num_desc, false)) {
+			QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
+				  FL("Tx Desc Pool init %d failed %pK"),
+				  i, soc);
+			goto fail;
+		}
+	}
+	return QDF_STATUS_SUCCESS;
+
+fail:
+	while (i--)
+		dp_tx_desc_pool_deinit(soc, i, false);
+	return QDF_STATUS_E_NOMEM;
+}
+
+static QDF_STATUS dp_tx_spcl_init_static_pools(struct dp_soc *soc,
+					       int num_pool,
+					       uint32_t num_spcl_desc)
+{
+	/* spcl pool not used when QCA_SUPPORT_DP_GLOBAL_CTX is not defined */
+	return QDF_STATUS_SUCCESS;
+}
+
+static void dp_tx_deinit_static_pools(struct dp_soc *soc, int num_pool)
+{
+	uint8_t i;
+	struct dp_tx_desc_pool_s *tx_desc_pool;
+
+	for (i = 0; i < num_pool; i++) {
+		tx_desc_pool = dp_get_tx_desc_pool(soc, i);
+		if (!tx_desc_pool->elem_count)
+			continue;
+		dp_tx_desc_pool_deinit(soc, i, false);
+	}
+}
+
+static void dp_tx_spcl_deinit_static_pools(struct dp_soc *soc, int num_pool)
+{
+	/* spcl pool not used when QCA_SUPPORT_DP_GLOBAL_CTX is not defined */
+}
+
+static void dp_tx_delete_static_pools(struct dp_soc *soc, int num_pool)
+{
+	uint8_t i;
+
+	for (i = 0; i < num_pool; i++)
+		dp_tx_desc_pool_free(soc, i, false);
+}
+
+static void dp_tx_spcl_delete_static_pools(struct dp_soc *soc, int num_pool)
+{
+	/* spcl pool not used when QCA_SUPPORT_DP_GLOBAL_CTX is not defined */
+}
+
+#endif /* QCA_SUPPORT_DP_GLOBAL_CTX */
 #endif /* !QCA_LL_TX_FLOW_CONTROL_V2 */
 
 /**
@@ -11913,6 +12095,11 @@ void hal_tx_comp_get_status_wrapper(struct dp_soc *soc,
 #endif /* QCA_DP_OPTIMIZED_TX_DESC */
 
 #if defined(DRIVER_PASSTHRU_MODE)
+#define DP_PASSTHRU_TID_MAX 8
+
+#ifdef CONFIG_BORON
+#define DP_TXPT_CLASSIFY_INFO_SEL_MCBC_QUEUE 9
+
 /**
  * dp_tx_set_metadata_passthru() - Set TID for passthrough mode
  * @vdev: DP vdev handle
@@ -11937,22 +12124,67 @@ void dp_tx_set_metadata_passthru(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	qdf_nbuf_push_head(nbuf, sizeof(qdf_wonder_txd_t));
 
 	txd = (qdf_wonder_txd_t *)qdf_nbuf_data(nbuf);
-	msdu_info->is_unicast = txd->is_unicast;
-	msdu_info->frame_type = txd->frame_type;
+	if (txd->tid >= DP_PASSTHRU_TID_MAX)
+		txd->tid = 0;
+
+	/*
+	 * Override the flow to non-UDP for all the packets.
+	 */
+	msdu_info->custom_flow_sel = 0;
+	msdu_info->is_custom_flow_sel_valid = true;
+
+	msdu_info->tid = HTT_TX_EXT_TID_INVALID;
+	if (txd->frame_type == IEEE80211_FTYPE_MGMT ||
+	    txd->frame_type == IEEE80211_FTYPE_CTL) {
+		QDF_NBUF_CB_TX_EXTRA_IS_CRITICAL(nbuf) = 1;
+		if (!txd->is_unicast) {
+			msdu_info->custom_txpt_classify_info_sel =
+					DP_TXPT_CLASSIFY_INFO_SEL_MCBC_QUEUE;
+			msdu_info->is_custom_txpt_sel_valid = true;
+		}
+	} else {
+		if (txd->is_unicast) {
+			msdu_info->tid = txd->tid;
+		} else {
+			msdu_info->custom_txpt_classify_info_sel =
+					DP_TXPT_CLASSIFY_INFO_SEL_MCBC_QUEUE;
+			msdu_info->is_custom_txpt_sel_valid = true;
+		}
+	}
+
+	qdf_nbuf_pull_head(nbuf, sizeof(qdf_wonder_txd_t));
+}
+#else
+#define DP_UCAST_MGMT_CTRL_TID_OVERRIDE 6
+
+static inline
+void dp_tx_set_metadata_passthru(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
+				 struct dp_tx_msdu_info_s *msdu_info)
+{
+	qdf_wonder_txd_t *txd;
+
+	/*
+	 * nbuf data would start at the radiotap header so push size
+	 * is just the wonder txd size.
+	 */
+	qdf_nbuf_push_head(nbuf, sizeof(qdf_wonder_txd_t));
+
+	txd = (qdf_wonder_txd_t *)qdf_nbuf_data(nbuf);
 
 	/*
 	 * ToDo: Abstract the ieee enums for ftype
 	 */
-	if (!msdu_info->is_unicast || txd->tid >= 8)
+	if (!txd->is_unicast || txd->tid >= DP_PASSTHRU_TID_MAX)
 		msdu_info->tid = 0;
-	else if (msdu_info->frame_type == IEEE80211_FTYPE_MGMT ||
-		 msdu_info->frame_type == IEEE80211_FTYPE_CTL)
-		msdu_info->tid = 6;
+	else if (txd->frame_type == IEEE80211_FTYPE_MGMT ||
+		 txd->frame_type == IEEE80211_FTYPE_CTL)
+		msdu_info->tid = DP_UCAST_MGMT_CTRL_TID_OVERRIDE;
 	else
 		msdu_info->tid = txd->tid;
 
 	qdf_nbuf_pull_head(nbuf, sizeof(qdf_wonder_txd_t));
 }
+#endif
 
 qdf_nbuf_t dp_tx_send_passthru(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 			       qdf_nbuf_t nbuf)
@@ -12111,7 +12343,7 @@ out_log:
 				 QDF_DP_TRACE_LI_DP_FREE_PACKET_PTR_RECORD,
 				 QDF_TRACE_DEFAULT_PDEV_ID,
 				 qdf_nbuf_data_addr(nbuf),
-				 sizeof(qdf_nbuf_data(nbuf)),
+				 sizeof(uint8_t *),
 				 tx_desc->id, ts->status, dp_status, op_mode));
 out:
 	return;

@@ -161,6 +161,10 @@ static const uint8_t tx_ring_mask_msi[WLAN_CFG_INT_NUM_CONTEXTS] = {
 	[2] = WLAN_CFG_TX_RING_MASK_2, [3] = WLAN_CFG_TX_RING_MASK_3,
 	[4] = WLAN_CFG_TX_RING_MASK_4 | WLAN_CFG_TX_RING_MASK_5};
 #endif /* IPA_WDI3_TX_TWO_PIPES*/
+#elif defined(FEATURE_DAL_DP_SUPPORT)
+static const uint8_t tx_ring_mask_msi[WLAN_CFG_INT_NUM_CONTEXTS] = {
+	[2] = WLAN_CFG_TX_RING_MASK_2, [3] = WLAN_CFG_TX_RING_MASK_3,
+	[4] = WLAN_CFG_TX_RING_MASK_4 | WLAN_CFG_TX_RING_MASK_5};
 #else /* !IPA_OFFLOAD */
 static const uint8_t tx_ring_mask_msi[WLAN_CFG_INT_NUM_CONTEXTS] = {
 	[0] = WLAN_CFG_TX_RING_MASK_0, [1] = WLAN_CFG_TX_RING_MASK_1,
@@ -177,6 +181,18 @@ uint8_t *wlan_cfg_get_tx_ring_int_mask(struct wlan_cfg_dp_soc_ctxt *cfg_ctx)
 {
 	return &tx_ring_mask_msi[0];
 }
+
+#if defined(FEATURE_DAL_DP_SUPPORT)
+/*
+ * DAL DP offload support for Boron:
+ * Define TX and RX ring mask mappings used by wlan_cfg_fill_dal_int_ring_mask()
+ * so builds with CONFIG_BORON + FEATURE_DAL_DP_SUPPORT have dal_* symbols.
+ */
+static const uint8_t dal_tx_ring_mask_msi[WLAN_CFG_INT_NUM_CONTEXTS] = {
+	[0] = WLAN_CFG_TX_RING_MASK_0, [1] = WLAN_CFG_TX_RING_MASK_1,
+};
+
+#endif
 #elif defined(CONFIG_BERYLLIUM)
 
 #ifdef IPA_OFFLOAD
@@ -4795,6 +4811,8 @@ wlan_cfg_soc_attach(struct cdp_ctrl_objmgr_psoc *psoc)
 				cfg_get(psoc, CFG_DP_NSS_REO_DEST_RINGS);
 	wlan_cfg_ctx->num_nss_tcl_data_rings =
 				cfg_get(psoc, CFG_DP_NSS_TCL_DATA_RINGS);
+	wlan_cfg_ctx->num_embedded_tx_paths =
+				cfg_get(psoc, CFG_DP_EMBEDDED_PATHS);
 	wlan_cfg_ctx->per_pdev_rx_ring = cfg_get(psoc, CFG_DP_PDEV_RX_RING);
 	wlan_cfg_ctx->per_pdev_lmac_ring = cfg_get(psoc, CFG_DP_PDEV_LMAC_RING);
 	wlan_cfg_ctx->num_tx_desc_pool = MAX_TXDESC_POOLS;
@@ -5131,20 +5149,6 @@ wlan_cfg_pdev_attach(struct cdp_ctrl_objmgr_psoc *psoc)
 	return wlan_cfg_ctx;
 }
 
-void wlan_cfg_set_mon_delayed_replenish_entries(
-					struct wlan_cfg_dp_soc_ctxt *cfg,
-					uint32_t val)
-{
-	cfg->delayed_replenish_entries = val;
-}
-
-qdf_export_symbol(wlan_cfg_set_mon_delayed_replenish_entries);
-
-int wlan_cfg_get_mon_delayed_replenish_entries(struct wlan_cfg_dp_soc_ctxt *cfg)
-{
-	return cfg->delayed_replenish_entries;
-}
-
 void wlan_cfg_pdev_detach(struct wlan_cfg_dp_pdev_ctxt *wlan_cfg_ctx)
 {
 	if (wlan_cfg_ctx)
@@ -5463,7 +5467,7 @@ int wlan_cfg_num_tcl_data_rings(struct wlan_cfg_dp_soc_ctxt *cfg)
 	if (!cfg->ipa_enabled || wlan_ipa_config_is_opt_wifi_dp_enabled())
 		return cfg->num_tcl_data_rings;
 
-	return 1;
+	return cfg->num_embedded_tx_paths;
 }
 
 int wlan_cfg_num_nss_tcl_data_rings(struct wlan_cfg_dp_soc_ctxt *cfg)
@@ -5849,7 +5853,7 @@ bool wlan_cfg_is_rx_hash_enabled(struct wlan_cfg_dp_soc_ctxt *cfg)
 	return  cfg->rx_hash;
 }
 
-#ifdef WLAN_SUPPORT_RX_FLOW_TAG
+#ifdef WLAN_SUPPORT_RX_FISA
 void wlan_cfg_set_rx_rr(struct wlan_cfg_dp_soc_ctxt *cfg, bool val)
 {
 	cfg->rx_rr = val;
@@ -6460,8 +6464,8 @@ void wlan_cfg_dp_soc_ctx_dump(struct wlan_cfg_dp_soc_ctxt *cfg)
 {
 	dp_info("DP CFG SoC ctx: delay_mon_replenish = %d",
 		cfg->delay_mon_replenish);
-	dp_info("reo_dst_ring_size = %d, delayed_replenish_entries = %d",
-		cfg->reo_dst_ring_size, cfg->delayed_replenish_entries);
+	dp_info("reo_dst_ring_size = %d",
+		cfg->reo_dst_ring_size);
 }
 #endif
 

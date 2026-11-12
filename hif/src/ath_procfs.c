@@ -85,6 +85,80 @@ static void *get_hif_hdl_from_file(struct file *file)
 	return (void *)scn;
 }
 
+/**
+ * ath_procfs_wmi_diag_read() - Read FW registers via WMI
+ * @scn: HIF context
+ * @pos: encoded position (memtype in bits [59:52], offset in bits [31:0])
+ * @buf: output buffer
+ * @count: number of bytes to read
+ *
+ * Invokes hdd callback athdiag_read_write to read target registers
+ * over WMI
+ *
+ * Return: 0 or other error codes.
+ */
+static int ath_procfs_wmi_diag_read(struct hif_softc *scn, loff_t pos,
+				    uint8_t *buf, size_t count)
+{
+	struct hif_driver_state_callbacks *cbk =
+			hif_get_callbacks_handle(scn);
+	uint32_t memtype;
+	uint32_t offset;
+
+	if (!cbk || !cbk->athdiag_read_write)
+		return -EOPNOTSUPP;
+
+	if (hif_get_conparam(scn) != QDF_GLOBAL_FTM_MODE) {
+		hif_debug("ath diag read via WMI: not supported in this mode");
+		return 0;
+	}
+
+	memtype = (uint32_t)(((uint64_t)pos >> 52) & 0xff);
+	offset  = (uint32_t)((uint64_t)pos & 0xffffffff);
+
+	hif_debug("ath diag read via WMI: offset 0x%x memtype 0x%x datalen %zu",
+		  offset, memtype, count);
+
+	return cbk->athdiag_read_write(offset, memtype, count, buf, false);
+}
+
+/**
+ * ath_procfs_wmi_diag_write() - Write FW registers via WMI
+ * @scn: HIF context
+ * @pos: encoded position (memtype in bits [59:52], offset in bits [31:0])
+ * @buf: input buffer
+ * @count: number of bytes to write
+ *
+ * Invokes hdd callback athdiag_read_write to write target registers
+ * over WMI
+ *
+ * Return: 0 or other error codes.
+ */
+static int ath_procfs_wmi_diag_write(struct hif_softc *scn, loff_t pos,
+				     uint8_t *buf, size_t count)
+{
+	struct hif_driver_state_callbacks *cbk =
+			hif_get_callbacks_handle(scn);
+	uint32_t memtype;
+	uint32_t offset;
+
+	if (!cbk || !cbk->athdiag_read_write)
+		return -EOPNOTSUPP;
+
+	if (hif_get_conparam(scn) != QDF_GLOBAL_FTM_MODE) {
+		hif_debug("ath diag write via WMI: not supported in this mode");
+		return 0;
+	}
+
+	memtype = (uint32_t)(((uint64_t)pos >> 52) & 0xff);
+	offset  = (uint32_t)((uint64_t)pos & 0xffffffff);
+
+	hif_debug("ath diag write via WMI: offset 0x%x memtype 0x%x datalen %zu",
+		  offset, memtype, count);
+
+	return cbk->athdiag_read_write(offset, memtype, count, buf, true);
+}
+
 static ssize_t ath_procfs_diag_read_legacy(struct file *file,
 					   char __user *buf,
 					   size_t count, loff_t *pos)
@@ -112,18 +186,6 @@ static ssize_t ath_procfs_diag_read_legacy(struct file *file,
 	    ((tgt_info->target_type == TARGET_TYPE_QCA6290) ||
 	     (tgt_info->target_type == TARGET_TYPE_QCA6390) ||
 	     (tgt_info->target_type == TARGET_TYPE_QCA6490) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCA8074) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCA8074V2) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCA9574) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCN9000) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCN9224) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCN6122) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCN9160) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCN6432) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCA5424) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCA5018) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCA5332) ||
-	     (tgt_info->target_type == TARGET_TYPE_QCA6018) ||
 	     (tgt_info->target_type == TARGET_TYPE_QCN7605) ||
 	     (tgt_info->target_type == TARGET_TYPE_KIWI) ||
 	     (tgt_info->target_type == TARGET_TYPE_MANGO) ||
@@ -145,6 +207,10 @@ static ssize_t ath_procfs_diag_read_legacy(struct file *file,
 				      (uint8_t *)read_buffer);
 		goto out;
 	}
+
+	rv = ath_procfs_wmi_diag_read(scn, *pos, read_buffer, count);
+	if (rv != -EOPNOTSUPP)
+		goto out;
 
 	if ((count == 4) && ((((uint32_t) (*pos)) & 3) == 0)) {
 		/* reading a word? */
@@ -204,18 +270,6 @@ static ssize_t ath_procfs_diag_write_legacy(struct file *file,
 	     ((tgt_info->target_type == TARGET_TYPE_QCA6290) ||
 	      (tgt_info->target_type == TARGET_TYPE_QCA6390) ||
 	      (tgt_info->target_type == TARGET_TYPE_QCA6490) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCA8074) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCA8074V2) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCA9574) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCN9000) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCN9224) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCN6122) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCN9160) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCN6432) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCA5424) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCA5018) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCA5332) ||
-	      (tgt_info->target_type == TARGET_TYPE_QCA6018) ||
 	      (tgt_info->target_type == TARGET_TYPE_QCN7605) ||
 	      (tgt_info->target_type == TARGET_TYPE_KIWI) ||
 	      (tgt_info->target_type == TARGET_TYPE_MANGO) ||
@@ -237,6 +291,10 @@ static ssize_t ath_procfs_diag_write_legacy(struct file *file,
 				      (uint8_t *)write_buffer);
 		goto out;
 	}
+
+	rv = ath_procfs_wmi_diag_write(scn, *pos, write_buffer, count);
+	if (rv != -EOPNOTSUPP)
+		goto out;
 
 	if ((count == 4) && ((((uint32_t) (*pos)) & 3) == 0)) {
 		/* reading a word? */

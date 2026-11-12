@@ -27,6 +27,7 @@
 #include <wlan_scan_public_structs.h>
 #include "wlan_crypto_global_def.h"
 #include "qdf_status.h"
+
 #ifdef WLAN_FEATURE_11BE_MLO
 #include <wlan_mlo_mgr_public_structs.h>
 #endif
@@ -224,6 +225,7 @@ enum wlan_cm_source {
  * @is_wps_connection: if its wps connection
  * @is_osen_connection: if its osen connection
  * @is_reassoc_connect: if reassoc received
+ * @eppke_allowed: Is connection allowed to be attempted with EPPKE AKM
  * @dot11mode_filter: dot11mode filter used to restrict connection to
  * 11n/11ac/11ax.
  * @sae_pwe: SAE mechanism for PWE derivation
@@ -241,6 +243,10 @@ enum wlan_cm_source {
  * @mld_addr: MLD address of candidate
  *              -mandatory and only used for link VDEV connect
  * @ml_parnter_info: ml partner link info
+ * @is_new_assoc_vdev: if set, connect path calls set_mlo_vdev() (assoc flag)
+ *                     instead of set_mlo_link_vdev(). Used by SMD roaming for
+ *                     idle vdev direct-connect so T4 can fire (SMD_ROAM_SYNC
+ *                     entry requires is_assoc_sta_vdev() to be true).
  */
 struct wlan_cm_connect_req {
 	uint8_t vdev_id;
@@ -257,7 +263,8 @@ struct wlan_cm_connect_req {
 	uint8_t force_rsne_override:1,
 		is_wps_connection:1,
 		is_osen_connection:1,
-		is_reassoc_connect:1;
+		is_reassoc_connect:1,
+		eppke_allowed:1;
 	enum dot11_mode_filter dot11mode_filter;
 	uint8_t sae_pwe;
 	uint16_t ht_caps;
@@ -272,6 +279,9 @@ struct wlan_cm_connect_req {
 	uint8_t link_id;
 	struct qdf_mac_addr mld_addr;
 	struct mlo_partner_info ml_parnter_info;
+#endif
+#ifdef WLAN_FEATURE_11BN_SMD
+	bool is_new_assoc_vdev;
 #endif
 };
 
@@ -506,6 +516,10 @@ struct wlan_connect_rsp_ies {
  * @pmkid: fils pmkid
  * @update_erp_next_seq_num: if seq update required
  * @next_erp_seq_num: next seq number
+ * @kde_data_len: KDE data length
+ * @kde_data: KDE data buffer
+ * @smd_kdk_len: SMD KDK length derived during SMD-ME initial association
+ * @smd_kdk: SMD KDK buffer derived during SMD-ME initial association
  */
 struct wlan_roam_sync_info {
 	uint8_t auth_status;
@@ -524,6 +538,12 @@ struct wlan_roam_sync_info {
 	uint8_t pmkid[PMKID_LEN];
 	bool update_erp_next_seq_num;
 	uint16_t next_erp_seq_num;
+	uint8_t kde_data_len;
+	uint8_t kde_data[255];
+#ifdef WLAN_FEATURE_11BN_SMD
+	uint32_t smd_kdk_len;
+	uint8_t smd_kdk[MAX_PMK_LEN];
+#endif /* WLAN_FEATURE_11BN_SMD */
 };
 #endif
 
@@ -551,6 +571,8 @@ struct wlan_roam_sync_info {
  * @is_fils_connection: is fils connection
  * @mld_addr: MLD address of the ML AP
  * @ml_parnter_info: ml partner link info
+ * @is_assoc_encrypted: flag to indicate if the association response frame is
+ * encrypted.
  */
 struct wlan_cm_connect_resp {
 	uint8_t vdev_id;
@@ -578,6 +600,9 @@ struct wlan_cm_connect_resp {
 #ifdef WLAN_FEATURE_11BE_MLO
 	struct qdf_mac_addr mld_addr;
 	struct mlo_partner_info ml_parnter_info;
+#endif
+#ifdef WLAN_FEATURE_11BI_SECURITY
+	bool is_assoc_encrypted;
 #endif
 };
 
@@ -727,5 +752,39 @@ enum MLO_TYPE {
 	EMLSR,
 	MLMR,
 	MLO_TYPE_MAX
+};
+
+/**
+ * struct smd_vdev_repurpose_req - SMD VDEV repurpose request
+ * @vdev_id: Target vdev_id for BSS repurpose
+ * @inactive_link_pre_stop: B0 - inactive link pre-vdev_stop
+ * @cleanup_vdev: B1 - cleanup vdev
+ * @bringup_vdev: B2 - bringup vdev
+ * @bssid: Repurposed AP's BSSID
+ * @mld_addr: Repurposed AP's MLD address
+ * @smd_addr: Repurposed AP's SMD address
+ * @is_valid: Flag indicating if this structure contains valid data
+ */
+struct smd_vdev_repurpose_req {
+	uint32_t vdev_id;
+	bool inactive_link_pre_stop;
+	bool cleanup_vdev;
+	bool bringup_vdev;
+	struct qdf_mac_addr bssid;
+	struct qdf_mac_addr mld_addr;
+	struct qdf_mac_addr smd_addr;
+	bool is_valid;
+};
+
+/**
+ * struct smd_transition_ie_info - SMD Transition IE information
+ * @ie_len: Length of SMD transition IE
+ * @ie_data: SMD transition IE data
+ *           FW populates its capabilities (B0 and B1 set to '0')
+ *           Host appends its capabilities (Listen Interval, SCS List)
+ */
+struct smd_transition_ie_info {
+	uint32_t ie_len;
+	uint8_t ie_data[256];  /* Max IE size */
 };
 #endif /* __WLAN_CM_PUBLIC_STRUCT_H__ */

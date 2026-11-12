@@ -109,6 +109,7 @@ enum TWT_OPERATION {
 /**
  * struct twt_enable_param:
  * @pdev_id: pdev_id for identifying the MAC.
+ * @vdev_id: vdev_id of TWT enabled command
  * @sta_cong_timer_ms: STA TWT congestion timer TO value in terms of ms
  * @mbss_support: Flag indicating if AP TWT feature supported in
  *                MBSS mode or not.
@@ -153,9 +154,12 @@ enum TWT_OPERATION {
  * @b_twt_legacy_mbss_enable: Enable or disable legacy MBSSID TWT.
  * @b_twt_ax_mbss_enable: Enable or disable 11AX MBSSID TWT.
  * @r_twt_enable: Restricted TWT enable or disable.
+ * @voip_pkt_ul_delay_ms: UPO - delay (ms) from VOIP RTP packet queued until
+ * received by the WLAN target (STA only).
  */
 struct twt_enable_param {
 	uint32_t pdev_id;
+	uint32_t vdev_id;
 	uint32_t sta_cong_timer_ms;
 	uint32_t mbss_support;
 	uint32_t default_slot_size;
@@ -179,6 +183,7 @@ struct twt_enable_param {
 		 b_twt_legacy_mbss_enable:1,
 		 b_twt_ax_mbss_enable:1;
 	bool r_twt_enable;
+	uint32_t voip_pkt_ul_delay_ms;
 };
 
 /**
@@ -205,6 +210,7 @@ enum HOST_TWT_DISABLE_REASON {
 /**
  * struct twt_disable_param:
  * @pdev_id: pdev_id for identifying the MAC.
+ * @vdev_id: vdev_id of TWT disabled command
  * @ext_conf_present: If requestor/responder extend config is present.
  * @twt_role: values from enum TWT_ROLE.
  * @twt_oper: values from enum TWT_OPERATION.
@@ -212,6 +218,7 @@ enum HOST_TWT_DISABLE_REASON {
  */
 struct twt_disable_param {
 	uint32_t pdev_id;
+	uint32_t vdev_id;
 	bool ext_conf_present;
 	enum TWT_ROLE twt_role;
 	enum TWT_OPERATION twt_oper;
@@ -280,13 +287,30 @@ enum HOST_ADD_TWT_STATUS {
 };
 
 /**
+ * TWT_EN_DIS_EVENT_IS_VDEV_LEVEL - Check if vdev_id is valid in event params
+ * @flags: flags field from twt_enable/disable_complete_event_param
+ *
+ * Returns 1 if vdev_id is valid (vdev-level TWT), 0 if mac_id is valid.
+ * Bit 8 of flags mirrors TWT_EN_DIS_FLAGS_GET_VDEV_SUPPORT from the command.
+ */
+#define TWT_EN_DIS_EVENT_IS_VDEV_LEVEL(flags) (((flags) >> 8) & 1)
+
+/**
  * struct twt_enable_complete_event_param:
  * @mac_id: mac_id for identifying the MAC.
+ *          Valid when TWT_EN_DIS_FLAGS_GET_VDEV_SUPPORT(flags) == 0.
  * @status: From enum TWT_ENABLE_STATUS
+ * @vdev_id: vdev id for STA vdev-level TWT enable.
+ *           Valid when TWT_EN_DIS_FLAGS_GET_VDEV_SUPPORT(flags) == 1.
+ * @flags: mirrors TWT_EN_DIS_FLAGS_* from the enable command;
+ *         if TWT_EN_DIS_FLAGS_GET_VDEV_SUPPORT is set then vdev_id is valid,
+ *         otherwise mac_id is valid.
  */
 struct twt_enable_complete_event_param {
 	uint32_t mac_id;
 	uint32_t status;
+	uint32_t vdev_id;
+	uint32_t flags;
 };
 
 /**
@@ -308,11 +332,19 @@ enum HOST_TWT_DISABLE_STATUS {
 /**
  * struct twt_disable_complete_event_param:
  * @mac_id: mac_id for identifying the MAC.
+ *          Valid when TWT_EN_DIS_FLAGS_GET_VDEV_SUPPORT(flags) == 0.
  * @status: From enum HOST_TWT_DISABLE_STATUS
+ * @vdev_id: vdev id for STA vdev-level TWT disable.
+ *           Valid when TWT_EN_DIS_FLAGS_GET_VDEV_SUPPORT(flags) == 1.
+ * @flags: mirrors TWT_EN_DIS_FLAGS_* from the disable command;
+ *         if TWT_EN_DIS_FLAGS_GET_VDEV_SUPPORT is set then vdev_id is valid,
+ *         otherwise mac_id is valid.
  */
 struct twt_disable_complete_event_param {
 	uint32_t mac_id;
 	uint32_t status;
+	uint32_t vdev_id;
+	uint32_t flags;
 };
 
 /**
@@ -928,9 +960,11 @@ struct twt_notify_event_param {
 /**
  * enum HOST_TWT_NEXT_WORK_ACTION - next action of TWT worker thread
  * @HOST_TWT_SEND_DELETE_CMD: Send TWT delete command request
+ * @HOST_TWT_SEND_ADD_CMD: Send TWT add (setup) command request
  */
 enum HOST_TWT_NEXT_WORK_ACTION {
 	HOST_TWT_SEND_DELETE_CMD = 1,
+	HOST_TWT_SEND_ADD_CMD = 2,
 };
 
 /**
@@ -1093,5 +1127,35 @@ enum twt_disable_reason {
 	REASON_PMO_SUSPEND  = 0x1,
 };
 
-#endif /* _WLAN_TWT_PUBLIC_STRUCTS_H_ */
+/**
+ * struct twt_p2p_chan_usage_unavail_params - P2P channel usage unavailability
+ * parameters
+ * @vdev_id: VDEV identifier
+ * @peer_macaddr: Peer MAC address
+ * @responder_pm_mode: Responder PM mode (0 or 1)
+ * @req_type: TWT request type (negotiation_type in WMI)
+ * @twt_request: TWT request flag (1 = request, 0 = response)
+ * @twt_setup_cmd: TWT setup command type from enum HOST_TWT_COMMAND
+ * @is_trigger_enabled: TWT with trigger support
+ * @flow_type: Flow type (0: Announced, 1: Unannounced)
+ * @wake_intvl_exp: Wake interval exponent
+ * @is_protection_enabled: Protection required
+ * @wake_duration: Wake duration in microseconds
+ * @wake_intvl_mantissa: Wake interval mantissa in microseconds
+ */
+struct twt_p2p_chan_usage_unavail_params {
+	uint32_t vdev_id;
+	struct qdf_mac_addr peer_macaddr;
+	uint8_t responder_pm_mode;
+	uint8_t req_type;
+	uint8_t twt_request;
+	enum HOST_TWT_COMMAND twt_setup_cmd;
+	bool is_trigger_enabled;
+	uint8_t flow_type;
+	uint8_t wake_intvl_exp;
+	bool is_protection_enabled;
+	uint32_t wake_duration;
+	uint32_t wake_intvl_mantissa;
+};
 
+#endif /* _WLAN_TWT_PUBLIC_STRUCTS_H_ */

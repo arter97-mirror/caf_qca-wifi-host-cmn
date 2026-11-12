@@ -26,7 +26,6 @@
 
 #include "wlan_cm_public_struct.h"
 #include "wlan_ext_mlme_obj_types.h"
-
 /**
  * wlan_cm_start_connect() - connect start request
  * @vdev: vdev pointer
@@ -224,6 +223,28 @@ bool wlan_cm_is_vdev_idle_due_to_link_switch(struct wlan_objmgr_vdev *vdev);
  * Return: bool
  */
 bool wlan_cm_is_vdev_roaming(struct wlan_objmgr_vdev *vdev);
+
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * cm_is_vdev_smd_roam_sync_in_progress() - Check if vdev is in
+ *   CONNECTED+SMD_ROAM_SYNC sub-state.
+ * @vdev: vdev pointer
+ *
+ * Returns true when a link switch during SMD roaming has completed (vdev
+ * is connected on the new AP) but old-link cleanup is still pending.
+ * Used by guards G1/G2/G3 to block RSO state changes, link reconfig
+ * requests, and RSO stop while cleanup is in progress.
+ *
+ * Return: true if in SMD_ROAM_SYNC sub-state
+ */
+bool cm_is_vdev_smd_roam_sync_in_progress(struct wlan_objmgr_vdev *vdev);
+#else
+static inline bool
+cm_is_vdev_smd_roam_sync_in_progress(struct wlan_objmgr_vdev *vdev)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
 
 /**
  * wlan_cm_free_connect_req() - free up connect request and its sub memory
@@ -742,4 +763,31 @@ void wlan_cm_bearer_switch_resp(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
  * Return: True/False
  */
 bool wlan_cm_is_link_switch_connection(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * wlan_cm_update_all_sta_links_assoc_state() - Update assoc_state for all
+ *                                              connected STA links
+ * @pdev: pdev pointer
+ *
+ * Iterates all STA vdevs on the pdev and updates assoc_state to
+ * SCAN_ENTRY_CON_STATE_ASSOC for connected entries. For MLO connections,
+ * updates all links (active + standby). For non-MLO connections, updates
+ * the connected BSSID entry. Called on scan completion to prevent scan
+ * entries from aging out after CSA events.
+ */
+void wlan_cm_update_all_sta_links_assoc_state(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * wlan_cm_mgmt_tx_status() - indicate mgmt tx status to OSIF
+ * @vdev: vdev pointer
+ * @cookie: cookie from NL80211 mgmt tx (0 if not applicable)
+ * @buf: management frame buffer
+ * @len: frame length
+ * @ack: true if acked by peer, false otherwise
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_cm_mgmt_tx_status(struct wlan_objmgr_vdev *vdev,
+				  uint64_t cookie, const uint8_t *buf,
+				  uint32_t len, bool ack);
 #endif /* __WLAN_CM_UCFG_API_H */

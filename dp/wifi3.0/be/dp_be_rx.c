@@ -278,6 +278,114 @@ static inline void dp_rx_vdev_flush(struct dp_soc *soc, uint8_t rx_pkt_vdev_map,
 	}
 }
 
+#ifdef DP_RX_RING_DESC_SANITY_CHECK
+void dp_srng_rx_ring_desc_mark_invalid_be(struct dp_soc *soc,
+					  struct dp_srng *srng)
+{
+	uint8_t *desc = srng->base_vaddr_aligned;
+	uint32_t num_entries = srng->num_entries;
+	uint32_t entry_size;
+	int i;
+
+	if (!num_entries) {
+		dp_err("srng num_entries is 0");
+		return;
+	}
+
+	entry_size = srng->alloc_size / num_entries;
+
+	for (i = 0; i < num_entries; i++) {
+		hal_rx_set_reo_desc_va_63_32(desc, DP_RX_DESC_BUFF_VA_32BITS_HI_INVALIDATE);
+		desc += entry_size;
+	}
+}
+#endif /* DP_RX_RING_DESC_SANITY_CHECK */
+
+/*
+ * dp_rx_mark_nbuf_for_trace() / dp_rx_set_nbuf_band_be() /
+ * dp_rx_update_proto_stats_recv() / dp_rx_update_rx_success_stats() /
+ * dp_rx_update_proto_stats_sent() — fast-comp wrappers.
+ *
+ * When WLAN_FAST_L2L_RX is defined these compile to
+ * empty inlines so the hot loop stays #ifdef-free.
+ */
+#ifdef WLAN_FAST_L2L_RX
+static inline void
+dp_rx_mark_nbuf_for_trace(qdf_nbuf_t nbuf)
+{
+}
+
+static inline void
+dp_rx_set_nbuf_band_be(qdf_nbuf_t nbuf,
+		       struct dp_txrx_peer *txrx_peer, uint8_t link_id)
+{
+}
+
+static inline void
+dp_rx_update_proto_stats_recv(struct dp_soc *soc,
+			      struct dp_txrx_peer *txrx_peer, uint8_t link_id,
+			      qdf_nbuf_t nbuf, uint8_t *rx_tlv_hdr)
+{
+}
+
+static inline void
+dp_rx_update_rx_success_stats(struct dp_txrx_peer *txrx_peer,
+			      qdf_nbuf_t nbuf, uint8_t link_id)
+{
+}
+
+static inline void
+dp_rx_update_proto_stats_sent(struct dp_soc *soc,
+			      struct dp_txrx_peer *txrx_peer, uint8_t link_id,
+			      qdf_nbuf_t nbuf, uint8_t *rx_tlv_hdr)
+{
+}
+#else /* WLAN_FAST_L2L_RX */
+static inline void
+dp_rx_mark_nbuf_for_trace(qdf_nbuf_t nbuf)
+{
+	QDF_NBUF_CB_DP_TRACE_PRINT(nbuf) = false;
+	qdf_dp_trace_set_track(nbuf, QDF_RX);
+	QDF_NBUF_CB_RX_DP_TRACE(nbuf) = 1;
+	QDF_NBUF_CB_RX_PACKET_TRACK(nbuf) = QDF_NBUF_RX_PKT_DATA_TRACK;
+}
+
+static inline void
+dp_rx_set_nbuf_band_be(qdf_nbuf_t nbuf,
+		       struct dp_txrx_peer *txrx_peer, uint8_t link_id)
+{
+	dp_rx_set_nbuf_band(nbuf, txrx_peer, link_id);
+}
+
+static inline void
+dp_rx_update_proto_stats_recv(struct dp_soc *soc,
+			      struct dp_txrx_peer *txrx_peer, uint8_t link_id,
+			      qdf_nbuf_t nbuf, uint8_t *rx_tlv_hdr)
+{
+	dp_rx_update_protocol_stats_wrapper(soc, txrx_peer, link_id,
+					    nbuf, rx_tlv_hdr,
+					    RX_RECV_FROM_HW);
+}
+
+static inline void
+dp_rx_update_rx_success_stats(struct dp_txrx_peer *txrx_peer,
+			      qdf_nbuf_t nbuf, uint8_t link_id)
+{
+	DP_PEER_PER_PKT_STATS_INC_PKT(txrx_peer, rx.rx_success, 1,
+				      QDF_NBUF_CB_RX_PKT_LEN(nbuf), link_id);
+}
+
+static inline void
+dp_rx_update_proto_stats_sent(struct dp_soc *soc,
+			      struct dp_txrx_peer *txrx_peer, uint8_t link_id,
+			      qdf_nbuf_t nbuf, uint8_t *rx_tlv_hdr)
+{
+	dp_rx_update_protocol_stats_wrapper(soc, txrx_peer, link_id,
+					    nbuf, rx_tlv_hdr,
+					    RX_SENT_TO_STACK);
+}
+#endif /* WLAN_FAST_L2L_RX */
+
 #ifndef CONFIG_BORON
 uint32_t dp_rx_process_be(struct dp_intr *int_ctx,
 			  hal_ring_handle_t hal_ring_hdl, uint8_t reo_ring_num,
@@ -441,9 +549,21 @@ more_data:
 			break;
 		}
 
+		status = dp_rx_ring_desc_validate(ring_desc);
+		if (qdf_unlikely(QDF_IS_STATUS_ERROR(status))) {
+			if (QDF_IS_STATUS_SUCCESS(dp_rx_stale_entry_handle(soc, reo_ring_num))) {
+				hal_srng_dst_dec_tp(hal_soc, hal_ring_hdl);
+				break;
+			}
+			DP_STATS_INC(soc, rx.err.stale_rx_desc, 1);
+			continue;
+		}
+
 		rx_desc = (struct dp_rx_desc *)
 				hal_rx_get_reo_desc_va(ring_desc);
 		dp_rx_desc_sw_cc_check(soc, rx_buf_cookie, &rx_desc);
+
+		dp_rx_reset_stale_entry_detection(soc, reo_ring_num);
 
 		status = dp_rx_desc_sanity(soc, hal_soc, hal_ring_hdl,
 					   ring_desc, rx_desc);
@@ -458,6 +578,7 @@ more_data:
 					&tail[rx_desc->chip_id][rx_desc->pool_id],
 					rx_desc);
 			}
+			dp_rx_ring_desc_invalidate(ring_desc);
 			continue;
 		}
 
@@ -474,6 +595,7 @@ more_data:
 			dp_info_rl("Reaping rx_desc not in use!");
 			dp_rx_dump_info_and_assert(soc, hal_ring_hdl,
 						   ring_desc, rx_desc);
+			dp_rx_ring_desc_invalidate(ring_desc);
 			continue;
 		}
 
@@ -484,6 +606,7 @@ more_data:
 			dp_rx_dump_info_and_assert(soc, hal_ring_hdl,
 						   ring_desc, rx_desc);
 			rx_desc->in_err_state = 1;
+			dp_rx_ring_desc_invalidate(ring_desc);
 			continue;
 		}
 
@@ -523,10 +646,10 @@ more_data:
 				 * available and number of buffers needed to
 				 * reap this MPDU
 				 */
-				if ((QDF_NBUF_CB_RX_PKT_LEN(rx_desc->nbuf) /
-				     (buf_size -
-				      soc->rx_pkt_tlv_size) + 1) >
-				    num_pending) {
+				if (!dp_rx_can_reap_all_frags(soc, hal_ring_hdl,
+							      num_pending,
+							      num_entries_avail
+							      )) {
 					DP_STATS_INC(soc,
 						     rx.msdu_scatter_wait_break,
 						     1);
@@ -575,9 +698,11 @@ more_data:
 			       soc->stats.rx.err.msdu_done_fail);
 			dp_rx_msdu_done_fail_event_record(soc, rx_desc,
 							  rx_desc->nbuf);
+			dp_rx_ring_desc_invalidate(ring_desc);
 			continue;
 		}
 
+		dp_rx_ring_desc_invalidate(ring_desc);
 		if (!is_prev_msdu_last &&
 		    !(qdf_nbuf_is_rx_chfrag_cont(rx_desc->nbuf)))
 			is_prev_msdu_last = true;
@@ -666,13 +791,6 @@ done:
 	while (nbuf) {
 		next = nbuf->next;
 		dp_rx_prefetch_nbuf_data_be(nbuf, next);
-		if (qdf_unlikely(dp_rx_is_raw_frame_dropped(nbuf))) {
-			nbuf = next;
-			dp_verbose_debug("drop raw frame");
-			DP_STATS_INC(soc, rx.err.raw_frm_drop, 1);
-			continue;
-		}
-
 		rx_tlv_hdr = qdf_nbuf_data(nbuf);
 		vdev_id = QDF_NBUF_CB_RX_VDEV_ID(nbuf);
 		peer_id = dp_rx_get_peer_id_be(nbuf);
@@ -730,6 +848,13 @@ done:
 			enh_flag = rx_pdev->enhanced_stats_en;
 		}
 
+		if (qdf_unlikely(dp_rx_is_raw_frame_dropped(vdev, nbuf))) {
+			nbuf = next;
+			dp_verbose_debug("drop raw frame");
+			DP_STATS_INC(soc, rx.err.raw_frm_drop, 1);
+			continue;
+		}
+
 		/*
 		 * Save the vdev_ids for which we received packets.
 		 * This will be used to issue a flush at the end of context.
@@ -737,11 +862,7 @@ done:
 		rx_pkt_vdev_map |= BIT(vdev->vdev_id);
 
 		if (txrx_peer) {
-			QDF_NBUF_CB_DP_TRACE_PRINT(nbuf) = false;
-			qdf_dp_trace_set_track(nbuf, QDF_RX);
-			QDF_NBUF_CB_RX_DP_TRACE(nbuf) = 1;
-			QDF_NBUF_CB_RX_PACKET_TRACK(nbuf) =
-				QDF_NBUF_RX_PKT_DATA_TRACK;
+			dp_rx_mark_nbuf_for_trace(nbuf);
 		}
 
 		rx_bufs_used++;
@@ -755,7 +876,7 @@ done:
 			link_id = 0;
 		}
 
-		dp_rx_set_nbuf_band(nbuf, txrx_peer, link_id);
+		dp_rx_set_nbuf_band_be(nbuf, txrx_peer, link_id);
 
 		/* when hlos tid override is enabled, save tid in
 		 * skb->priority
@@ -868,10 +989,17 @@ done:
 			qdf_nbuf_set_pktlen(nbuf, pkt_len);
 			dp_rx_skip_tlvs(soc, nbuf, l3_pad);
 
-			dp_rx_update_protocol_stats_wrapper(soc, txrx_peer,
-							    link_id, nbuf,
-							    rx_tlv_hdr,
-							    RX_RECV_FROM_HW);
+			dp_rx_update_proto_stats_recv(soc, txrx_peer, link_id,
+						      nbuf, rx_tlv_hdr);
+		}
+
+		if (vdev->opmode == wlan_op_mode_passthru) {
+			if (next)
+				qdf_nbuf_set_next(nbuf, NULL);
+			dp_rx_deliver_raw_passthru(soc, vdev, txrx_peer, nbuf,
+						   rx_tlv_hdr);
+			nbuf = next;
+			continue;
 		}
 
 		dp_rx_send_pktlog(soc, rx_pdev, nbuf, QDF_TX_RX_STATUS_OK);
@@ -1016,10 +1144,7 @@ done:
 		DP_PEER_TO_STACK_INCC_PKT(txrx_peer, 1,
 					  QDF_NBUF_CB_RX_PKT_LEN(nbuf),
 					  enh_flag);
-		DP_PEER_PER_PKT_STATS_INC_PKT(txrx_peer,
-					      rx.rx_success, 1,
-					      QDF_NBUF_CB_RX_PKT_LEN(nbuf),
-					      link_id);
+		dp_rx_update_rx_success_stats(txrx_peer, nbuf, link_id);
 
 		if (qdf_unlikely(txrx_peer->in_twt))
 			DP_PEER_PER_PKT_STATS_INC_PKT(txrx_peer,
@@ -1028,9 +1153,8 @@ done:
 						      link_id);
 
 		tid_stats->delivered_to_stack++;
-		dp_rx_update_protocol_stats_wrapper(soc, txrx_peer,
-						    link_id, nbuf, rx_tlv_hdr,
-						    RX_SENT_TO_STACK);
+		dp_rx_update_proto_stats_sent(soc, txrx_peer, link_id,
+					      nbuf, rx_tlv_hdr);
 		nbuf = next;
 	}
 
@@ -1313,7 +1437,7 @@ QDF_STATUS dp_wbm_get_rx_desc_from_hal_desc_be(struct dp_soc *soc,
 struct dp_rx_desc *dp_rx_desc_cookie_2_va_be(struct dp_soc *soc,
 					     uint32_t cookie)
 {
-	return (struct dp_rx_desc *)dp_cc_desc_find(soc, cookie);
+	return (struct dp_rx_desc *)dp_cc_desc_find_validate(soc, cookie);
 }
 
 #if defined(WLAN_FEATURE_11BE_MLO)
@@ -2247,6 +2371,7 @@ static bool dp_rx_chain_msdus_be(struct dp_soc *soc, qdf_nbuf_t nbuf,
 }
 #endif
 
+#ifndef CONFIG_BORON
 qdf_nbuf_t
 dp_rx_wbm_err_reap_desc_be(struct dp_intr *int_ctx, struct dp_soc *soc,
 			   hal_ring_handle_t hal_ring_hdl, uint32_t quota,
@@ -2472,6 +2597,7 @@ done:
 	}
 	return nbuf_head;
 }
+#endif /* CONFIG_BORON */
 
 #ifdef WLAN_FEATURE_11BE_MLO
 /**
@@ -2611,6 +2737,16 @@ dp_rx_null_q_desc_handle_be(struct dp_soc *soc, qdf_nbuf_t nbuf,
 		dp_err_rl("Null vdev!");
 		DP_STATS_INC(soc, rx.err.invalid_vdev, 1);
 		goto drop_nbuf;
+	}
+
+	if (vdev->opmode == wlan_op_mode_passthru) {
+		dp_rx_skip_tlvs(soc, nbuf,
+				hal_rx_msdu_end_l3_hdr_padding_get(soc->hal_soc,
+								   rx_tlv_hdr));
+		dp_rx_deliver_raw_passthru(soc, vdev, txrx_peer, nbuf,
+					   rx_tlv_hdr);
+
+		return QDF_STATUS_SUCCESS;
 	}
 
 	/*
@@ -2765,7 +2901,7 @@ dp_rx_null_q_desc_handle_be(struct dp_soc *soc, qdf_nbuf_t nbuf,
 	if (qdf_unlikely(vdev->rx_decap_type == htt_cmn_pkt_type_raw)) {
 		qdf_nbuf_set_raw_frame(nbuf, 1);
 		qdf_nbuf_set_next(nbuf, NULL);
-		dp_rx_deliver_raw(vdev, nbuf, txrx_peer, link_id);
+		dp_rx_deliver_raw(vdev, nbuf, txrx_peer, link_id, rx_tlv_hdr);
 	} else {
 		enh_flag = vdev->pdev->enhanced_stats_en;
 		qdf_nbuf_set_next(nbuf, NULL);
@@ -2884,13 +3020,6 @@ dp_dal_rx_process_nbuf_list_be(struct dp_soc *soc, qdf_nbuf_t nbuf_list,
 	while (nbuf) {
 		next = qdf_nbuf_next(nbuf);
 
-		if (qdf_unlikely(dp_rx_is_raw_frame_dropped(nbuf))) {
-			nbuf = next;
-			dp_verbose_debug("drop raw frame");
-			DP_STATS_INC(soc, rx.err.raw_frm_drop, 1);
-			continue;
-		}
-
 		rx_tlv_hdr = qdf_nbuf_data(nbuf);
 		vdev_id = QDF_NBUF_CB_RX_VDEV_ID(nbuf);
 		peer_id = dp_rx_get_peer_id_be(nbuf);
@@ -2946,6 +3075,13 @@ dp_dal_rx_process_nbuf_list_be(struct dp_soc *soc, qdf_nbuf_t nbuf_list,
 				continue;
 			}
 			enh_flag = rx_pdev->enhanced_stats_en;
+		}
+
+		if (qdf_unlikely(dp_rx_is_raw_frame_dropped(vdev, nbuf))) {
+			nbuf = next;
+			dp_verbose_debug("drop raw frame");
+			DP_STATS_INC(soc, rx.err.raw_frm_drop, 1);
+			continue;
 		}
 
 		/* Save vdev_ids for flushing */
@@ -3066,6 +3202,15 @@ dp_dal_rx_process_nbuf_list_be(struct dp_soc *soc, qdf_nbuf_t nbuf_list,
 							    RX_RECV_FROM_HW);
 		}
 
+		if (vdev->opmode == wlan_op_mode_passthru) {
+			if (next)
+				qdf_nbuf_set_next(nbuf, NULL);
+			dp_rx_deliver_raw_passthru(soc, vdev, txrx_peer, nbuf,
+						   rx_tlv_hdr);
+			nbuf = next;
+			continue;
+		}
+
 		dp_rx_send_pktlog(soc, rx_pdev, nbuf, QDF_TX_RX_STATUS_OK);
 
 		/* Drop non-EAPOL frames from unauthorized peer */
@@ -3180,6 +3325,7 @@ dp_dal_rx_process_nbuf_list_be(struct dp_soc *soc, qdf_nbuf_t nbuf_list,
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifndef CONFIG_BORON
 /**
  * dp_rx_validate_and_fetch_rx_desc_be() - BE-specific RX descriptor validation
  * @soc: DP SOC context
@@ -3278,4 +3424,5 @@ err_free_desc:
 					 rx_desc->pool_id, rx_desc_pool);
 	return NULL;
 }
+#endif /* !CONFIG_BORON */
 #endif /* FEATURE_DAL_DP_SUPPORT */

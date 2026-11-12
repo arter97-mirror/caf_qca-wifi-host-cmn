@@ -344,7 +344,59 @@ osif_cm_send_keys_cb(struct wlan_objmgr_vdev *vdev, uint8_t key_index,
 				       cipher_type);
 }
 
+static QDF_STATUS
+osif_cm_mgmt_tx_status_cb(struct wlan_objmgr_vdev *vdev, uint64_t cookie,
+			  const uint8_t *buf, uint32_t len, bool ack)
+{
+	if (!cookie || !buf || !len)
+		return QDF_STATUS_E_INVAL;
+
+	if (!osif_cm_legacy_ops || !osif_cm_legacy_ops->mgmt_tx_status_cb)
+		return QDF_STATUS_E_FAILURE;
+
+	return osif_cm_legacy_ops->mgmt_tx_status_cb(vdev, cookie, buf,
+						     len, ack);
+}
+
 #ifdef WLAN_FEATURE_11BE_MLO
+void
+osif_standby_link_reconfig_notify(struct wlan_objmgr_vdev *assoc_vdev,
+				  uint8_t link_id)
+{
+	struct vdev_osif_priv *osif_priv;
+	struct wireless_dev *wdev;
+	struct pdev_osif_priv *pdev_osif_priv;
+	struct wlan_objmgr_pdev *pdev;
+	uint16_t link_mask;
+
+	osif_priv = wlan_vdev_get_ospriv(assoc_vdev);
+	if (!osif_priv) {
+		osif_err("NULL osif priv");
+		return;
+	}
+
+	wdev = osif_priv->wdev;
+	if (!wdev || !wdev->netdev) {
+		osif_err("NULL wdev or netdev");
+		return;
+	}
+
+	pdev = wlan_vdev_get_pdev(assoc_vdev);
+	if (!pdev)
+		return;
+
+	pdev_osif_priv = wlan_pdev_get_ospriv(pdev);
+	if (!pdev_osif_priv || !pdev_osif_priv->wiphy)
+		return;
+
+	link_mask = 1 << link_id;
+	osif_debug("assoc_vdev %d: notify cfg80211 links_removed link_id %d mask 0x%x",
+		   wlan_vdev_get_id(assoc_vdev), link_id, link_mask);
+	osif_wiphy_lock(pdev_osif_priv->wiphy, NULL);
+	wlan_cfg80211_links_removed(wdev->netdev, link_mask);
+	osif_wiphy_unlock(pdev_osif_priv->wiphy, NULL);
+}
+
 /**
  * osif_link_reconfig_notify_cb() - Link reconfig notify callback
  * @vdev: vdev pointer
@@ -379,8 +431,8 @@ osif_link_reconfig_notify_cb(struct wlan_objmgr_vdev *vdev)
 	}
 
 	wdev = osif_priv->wdev;
-	if (!wdev) {
-		osif_err("wdev is null");
+	if (!wdev || !wdev->netdev) {
+		osif_err("NULL wdev or netdev");
 		return QDF_STATUS_E_INVAL;
 	}
 	pdev = wlan_vdev_get_pdev(assoc_vdev);
@@ -434,6 +486,10 @@ osif_link_reconfig_notify_cb(struct wlan_objmgr_vdev *vdev)
 	}
 
 	wlan_cfg80211_vendor_event(vendor_event, GFP_KERNEL);
+
+	osif_wiphy_lock(pdev_osif_priv->wiphy, NULL);
+	wlan_cfg80211_links_removed(wdev->netdev, link_mask);
+	osif_wiphy_unlock(pdev_osif_priv->wiphy, NULL);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -696,6 +752,7 @@ static void osif_cm_perfd_reset_cpufreq_ctrl_cb(void)
 
 static struct mlme_cm_ops cm_ops = {
 	.mlme_cm_connect_active_notify_cb = osif_cm_connect_active_notify,
+	.mlme_cm_connect_start_notify_cb  = osif_cm_connect_start_notify,
 	.mlme_cm_connect_complete_cb = osif_cm_connect_complete_cb,
 	.mlme_cm_failed_candidate_cb = osif_cm_failed_candidate_cb,
 	.mlme_cm_update_id_and_src_cb = osif_cm_update_id_and_src_cb,
@@ -705,6 +762,7 @@ static struct mlme_cm_ops cm_ops = {
 	.mlme_cm_pmksa_candidate_notify_cb = osif_pmksa_candidate_notify_cb,
 	.mlme_cm_send_keys_cb = osif_cm_send_keys_cb,
 	.mlme_cm_link_reconfig_notify_cb = osif_link_reconfig_notify_cb,
+	.mlme_cm_mgmt_tx_status_cb = osif_cm_mgmt_tx_status_cb,
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 	.mlme_cm_roam_start_cb = osif_cm_roam_start_cb,
 	.mlme_cm_roam_abort_cb = osif_cm_roam_abort_cb,
@@ -793,6 +851,12 @@ void osif_cm_connect_active_notify(uint8_t vdev_id)
 {
 	if (osif_cm_legacy_ops && osif_cm_legacy_ops->connect_active_notify_cb)
 		osif_cm_legacy_ops->connect_active_notify_cb(vdev_id);
+}
+
+void osif_cm_connect_start_notify(uint8_t vdev_id)
+{
+	if (osif_cm_legacy_ops && osif_cm_legacy_ops->connect_start_notify_cb)
+		osif_cm_legacy_ops->connect_start_notify_cb(vdev_id);
 }
 
 QDF_STATUS osif_cm_connect_comp_ind(struct wlan_objmgr_vdev *vdev,

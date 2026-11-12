@@ -21,6 +21,7 @@
 #include "dp_types.h"
 #include "dp_tx.h"
 #include "dp_be_tx.h"
+#include <hal_be_tx.h>
 #include "dp_tx_desc.h"
 #include "hal_tx.h"
 #include <hal_be_api.h>
@@ -1833,8 +1834,17 @@ dp_tx_gen_hw_desc_be(struct dp_soc *soc, struct dp_vdev *vdev,
 	hal_tx_desc_set_lmac_id_be(soc->hal_soc, hal_tx_desc_cached,
 				   vdev->lmac_id);
 
-	hal_tx_desc_set_search_index_be(soc->hal_soc, hal_tx_desc_cached,
-					ast_idx);
+	/*
+	 * PEER_SEARCH_IDX or ast_idx will be valid only for packets on
+	 * PASSTHRU interface
+	 */
+	if (qdf_unlikely(QDF_NBUF_CB_PEER_SEARCH_IDX_VALID(tx_desc->nbuf)))
+		hal_tx_desc_set_search_index_be(soc->hal_soc,
+						hal_tx_desc_cached,
+						QDF_NBUF_CB_PEER_SEARCH_IDX_VALUE(tx_desc->nbuf));
+	else
+		hal_tx_desc_set_search_index_be(soc->hal_soc,
+						hal_tx_desc_cached, ast_idx);
 	/*
 	 * Bank_ID is used as DSCP_TABLE number in beryllium
 	 * So there is no explicit field used for DSCP_TID_TABLE_NUM.
@@ -2332,24 +2342,7 @@ QDF_STATUS dp_tx_compute_tx_delay_be(struct dp_soc *soc,
 	return dp_mlo_compute_hw_delay_us(soc, vdev, ts, delay_us);
 }
 
-static inline
-qdf_dma_addr_t dp_tx_nbuf_map_be(struct dp_vdev *vdev,
-				 struct dp_tx_desc_s *tx_desc,
-				 qdf_nbuf_t nbuf)
-{
-	qdf_nbuf_dma_clean_range_no_dsb((void *)nbuf->data,
-					(void *)(nbuf->data + 256));
-
-	return (qdf_dma_addr_t)qdf_mem_virt_to_phys(nbuf->data);
-}
-
-static inline
-void dp_tx_nbuf_unmap_be(struct dp_soc *soc,
-			 struct dp_tx_desc_s *desc)
-{
-}
-
-#ifdef QCA_DP_TX_NBUF_LIST_FREE
+#if defined(QCA_DP_TX_NBUF_LIST_FREE) && !defined(CONFIG_BORON)
 qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 			      qdf_nbuf_t nbuf)
 {
@@ -2366,7 +2359,7 @@ qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	uint32_t *hal_tx_desc_cached;
 	void *hal_tx_desc;
 	uint8_t tid = HTT_TX_EXT_TID_INVALID;
-	uint8_t xmit_type = qdf_nbuf_get_vdev_xmit_type(nbuf);
+	uint8_t xmit_type __maybe_unused = qdf_nbuf_get_vdev_xmit_type(nbuf);
 	uint8_t sawf_tid = HTT_TX_EXT_TID_INVALID;
 
 	if (qdf_unlikely(vdev_id >= MAX_VDEV_CNT))
@@ -2517,7 +2510,7 @@ release_desc:
 
 	return nbuf;
 }
-#endif
+#endif /* QCA_DP_TX_NBUF_LIST_FREE && !CONFIG_BORON */
 
 QDF_STATUS dp_tx_desc_pool_alloc_be(struct dp_soc *soc, uint32_t num_elem,
 				    uint8_t pool_id)
@@ -2853,6 +2846,7 @@ bool dp_dal_tx_comp_check_reserved_cookie_be(struct dp_soc *soc,
 }
 #endif
 
+#ifndef CONFIG_BORON
 /**
  * dp_tx_hw_desc_sync_be() - BE specific hw desc sync function
  * @hal_tx_desc_cached: cached descriptor in host memory
@@ -2897,4 +2891,5 @@ void dp_tx_desc_update_buffer_info_be(struct dp_soc *soc,
 				    tx_desc->dma_addr, bm_id, tx_desc->id,
 				    (tx_desc->flags & DP_TX_DESC_FLAG_FRAG));
 }
+#endif
 #endif

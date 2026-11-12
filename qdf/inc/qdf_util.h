@@ -28,9 +28,15 @@
 #include <i_qdf_util.h>
 
 #ifdef QCA_CONFIG_SMP
-#define QDF_MAX_AVAILABLE_CPU	NR_CPUS
+/*
+ * WLAN_MAX_CPUS is configured via Kconfig (CONFIG_WLAN_MAX_CPUS)
+ * with a default of 8. It caps NR_CPUS to avoid excessive static
+ * memory allocation when NR_CPUS is large on upstream kernels.
+ */
+#define QDF_MAX_AVAILABLE_CPU \
+	(NR_CPUS < WLAN_MAX_CPUS ? NR_CPUS : WLAN_MAX_CPUS)
 #else
-#define QDF_MAX_AVAILABLE_CPU	1
+#define QDF_MAX_AVAILABLE_CPU 1
 #endif
 
 typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
@@ -779,6 +785,28 @@ unsigned int qdf_get_hweight32(unsigned int w)
 	res = (res & 0x0F0F0F0F) + ((res >> 4) & 0x0F0F0F0F);
 	res = (res & 0x00FF00FF) + ((res >> 8) & 0x00FF00FF);
 	return (res & 0x0000FFFF) + ((res >> 16) & 0x0000FFFF);
+}
+
+/**
+ * qdf_get_hamming_weight() - count num of 1's in a given number
+ * @w: input bitmap
+ *
+ * Count num of bits set to 1 in number, supports upto 64-bit
+ *
+ * Return: num of 1's
+ */
+static inline
+unsigned int qdf_get_hamming_weight(uint64_t w)
+{
+	uint8_t count = 0;
+	uint64_t temp = w;
+
+	while (temp) {
+		count++;
+		temp &= temp - 1;
+	}
+
+	return count;
 }
 
 /**

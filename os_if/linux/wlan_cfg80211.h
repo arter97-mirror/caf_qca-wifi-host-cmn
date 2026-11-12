@@ -212,6 +212,10 @@
  * link state switch event
  * @QCA_NL80211_VENDOR_SUBCMD_EXTERNAL_AUTH_INDEX: Event index for external
  * authentication event.
+ * @QCA_NL80211_VENDOR_SUBCMD_TDLS_EVENT_INDEX: TDLS event index
+ * @QCA_NL80211_VENDOR_SUBCMD_TDLS_STATS_INDEX: TDLS stats event index
+ * @QCA_NL80211_VENDOR_SUBCMD_GVP_OPERATION_INDEX: Event index for GVP
+ * operation event.
  */
 
 enum qca_nl80211_vendor_subcmds_index {
@@ -367,6 +371,11 @@ enum qca_nl80211_vendor_subcmds_index {
 	QCA_NL80211_VENDOR_SUBCMD_LINK_STATE_CHANGE_INDEX,
 #endif
 	QCA_NL80211_VENDOR_SUBCMD_EXTERNAL_AUTH_INDEX,
+#ifdef FEATURE_TDLS_STATS_VENDOR_EVENTS
+	QCA_NL80211_VENDOR_SUBCMD_TDLS_EVENT_INDEX,
+	QCA_NL80211_VENDOR_SUBCMD_TDLS_STATS_INDEX,
+#endif /* FEATURE_TDLS_STATS_VENDOR_EVENTS */
+	QCA_NL80211_VENDOR_SUBCMD_GVP_OPERATION_INDEX,
 };
 
 #if !defined(SUPPORT_WDEV_CFG80211_VENDOR_EVENT_ALLOC) && \
@@ -704,6 +713,20 @@ static inline void wlan_cfg80211_unregister_netdevice(struct net_device *dev)
 static inline void wlan_cfg80211_unregister_netdevice(struct net_device *dev)
 {
 	unregister_netdevice(dev);
+}
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)  || \
+	(defined CFG80211_SETUP_LINK_RECONFIG_SUPPORT))
+static inline void wlan_cfg80211_links_removed(struct net_device *dev,
+					       u16 link_mask)
+{
+	cfg80211_links_removed(dev, link_mask);
+}
+#else
+static inline void wlan_cfg80211_links_removed(struct net_device *dev,
+					       u16 link_mask)
+{
 }
 #endif
 

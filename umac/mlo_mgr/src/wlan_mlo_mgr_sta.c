@@ -232,7 +232,7 @@ mlo_sta_allocate_shared_roam_objects(struct wlan_objmgr_vdev *vdev,
 	if (!sta_ctx->shared_mlme_roam) {
 		mlo_err("Failed to allocate shared_mlme_roam");
 		wlan_cm_rso_config_deinit(&sta_ctx->roam_ext_obj->rso_cfg);
-		qdf_mem_free(sta_ctx->roam_ext_obj);
+		qdf_mem_common_free(sta_ctx->roam_ext_obj);
 		sta_ctx->roam_ext_obj = NULL;
 		return QDF_STATUS_E_NOMEM;
 	}
@@ -301,14 +301,14 @@ mlo_sta_free_shared_roam_objects(struct wlan_mlo_dev_context *ml_dev)
 		mlo_debug("Freeing roam_ext_obj=%pK",
 			  sta_ctx->roam_ext_obj);
 		wlan_cm_rso_config_deinit(&sta_ctx->roam_ext_obj->rso_cfg);
-		qdf_mem_free(sta_ctx->roam_ext_obj);
+		qdf_mem_common_free(sta_ctx->roam_ext_obj);
 		sta_ctx->roam_ext_obj = NULL;
 	}
 
 	if (sta_ctx->shared_mlme_roam) {
 		mlo_debug("Freeing shared_mlme_roam=%pK",
 			  sta_ctx->shared_mlme_roam);
-		qdf_mem_free(sta_ctx->shared_mlme_roam);
+		qdf_mem_common_free(sta_ctx->shared_mlme_roam);
 		sta_ctx->shared_mlme_roam = NULL;
 	}
 	mlo_debug("Freed all shared roaming objects");
@@ -847,7 +847,7 @@ QDF_STATUS mlo_set_cu_bpcc(struct wlan_objmgr_vdev *vdev,
 		return QDF_STATUS_E_INVAL;
 	}
 
-	link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[0];
+	link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 	for (idx = 0; idx < WLAN_MAX_ML_BSS_LINKS; idx++) {
 		if (link_info[idx].link_id == link_id) {
 			link_info[idx].bpcc = bpcc;
@@ -876,7 +876,7 @@ QDF_STATUS mlo_get_cu_bpcc(struct wlan_objmgr_vdev *vdev,
 		return QDF_STATUS_E_INVAL;
 	}
 
-	link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[0];
+	link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 	for (idx = 0; idx < WLAN_MAX_ML_BSS_LINKS; idx++) {
 		if (link_info[idx].link_id == link_id) {
 			*bpcc = link_info[idx].bpcc;
@@ -888,7 +888,7 @@ QDF_STATUS mlo_get_cu_bpcc(struct wlan_objmgr_vdev *vdev,
 }
 
 #ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
-static void mlo_clear_sta_key_mgmt(struct wlan_objmgr_vdev *vdev)
+void mlo_clear_sta_key_mgmt(struct wlan_objmgr_vdev *vdev)
 {
 	struct wlan_mlo_dev_context *mlo_dev_ctx = NULL;
 	struct wlan_mlo_sta *sta_ctx = NULL;
@@ -910,7 +910,7 @@ static void mlo_clear_sta_key_mgmt(struct wlan_objmgr_vdev *vdev)
 }
 
 #else
-static void mlo_clear_sta_key_mgmt(struct wlan_objmgr_vdev *vdev)
+void mlo_clear_sta_key_mgmt(struct wlan_objmgr_vdev *vdev)
 {
 }
 #endif
@@ -1636,7 +1636,7 @@ mlo_mgr_validate_connection_partner_links(struct wlan_objmgr_vdev *vdev,
 	 * This code is not to be executed for roaming cases as the order may
 	 * change from any previous link switches.
 	 */
-	link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[1];
+	link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[1];
 	for (idx = 1; idx < WLAN_MAX_ML_BSS_LINKS; idx++) {
 		if (qdf_is_macaddr_zero(&link_info->ap_link_addr))
 			goto next_link;
@@ -3660,7 +3660,7 @@ uint8_t mlo_get_sta_num_links(struct wlan_mlo_dev_context *mld_ctx)
 	struct mlo_link_info *link_info;
 
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++) {
-		link_info = &mld_ctx->link_ctx->links_info[i];
+		link_info = &mld_ctx->sta_ctx->links_info[i];
 		if (qdf_is_macaddr_zero(&link_info->ap_link_addr) ||
 		    qdf_is_macaddr_zero(&link_info->link_addr))
 			continue;
@@ -3696,7 +3696,7 @@ uint8_t mlo_get_ml_links_info(struct wlan_objmgr_psoc *psoc,
 		goto rel_ref;
 
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++) {
-		link_i = &mld_ctx->link_ctx->links_info[i];
+		link_i = &mld_ctx->sta_ctx->links_info[i];
 		if (qdf_is_macaddr_zero(&link_i->ap_link_addr) ||
 		    qdf_is_macaddr_zero(&link_i->link_addr))
 			continue;
@@ -3781,7 +3781,7 @@ mlo_get_standby_mlo_link_chan_in_freq_range(struct wlan_objmgr_psoc *psoc,
 		}
 
 		/* Check all links for standby links */
-		ml_link_info = &mlo_dev_ctx->link_ctx->links_info[0];
+		ml_link_info = &mlo_dev_ctx->sta_ctx->links_info[0];
 		for (link_iter = 0; link_iter < WLAN_MAX_ML_BSS_LINKS;
 		     link_iter++) {
 			/* Skip unconfigured links */
@@ -3817,3 +3817,88 @@ mlo_get_standby_mlo_link_chan_in_freq_range(struct wlan_objmgr_psoc *psoc,
 }
 
 #endif
+
+#ifdef WLAN_FEATURE_11BN_ECU
+QDF_STATUS mlo_set_ecu_ebpcc(struct wlan_objmgr_vdev *vdev,
+			     uint8_t link_id, uint8_t ebpcc)
+{
+	struct wlan_mlo_dev_context *mlo_dev_ctx;
+	struct mlo_link_info *link_info;
+	uint8_t idx;
+	QDF_STATUS status = QDF_STATUS_E_INVAL;
+
+	mlo_dev_ctx = vdev->mlo_dev_ctx;
+	if (!mlo_dev_ctx) {
+		mlo_debug("ML dev ctx is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!mlo_dev_ctx->sta_ctx) {
+		mlo_debug("ML sta ctx is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (link_id >= WLAN_MAX_ML_BSS_LINKS) {
+		mlo_debug("Invalid link_id %u (max %u)", link_id,
+			  WLAN_MAX_ML_BSS_LINKS - 1);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	mlo_dev_lock_acquire(mlo_dev_ctx);
+	link_info = &mlo_dev_ctx->sta_ctx->links_info[0];
+	for (idx = 0; idx < WLAN_MAX_ML_BSS_LINKS; idx++) {
+		if (link_info[idx].link_id == link_id) {
+			link_info[idx].ebpcc = ebpcc;
+			status = QDF_STATUS_SUCCESS;
+			break;
+		}
+	}
+	mlo_dev_lock_release(mlo_dev_ctx);
+
+	return status;
+}
+
+QDF_STATUS mlo_get_ecu_ebpcc(struct wlan_objmgr_vdev *vdev,
+			     uint8_t link_id, uint8_t *ebpcc)
+{
+	struct wlan_mlo_dev_context *mlo_dev_ctx;
+	struct mlo_link_info *link_info;
+	uint8_t idx;
+	QDF_STATUS status = QDF_STATUS_E_INVAL;
+
+	if (!ebpcc) {
+		mlo_debug("ebpcc output pointer is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	mlo_dev_ctx = vdev->mlo_dev_ctx;
+	if (!mlo_dev_ctx) {
+		mlo_debug("ML dev ctx is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!mlo_dev_ctx->sta_ctx) {
+		mlo_debug("ML sta ctx is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (link_id >= WLAN_MAX_ML_BSS_LINKS) {
+		mlo_debug("Invalid link_id %u (max %u)", link_id,
+			  WLAN_MAX_ML_BSS_LINKS - 1);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	mlo_dev_lock_acquire(mlo_dev_ctx);
+	link_info = &mlo_dev_ctx->sta_ctx->links_info[0];
+	for (idx = 0; idx < WLAN_MAX_ML_BSS_LINKS; idx++) {
+		if (link_info[idx].link_id == link_id) {
+			*ebpcc = link_info[idx].ebpcc;
+			status = QDF_STATUS_SUCCESS;
+			break;
+		}
+	}
+	mlo_dev_lock_release(mlo_dev_ctx);
+
+	return status;
+}
+#endif /* WLAN_FEATURE_11BN_ECU */

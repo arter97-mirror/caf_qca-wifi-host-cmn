@@ -95,16 +95,32 @@ struct dal_tx_rate_stats_info {
 			 transmit_stbc                                           :  1,
 			 transmit_ldpc                                           :  1,
 			 transmit_sgi                                            :  2,
+#ifdef CONFIG_BORON
+			transmit_mcs                                     :  5,
+			unequal_modulation_info                          :  3,
+			ofdma_transmission                               :  1,
+			reserved_0a                                      :  4,
+			tones_in_ru                                      :  4,
+#else
 			 transmit_mcs                                            :  4,
 			 ofdma_transmission                                      :  1,
 			 tones_in_ru                                             : 12,
+#endif
 			 transmit_nss                                            :  3;
 	uint32_t ppdu_transmission_tsf                                   : 32;
-#else
+#else /* WIFI_BIT_ORDER_BIG_ENDIAN */
 	 uint32_t transmit_nss                                            :  3,
+#ifdef CONFIG_BORON
+			tones_in_ru                                     :  4,
+			reserved_0a                                     :  4,
+			ofdma_transmission                              :  1,
+			unequal_modulation_info                         :  3,
+			transmit_mcs                                    :  5,
+#else
 			  tones_in_ru                                             : 12,
 			  ofdma_transmission                                      :  1,
 			  transmit_mcs                                            :  4,
+#endif
 			  transmit_sgi                                            :  2,
 			  transmit_ldpc                                           :  1,
 			  transmit_stbc                                           :  1,
@@ -145,6 +161,34 @@ struct dal_tx_rate_stats_info {
 #define TX_RATE_STATS_INFO_TRANSMIT_SGI_MSB                                         11
 #define TX_RATE_STATS_INFO_TRANSMIT_SGI_MASK                                        0x00000c00
 
+#ifdef CONFIG_BORON
+#define TX_RATE_STATS_INFO_TRANSMIT_MCS_OFFSET                     0x00000000
+#define TX_RATE_STATS_INFO_TRANSMIT_MCS_LSB                        12
+#define TX_RATE_STATS_INFO_TRANSMIT_MCS_MSB                        16
+#define TX_RATE_STATS_INFO_TRANSMIT_MCS_MASK                       0x0001f000
+
+#define TX_RATE_STATS_INFO_UNEQUAL_MODULATION_INFO_OFFSET          0x00000000
+#define TX_RATE_STATS_INFO_UNEQUAL_MODULATION_INFO_LSB             17
+#define TX_RATE_STATS_INFO_UNEQUAL_MODULATION_INFO_MSB             19
+#define TX_RATE_STATS_INFO_UNEQUAL_MODULATION_INFO_MASK            0x000e0000
+
+#define TX_RATE_STATS_INFO_OFDMA_TRANSMISSION_OFFSET               0x00000000
+#define TX_RATE_STATS_INFO_OFDMA_TRANSMISSION_LSB                  20
+#define TX_RATE_STATS_INFO_OFDMA_TRANSMISSION_MSB                  20
+#define TX_RATE_STATS_INFO_OFDMA_TRANSMISSION_MASK                 0x00100000
+
+#define TX_RATE_STATS_INFO_RESERVED_0A_OFFSET                      0x00000000
+#define TX_RATE_STATS_INFO_RESERVED_0A_LSB                         21
+#define TX_RATE_STATS_INFO_RESERVED_0A_MSB                         24
+#define TX_RATE_STATS_INFO_RESERVED_0A_MASK                        0x01e00000
+
+#define TX_RATE_STATS_INFO_TONES_IN_RU_OFFSET                      0x00000000
+#define TX_RATE_STATS_INFO_TONES_IN_RU_LSB                         25
+#define TX_RATE_STATS_INFO_TONES_IN_RU_MSB                         28
+#define TX_RATE_STATS_INFO_TONES_IN_RU_MASK                        0x1e000000
+
+#else
+
 #define TX_RATE_STATS_INFO_TRANSMIT_MCS_OFFSET                                      0x00000000
 #define TX_RATE_STATS_INFO_TRANSMIT_MCS_LSB                                         12
 #define TX_RATE_STATS_INFO_TRANSMIT_MCS_MSB                                         15
@@ -159,6 +203,7 @@ struct dal_tx_rate_stats_info {
 #define TX_RATE_STATS_INFO_TONES_IN_RU_LSB                                          17
 #define TX_RATE_STATS_INFO_TONES_IN_RU_MSB                                          28
 #define TX_RATE_STATS_INFO_TONES_IN_RU_MASK                                         0x1ffe0000
+#endif
 
 #define TX_RATE_STATS_INFO_TRANSMIT_NSS_OFFSET                                      0x00000000
 #define TX_RATE_STATS_INFO_TRANSMIT_NSS_LSB                                         29
@@ -438,6 +483,7 @@ struct dal_tcl_data_cmd {
 #define TCL_DATA_CMD_LOOPING_COUNT_MSB                           31
 #define TCL_DATA_CMD_LOOPING_COUNT_MASK                          0xf0000000
 
+#ifndef CONFIG_BORON
 #define NUM_OF_DWORDS_WBM_RELEASE_RING_TX 8
 
 struct wbm_release_ring_tx {
@@ -685,6 +731,8 @@ struct wbm_release_ring_tx {
 #define WBM_RELEASE_RING_TX_LOOPING_COUNT_LSB                        28
 #define WBM_RELEASE_RING_TX_LOOPING_COUNT_MSB                        31
 #define WBM_RELEASE_RING_TX_LOOPING_COUNT_MASK                       0xf0000000
+
+#endif
 #define NUM_OF_DWORDS_RX_MPDU_DESC_INFO 2
 
 struct dal_rx_mpdu_desc_info {
@@ -898,6 +946,8 @@ struct dal_rx_msdu_desc_info {
 #define RX_MSDU_DESC_INFO_DECAP_FORMAT_LSB                     29
 #define RX_MSDU_DESC_INFO_DECAP_FORMAT_MSB                     30
 #define RX_MSDU_DESC_INFO_DECAP_FORMAT_MASK                    0x60000000
+
+#ifndef CONFIG_BORON
 /* REO destination ring*/
 #define NUM_OF_DWORDS_REO_DESTINATION_RING 8
 
@@ -1150,6 +1200,7 @@ struct dal_reo_destination_ring {
 #define REO_DESTINATION_RING_LOOPING_COUNT_MSB                                      31
 #define REO_DESTINATION_RING_LOOPING_COUNT_MASK                                     0xf0000000
 
+#endif
 /* 7 qwords for rx_mpdu_start without tag */
 #define MPDU_START_WMASK 0x07B8
 /* 8 qwords for rx_msdu_end without tag */
@@ -1236,14 +1287,25 @@ struct dal_rx_msdu_end_compact {
 					  ldpc                                 :  1,
 					  ip4_protocol_ip6_next_header         :  8;
 	/* qword-11 */
-			 uint32_t user_rssi                            :  8,
-					  pkt_type                             :  4,
-					  sgi                                  :  2,
-					  rate_mcs                             :  4,
-					  receive_bandwidth                    :  3,
-					  reception_type                       :  3,
-					  mimo_ss_bitmap                       :  7,
-					  msdu_done_copy                       :  1;
+#ifdef CONFIG_BORON
+		uint32_t user_rssi                                      :  8,
+			pkt_type                                        :  4,
+			sgi                                             :  2,
+			rate_mcs                                        :  5,
+			receive_bandwidth                               :  3,
+			reception_type                                  :  3,
+			mimo_ss_bitmap                                  :  6,
+			msdu_done_copy                                  :  1;
+#else
+		uint32_t user_rssi                                      :  8,
+			pkt_type                                        :  4,
+			sgi                                             :  2,
+			rate_mcs                                        :  4,
+			receive_bandwidth                               :  3,
+			reception_type                                  :  3,
+			mimo_ss_bitmap                                  :  7,
+			msdu_done_copy                                  :  1;
+#endif
 			 uint32_t flow_id_toeplitz                     : 32;
 	/* qword-15 */
 			 uint32_t first_mpdu                           :  1,
@@ -1439,14 +1501,25 @@ struct dal_rx_msdu_end_compact {
 					  decap_format                         :  2,
 					  msdu_number                          :  8;
 	/* qword-11 */
-			 uint32_t msdu_done_copy                       :  1,
-					  mimo_ss_bitmap                       :  7,
-					  reception_type                       :  3,
-					  receive_bandwidth                    :  3,
-					  rate_mcs                             :  4,
-					  sgi                                  :  2,
-					  pkt_type                             :  4,
-					  user_rssi                            :  8;
+#ifdef CONFIG_BORON
+			uint32_t msdu_done_copy                          :  1,
+			mimo_ss_bitmap                                   :  6,
+			reception_type                                   :  3,
+			receive_bandwidth                                :  3,
+			rate_mcs                                         :  5,
+			sgi                                              :  2,
+			pkt_type                                         :  4,
+			user_rssi                                        :  8;
+#else
+			uint32_t msdu_done_copy                          :  1,
+			mimo_ss_bitmap                                   :  7,
+			reception_type                                   :  3,
+			receive_bandwidth                                :  3,
+			rate_mcs                                         :  4,
+			sgi                                              :  2,
+			pkt_type                                         :  4,
+			user_rssi                                        :  8;
+#endif
 			 uint32_t flow_id_toeplitz                     : 32;
 	/* qword-15 */
 			 uint32_t fcs_err                              :  1,
@@ -1585,10 +1658,37 @@ struct dal_rx_pkt_tlvs {
 		BUFFER_ADDR_INFO_SW_BUFFER_COOKIE_MASK,	\
 		BUFFER_ADDR_INFO_SW_BUFFER_COOKIE_LSB))
 
-#define DAL_VNDR_HAL_RX_REO_BUF_COOKIE_GET(reo_desc)	\
-	(DAL_VNDR_HAL_RX_BUF_COOKIE_GET(&		\
-	(((struct dal_reo_destination_ring *)	\
+#ifdef CONFIG_BORON
+#define DAL_VNDR_HAL_RX_REO_BUF_COOKIE_GET(reo_desc)     \
+	(DAL_VNDR_HAL_RX_BUF_COOKIE_GET(&                \
+	(((struct dal_reo_destination_ring *)       \
+		reo_desc)->buf_or_link_desc_virt_addr_or_addr_info)))
+#define DAL_VNDR_HAL_RX_REO_BUFFER_ADDR_39_32_GET(reo_desc)     \
+	(DAL_VNDR_HAL_RX_BUFFER_ADDR_39_32_GET(&                        \
+	(((struct dal_reo_destination_ring *)           \
+		reo_desc)->buf_or_link_desc_virt_addr_or_addr_info)))
+
+#define DAL_VNDR_HAL_RX_REO_BUFFER_ADDR_31_0_GET(reo_desc)      \
+	(DAL_VNDR_HAL_RX_BUFFER_ADDR_31_0_GET(&                 \
+	(((struct dal_reo_destination_ring *)           \
+		reo_desc)->buf_or_link_desc_virt_addr_or_addr_info)))
+
+#else
+#define DAL_VNDR_HAL_RX_REO_BUF_COOKIE_GET(reo_desc)     \
+	(DAL_VNDR_HAL_RX_BUF_COOKIE_GET(&                \
+	(((struct dal_reo_destination_ring *)       \
 		reo_desc)->buf_or_link_desc_addr_info)))
+
+#define DAL_VNDR_HAL_RX_REO_BUFFER_ADDR_39_32_GET(reo_desc)     \
+	(DAL_VNDR_HAL_RX_BUFFER_ADDR_39_32_GET(&                        \
+	(((struct dal_reo_destination_ring *)           \
+		reo_desc)->buf_or_link_desc_addr_info)))
+
+#define DAL_VNDR_HAL_RX_REO_BUFFER_ADDR_31_0_GET(reo_desc)      \
+	(DAL_VNDR_HAL_RX_BUFFER_ADDR_31_0_GET(&                 \
+	(((struct dal_reo_destination_ring *)           \
+		reo_desc)->buf_or_link_desc_addr_info)))
+#endif
 
 #define DAL_VNDR_HAL_RX_MSDU_CONTINUATION_FLAG_GET(msdu_info_ptr)	\
 	((*DAL_VNDR_OFFSET_TO_WORD_PTR(msdu_info_ptr,			\
@@ -1653,13 +1753,4 @@ struct dal_rx_pkt_tlvs {
 #define DAL_VNDR_HAL_RX_TLV_MSDU_DONE_GET(_rx_pkt_tlv)	\
 	DAL_VNDR_HAL_RX_MSDU_END(_rx_pkt_tlv).msdu_done
 
-#define DAL_VNDR_HAL_RX_REO_BUFFER_ADDR_39_32_GET(reo_desc)	\
-	(DAL_VNDR_HAL_RX_BUFFER_ADDR_39_32_GET(&			\
-	(((struct dal_reo_destination_ring *)		\
-		reo_desc)->buf_or_link_desc_addr_info)))
-
-#define DAL_VNDR_HAL_RX_REO_BUFFER_ADDR_31_0_GET(reo_desc)	\
-	(DAL_VNDR_HAL_RX_BUFFER_ADDR_31_0_GET(&			\
-	(((struct dal_reo_destination_ring *)		\
-		reo_desc)->buf_or_link_desc_addr_info)))
 #endif /* _DAL_VNDR_HAL_DEFINES_BE_H_ */

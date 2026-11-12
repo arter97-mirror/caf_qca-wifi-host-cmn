@@ -100,10 +100,47 @@ do {                                                   \
 } while (0)
 #endif /* QCA_AC_BASED_FLOW_CONTROL */
 #else /* !QCA_LL_TX_FLOW_CONTROL_V2 */
+/*
+ * CONFIG_WLAN_TX_DESC_PER_CPU_LOCKLESS: eliminate TX desc pool spinlock when
+ * QCA_OL_TX_MULTIQ_SUPPORT is enabled.
+ *
+ * Why safe:
+ *   - MULTIQ assigns one desc pool per CPU (pool_id = qdf_get_cpu()).
+ *   - dp_tx_desc_alloc() is called from the transmit softirq; softirq on a
+ *     given CPU is non-preemptible relative to other softirqs on the same CPU.
+ *   - dp_tx_desc_free() / dp_tx_desc_free_list() run in the TX-completion
+ *     NAPI context, which is also pinned to a specific CPU by IRQ affinity
+ *     (dp_irq_affinity_mask).  Because each pool belongs to exactly one CPU
+ *     and both producer (alloc) and consumer (free) run on that CPU, there is
+ *     no concurrent access — the spinlock is redundant.
+ *   - dp_tx_spcl_desc_alloc() / dp_tx_spcl_desc_free() use the same lock
+ *     macros.  The special pool must also be per-CPU (or unused) when this
+ *     option is enabled; verify before enabling.
+ *
+ * NOT safe if:
+ *   - QCA_LL_TX_FLOW_CONTROL_V2 is enabled (pools are per-vdev, not per-CPU).
+ *   - MULTIQ is disabled (single shared pool).
+ *   - TX completion IRQ affinity is not pinned (irq can migrate between CPUs).
+ *     Ensure dp_irq_affinity_mask is configured correctly before enabling this.
+ *   - The special descriptor pool is shared across CPUs.
+ */
+#ifdef WLAN_TX_DESC_PER_CPU_LOCKLESS
+#ifndef QCA_OL_TX_MULTIQ_SUPPORT
+#error "WLAN_TX_DESC_PER_CPU_LOCKLESS requires QCA_OL_TX_MULTIQ_SUPPORT"
+#endif
+#endif
+#if defined(WLAN_TX_DESC_PER_CPU_LOCKLESS) && \
+	defined(QCA_OL_TX_MULTIQ_SUPPORT)
+#define TX_DESC_LOCK_CREATE(lock)    ((void)(lock))
+#define TX_DESC_LOCK_DESTROY(lock)   ((void)(lock))
+#define TX_DESC_LOCK_LOCK(lock)      ((void)(lock))
+#define TX_DESC_LOCK_UNLOCK(lock)    ((void)(lock))
+#else
 #define TX_DESC_LOCK_CREATE(lock)  qdf_spinlock_create(lock)
 #define TX_DESC_LOCK_DESTROY(lock) qdf_spinlock_destroy(lock)
 #define TX_DESC_LOCK_LOCK(lock)    qdf_spin_lock_bh(lock)
 #define TX_DESC_LOCK_UNLOCK(lock)  qdf_spin_unlock_bh(lock)
+#endif
 #define IS_TX_DESC_POOL_STATUS_INACTIVE(pool) (false)
 #define TX_DESC_POOL_MEMBER_CLEAN(_tx_desc_pool)       \
 do {                                                   \
@@ -114,6 +151,13 @@ do {                                                   \
 	(_tx_desc_pool)->num_free = 0;                 \
 } while (0)
 #endif /* !QCA_LL_TX_FLOW_CONTROL_V2 */
+
+#ifdef QCA_LL_TX_FLOW_CONTROL_V2
+#define dp_tx_desc_pool_num_elem(pool) ((pool)->pool_size)
+#else
+#define dp_tx_desc_pool_num_elem(pool) ((pool)->elem_count)
+#endif
+
 #define MAX_POOL_BUFF_COUNT 10000
 
 #ifdef DP_TX_TRACKING
@@ -122,10 +166,22 @@ static inline void dp_tx_desc_set_magic(struct dp_tx_desc_s *tx_desc,
 {
 	tx_desc->magic = magic_pattern;
 }
+
+static inline bool dp_tx_desc_check_desc_free(
+					struct dp_tx_desc_s *tx_desc)
+{
+	return tx_desc->magic == DP_TX_MAGIC_PATTERN_FREE;
+}
 #else
 static inline void dp_tx_desc_set_magic(struct dp_tx_desc_s *tx_desc,
 					uint32_t magic_pattern)
 {
+}
+
+static inline bool dp_tx_desc_check_desc_free(
+					struct dp_tx_desc_s *tx_desc)
+{
+	return false;
 }
 #endif
 
@@ -822,6 +878,7 @@ dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id,
 			tx_desc = dp_tx_get_desc_flow_pool(pool);
 			tx_desc->pool_id = desc_pool_id;
 			tx_desc->flags = DP_TX_DESC_FLAG_ALLOCATED;
+			tx_desc->tx_info = QDF_TRACE_DEFAULT_TX_INFO;
 			dp_tx_desc_set_magic(tx_desc,
 					     DP_TX_MAGIC_PATTERN_INUSE);
 			is_pause = dp_tx_is_threshold_reached(pool,
@@ -927,6 +984,14 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 	is_ndp_bw_flow_ctrl = dp_tx_is_flow_pool_ndi_vdev_mapped(pool);
 
 	qdf_spin_lock_bh(&pool->flow_pool_lock);
+	if (dp_tx_desc_check_desc_free(tx_desc)) {
+		dp_err_rl("Double free detected: tx_desc id %d",
+			  tx_desc->id);
+		DP_STATS_INC(soc, tx.tx_comp_desc_double_free, 1);
+		qdf_spin_unlock_bh(&pool->flow_pool_lock);
+		return;
+	}
+
 	tx_desc->vdev_id = DP_INVALID_VDEV_ID;
 	tx_desc->nbuf = NULL;
 	tx_desc->flags = 0;
@@ -1038,6 +1103,10 @@ static inline struct dp_tx_desc_s *dp_tx_spcl_desc_alloc(struct dp_soc *soc,
 }
 #else /* QCA_AC_BASED_FLOW_CONTROL */
 
+static inline void dp_tx_desc_init_peer_bw(struct dp_tx_desc_s *tx_desc)
+{
+}
+
 static inline bool
 dp_tx_is_threshold_reached(struct dp_tx_desc_pool_s *pool, uint16_t avail_desc)
 {
@@ -1069,6 +1138,7 @@ dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id,
 			tx_desc = dp_tx_get_desc_flow_pool(pool);
 			tx_desc->pool_id = desc_pool_id;
 			tx_desc->flags = DP_TX_DESC_FLAG_ALLOCATED;
+			tx_desc->tx_info = QDF_TRACE_DEFAULT_TX_INFO;
 			dp_tx_desc_set_magic(tx_desc,
 					     DP_TX_MAGIC_PATTERN_INUSE);
 			if (qdf_unlikely(pool->avail_desc < pool->stop_th)) {
@@ -1112,6 +1182,14 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 	struct dp_tx_desc_pool_s *pool = &soc->tx_desc[desc_pool_id];
 
 	qdf_spin_lock_bh(&pool->flow_pool_lock);
+	if (dp_tx_desc_check_desc_free(tx_desc)) {
+		dp_err_rl("Double free detected: tx_desc id %d",
+			  tx_desc->id);
+		DP_STATS_INC(soc, tx.tx_comp_desc_double_free, 1);
+		qdf_spin_unlock_bh(&pool->flow_pool_lock);
+		return;
+	}
+
 	tx_desc->vdev_id = DP_INVALID_VDEV_ID;
 	tx_desc->nbuf = NULL;
 	tx_desc->flags = 0;
@@ -1175,6 +1253,10 @@ dp_tx_desc_thresh_reached(struct cdp_soc_t *soc_hdl, uint8_t vdev_id)
 }
 #else /* QCA_LL_TX_FLOW_CONTROL_V2 */
 
+static inline void dp_tx_desc_init_peer_bw(struct dp_tx_desc_s *tx_desc)
+{
+}
+
 static inline void dp_tx_flow_control_init(struct dp_soc *handle)
 {
 }
@@ -1213,11 +1295,13 @@ void dp_tx_prefetch_desc(struct dp_tx_desc_s *tx_desc)
  * dp_tx_desc_alloc() - Allocate a Software Tx Descriptor from given pool
  * @soc: Handle to DP SoC structure
  * @desc_pool_id: pool id
+ * @nbuf: socket buffer
  *
  * Return: Tx Descriptor or NULL
  */
 static inline struct dp_tx_desc_s *dp_tx_desc_alloc(struct dp_soc *soc,
-						uint8_t desc_pool_id)
+						uint8_t desc_pool_id,
+						qdf_nbuf_t nbuf)
 {
 	struct dp_tx_desc_s *tx_desc = NULL;
 	struct dp_tx_desc_pool_s *pool = NULL;
@@ -1240,6 +1324,7 @@ static inline struct dp_tx_desc_s *dp_tx_desc_alloc(struct dp_soc *soc,
 	dp_tx_prefetch_desc(pool->freelist);
 
 	tx_desc->flags = DP_TX_DESC_FLAG_ALLOCATED;
+	tx_desc->tx_info = QDF_TRACE_DEFAULT_TX_INFO;
 
 	TX_DESC_LOCK_UNLOCK(&pool->lock);
 
@@ -1270,6 +1355,7 @@ static inline struct dp_tx_desc_s *dp_tx_spcl_desc_alloc(struct dp_soc *soc,
 	dp_tx_prefetch_desc(pool->freelist);
 
 	tx_desc->flags = DP_TX_DESC_FLAG_ALLOCATED;
+	tx_desc->tx_info = QDF_TRACE_DEFAULT_TX_INFO;
 	tx_desc->flags |= DP_TX_DESC_FLAG_SPECIAL;
 
 	TX_DESC_LOCK_UNLOCK(&pool->lock);
@@ -1449,13 +1535,16 @@ static inline void dp_tx_desc_update_fast_flag(struct dp_soc *soc,
 					       struct dp_tx_desc_s *desc,
 					       uint8_t allow_fast_comp)
 {
-	if (qdf_likely(!(desc->flags & DP_TX_DESC_FLAG_TO_FW)) &&
-	    qdf_likely(allow_fast_comp))
+	if (qdf_unlikely(desc->flags & DP_TX_DESC_FLAG_TO_FW))
+		return;
+
+	if (qdf_likely(allow_fast_comp))
 		desc->flags |= DP_TX_DESC_FLAG_SIMPLE;
 
-	if (qdf_likely(desc->nbuf->is_from_recycler) &&
+	if (qdf_likely(desc->nbuf) &&
+	    qdf_likely(desc->nbuf->is_from_recycler) &&
 	    qdf_likely(desc->nbuf->fast_xmit))
-		desc->flags |= DP_TX_DESC_FLAG_FAST;
+		desc->nbuf->fast_recycled = 1;
 }
 #else
 static inline void dp_tx_desc_update_fast_comp_flag(struct dp_soc *soc,

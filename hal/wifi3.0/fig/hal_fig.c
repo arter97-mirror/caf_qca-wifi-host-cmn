@@ -119,7 +119,169 @@
 #include "hal_be_api_mon.h"
 #include <hal_be_generic_api.h>
 
+#ifdef FEATURE_DAL_DP_SUPPORT
+#include "dal_vndr_hal_be.h"
+#include "dal_vndr_hal_bn.h"
+#include "dal_vndr_hal_api.h"
+#endif /* FEATURE_DAL_DP_SUPPORT */
+
 #define LINK_DESC_SIZE (NUM_OF_DWORDS_RX_MSDU_LINK << 2)
+
+#ifdef FEATURE_DAL_DP_SUPPORT
+/*
+ * DAL Vendor HAL API Wrappers for fig
+ *
+ * These wrapper functions replace the regular HAL APIs with DAL vendor APIs
+ * when FEATURE_DAL_DP_SUPPORT is enabled. This centralizes all DAL API
+ * replacements in one place instead of scattered #ifdef blocks throughout
+ * the HAL code.
+ */
+
+/**
+ * hal_tx_comp_get_buffer_source_dal_fig() - DAL wrapper for buffer source
+ * @hal_desc: completion ring descriptor pointer
+ *
+ * Return: buffer source
+ */
+static uint32_t hal_tx_comp_get_buffer_source_dal_fig(void *hal_desc)
+{
+	return dal_vndr_hal_tx_comp_get_buffer_source_generic(hal_desc);
+}
+
+/**
+ * hal_tx_comp_get_release_reason_dal_fig() - DAL wrapper for release reason
+ * @hal_desc: completion ring descriptor pointer
+ *
+ * Return: release reason
+ */
+static uint8_t hal_tx_comp_get_release_reason_dal_fig(void *hal_desc)
+{
+	return dal_vndr_hal_tx_comp_get_tx_status_generic(hal_desc);
+}
+
+/**
+ * hal_tx_comp_get_status_dal_fig() - DAL wrapper for TX completion status
+ * @desc: WBM descriptor
+ * @ts1: TX status
+ * @hal: HAL soc handle
+ *
+ * Return: none
+ */
+static void hal_tx_comp_get_status_dal_fig(void *desc, void *ts1,
+					   struct hal_soc *hal)
+{
+	dal_vndr_hal_tx_comp_get_status_generic_be(desc, ts1, hal);
+	HAL_TX_BUFFER_TIMESTAMP_INVALIDATE(ts1);
+}
+
+/**
+ * hal_rx_reo_buf_paddr_get_dal_fig() - DAL wrapper for REO buffer paddr
+ * @rx_desc: REO ring descriptor
+ * @buf_info: Buffer info structure
+ *
+ * Return: none
+ */
+static void hal_rx_reo_buf_paddr_get_dal_fig(hal_ring_desc_t rx_desc,
+					     struct hal_buf_info *buf_info)
+{
+	buf_info->paddr = dal_vndr_hal_rx_reo_buf_paddr_get_be(rx_desc);
+	buf_info->sw_cookie = dal_vndr_hal_rx_reo_buf_cookie_get_be(rx_desc);
+}
+
+/**
+ * hal_rxdma_buff_addr_info_set_dal_fig() - DAL wrapper for RXDMA buffer setup
+ * @rxdma_entry: RXDMA entry
+ * @paddr: Physical address
+ * @cookie: SW cookie
+ * @manager: Buffer manager
+ *
+ * Return: none
+ */
+static void hal_rxdma_buff_addr_info_set_dal_fig(void *rxdma_entry,
+						 qdf_dma_addr_t paddr,
+						 uint32_t cookie,
+						 uint8_t manager)
+{
+	dal_vndr_hal_rxdma_buff_addr_info_set_be(rxdma_entry, paddr, cookie,
+						 manager);
+}
+
+/**
+ * hal_rx_tlv_rate_mcs_get_dal_fig() - DAL wrapper for rate MCS
+ * @buf: RX buffer
+ *
+ * Return: rate MCS
+ */
+static uint32_t hal_rx_tlv_rate_mcs_get_dal_fig(uint8_t *buf)
+{
+	return dal_vndr_hal_rx_tlv_rate_mcs_get_be(buf);
+}
+
+/**
+ * hal_rx_tlv_get_pkt_type_dal_fig() - DAL wrapper for packet type
+ * @buf: RX buffer
+ *
+ * Return: packet type
+ */
+static uint32_t hal_rx_tlv_get_pkt_type_dal_fig(uint8_t *buf)
+{
+	return dal_vndr_hal_rx_tlv_get_pkt_type_be(buf);
+}
+
+/**
+ * hal_rx_tlv_nss_get_dal_fig() - DAL wrapper for NSS
+ * @buf: RX buffer
+ *
+ * Return: NSS value
+ */
+static uint32_t hal_rx_tlv_nss_get_dal_fig(uint8_t *buf)
+{
+	return dal_vndr_hal_rx_tlv_nss_get_be(buf);
+}
+
+/**
+ * hal_hw_txrx_dal_ops_attach_fig() - Attach DAL vendor HAL ops for fig
+ * @hal_soc: HAL SOC handle
+ *
+ * This function replaces the regular HAL ops with DAL vendor HAL ops
+ * for fig when FEATURE_DAL_DP_SUPPORT is enabled. This centralizes
+ * all DAL API replacements in one place instead of scattered #ifdef blocks.
+ *
+ * Return: none
+ */
+static void hal_hw_txrx_dal_ops_attach_fig(struct hal_soc *hal_soc)
+{
+	/* TX completion ops */
+	hal_soc->ops->hal_tx_comp_get_buffer_source =
+					hal_tx_comp_get_buffer_source_dal_fig;
+	hal_soc->ops->hal_tx_comp_get_release_reason =
+					hal_tx_comp_get_release_reason_dal_fig;
+	hal_soc->ops->hal_tx_comp_get_status =
+					hal_tx_comp_get_status_dal_fig;
+
+	/* RX ops */
+	hal_soc->ops->hal_rx_reo_buf_paddr_get =
+					hal_rx_reo_buf_paddr_get_dal_fig;
+	hal_soc->ops->hal_rxdma_buff_addr_info_set =
+					hal_rxdma_buff_addr_info_set_dal_fig;
+	hal_soc->ops->hal_rx_tlv_rate_mcs_get =
+					hal_rx_tlv_rate_mcs_get_dal_fig;
+	hal_soc->ops->hal_rx_tlv_get_pkt_type =
+					hal_rx_tlv_get_pkt_type_dal_fig;
+	hal_soc->ops->hal_rx_msdu_start_nss_get =
+					hal_rx_tlv_nss_get_dal_fig;
+
+	hal_info("DAL vendor HAL ops attached for fig");
+}
+
+#else /* !FEATURE_DAL_DP_SUPPORT */
+
+static void hal_hw_txrx_dal_ops_attach_fig(struct hal_soc *hal_soc)
+{
+	/* No-op when DAL support is not enabled */
+}
+
+#endif /* FEATURE_DAL_DP_SUPPORT */
 
 /* For Berryllium sw2rxdma ring size increased to 20 bits */
 #define HAL_RXDMA_MAX_RING_SIZE_BE 0xFFFFF
@@ -1399,6 +1561,11 @@ void hal_reo_config_fig(struct hal_soc *soc,
 {
 	HAL_REO_R0_CONFIG(soc, reg_val, reo_params);
 	HAL_REO_RBM_DEST_RING_CTRL_IX_0_CONFIG(soc, reg_val, REO_REMAP_FW);
+
+	HAL_REG_WRITE(soc,
+		      HWIO_REO_R0_DESTINATION_RING_CTRL_IX_1_ADDR(
+		      REO_REG_REG_BASE),
+		      reo_params->remap0);
 }
 
 /**
@@ -2172,6 +2339,20 @@ hal_srng_dst_get_num_avail_words_fig(hal_ring_handle_t hal_ring_hdl)
 	return SRNG_MS(SRNG_DST_HW_FLD(STATUS, NUM_AVAIL_WORDS), ring_status);
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+static inline void hal_hw_attach_passthru_ops(struct hal_soc *hal_soc)
+{
+	hal_soc->ops->hal_rx_tlv_get_rssi = hal_rx_tlv_get_rssi_be;
+	hal_soc->ops->hal_rx_tlv_get_ppdu_start_ts =
+					hal_rx_tlv_get_ppdu_start_ts_be;
+}
+#else
+static inline void hal_hw_attach_passthru_ops(struct hal_soc *hal_soc)
+
+{
+}
+#endif
+
 static void hal_hw_txrx_ops_attach_fig(struct hal_soc *hal_soc)
 {
 	/* init and setup */
@@ -2260,6 +2441,8 @@ static void hal_hw_txrx_ops_attach_fig(struct hal_soc *hal_soc)
 					hal_rx_desc_is_first_msdu_be;
 	hal_soc->ops->hal_rx_msdu_end_l3_hdr_padding_get =
 		hal_rx_tlv_l3_hdr_padding_get_be;
+	hal_soc->ops->hal_rx_msdu_end_l3_hdr_padding_set =
+		hal_rx_tlv_l3_hdr_padding_set_be;
 	hal_soc->ops->hal_rx_encryption_info_valid =
 					hal_rx_encryption_info_valid_be;
 	hal_soc->ops->hal_rx_print_pn = hal_rx_print_pn_be;
@@ -2446,6 +2629,7 @@ static void hal_hw_txrx_ops_attach_fig(struct hal_soc *hal_soc)
 				hal_rx_flow_cmem_update_reo_dst_ind;
 	hal_soc->ops->hal_srng_dst_get_num_avail_words =
 				hal_srng_dst_get_num_avail_words_fig;
+	hal_hw_attach_passthru_ops(hal_soc);
 };
 
 struct hal_hw_srng_config hw_srng_table_fig[] = {
@@ -2630,9 +2814,17 @@ struct hal_hw_srng_config hw_srng_table_fig[] = {
 	},
 	{ /* RXDMA_BUF */
 		.start_ring_id = HAL_SRNG_WMAC1_SW2RXDMA0_BUF0,
-#if defined(IPA_OFFLOAD) && defined(FEATURE_DIRECT_LINK)
+#if defined(IPA_OFFLOAD) && defined(FEATURE_DIRECT_LINK) && \
+		defined(FEATURE_MGMT_RX_OVER_SRNG)
+		.max_rings = 5,
+#elif defined(IPA_OFFLOAD) && defined(FEATURE_DIRECT_LINK)
+		.max_rings = 4,
+#elif (defined(IPA_OFFLOAD) || defined(FEATURE_DIRECT_LINK)) && \
+		defined(FEATURE_MGMT_RX_OVER_SRNG)
 		.max_rings = 4,
 #elif defined(IPA_OFFLOAD) || defined(FEATURE_DIRECT_LINK)
+		.max_rings = 3,
+#elif defined(FEATURE_MGMT_RX_OVER_SRNG)
 		.max_rings = 3,
 #else
 		.max_rings = 2,
@@ -2823,4 +3015,5 @@ void hal_fig_attach(struct hal_soc *hal_soc)
 	hal_srng_hw_reg_offset_init_fig(hal_soc);
 	hal_hw_txrx_default_ops_attach_be(hal_soc);
 	hal_hw_txrx_ops_attach_fig(hal_soc);
+	hal_hw_txrx_dal_ops_attach_fig(hal_soc);
 }

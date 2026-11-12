@@ -340,6 +340,7 @@ typedef QDF_STATUS
  * @self_link_addr: self link address for add link only
  * @status_code: status code updated after link reconfig response is received.
  * @link_assoc_rsp: Link specific association response for add link only
+ * @priority_index: Priority index from vdev repurpose request (0 = highest)
  */
 struct wlan_mlo_link_recfg_bss_info {
 	uint8_t vdev_id;
@@ -351,6 +352,9 @@ struct wlan_mlo_link_recfg_bss_info {
 	struct qdf_mac_addr self_link_addr;
 	enum wlan_status_code status_code;
 	struct element_info link_assoc_rsp;
+#ifdef WLAN_FEATURE_11BN_SMD
+	uint8_t priority_index;
+#endif
 };
 
 /**
@@ -358,10 +362,20 @@ struct wlan_mlo_link_recfg_bss_info {
  * reconfiguration add/del information.
  * @link: ap link info
  * @num_links: number of ap bss info in list
+ * @mld_addr: target AP MLD address (SMD only)
+ * @smd_addr: SMD address of the target AP (SMD only)
+ * @kck_len: KCK length for per AP-MLD PTK mode (SMD only)
+ * @kck: KCK buffer for per AP-MLD PTK mode (SMD only)
  */
 struct wlan_mlo_link_recfg_info {
 	struct wlan_mlo_link_recfg_bss_info link[WLAN_MAX_ML_BSS_LINKS];
 	uint8_t num_links;
+#ifdef WLAN_FEATURE_11BN_SMD
+	struct qdf_mac_addr mld_addr;
+	struct qdf_mac_addr smd_addr;
+	uint32_t kck_len;
+	uint8_t *kck;
+#endif
 };
 
 /*
@@ -998,6 +1012,8 @@ struct mlnawds_config {
  * @vdev_id: VDEV ID
  * @link_id: link index
  * @bpcc: Value of BPCC from the beacon or probe response in RNR or ML IE.
+ * @ebpcc: Enhanced BSS Parameter Change Count (per-link)
+ * @ebpcc_present: Whether EBPCC was present in the last parsed Per-STA Profile
  * @cnx_tx_nss: Intersected Tx NSS value with peer Rx NSS
  * @cnx_rx_nss: Intersected Rx NSS value with peer Tx NSS
  * @chan_freq: Operating channel frequency
@@ -1015,6 +1031,10 @@ struct mlo_link_info {
 	uint8_t vdev_id;
 	uint8_t link_id;
 	uint8_t bpcc;
+#ifdef WLAN_FEATURE_11BN_ECU
+	uint8_t ebpcc;
+	bool ebpcc_present;
+#endif
 	uint8_t cnx_tx_nss;
 	uint8_t cnx_rx_nss;
 	uint16_t chan_freq;
@@ -1116,6 +1136,7 @@ struct link_assoc_rsp_info {
  * @wlan_connect_req_links: list of vdevs selected for connection with the MLAP
  * @wlan_connected_links: list of vdevs associated with this MLO connection
  * @key_mgmt:
+ * @links_info: Hold information regarding all the links of ml connection
  * @connect_req: connect params
  * @copied_conn_req: original connect req
  * @copied_conn_req_lock: lock for the original connect request
@@ -1139,11 +1160,13 @@ struct link_assoc_rsp_info {
  * @ml_link_control_mode: link control mode configured via user space
  * @ml_chan_switch_in_progress: Flag to track CSA at MLD level
  * @ttlm_send_info: TTLM send command into
+ * @npca_cap: NPCA capability info
  */
 struct wlan_mlo_sta {
 	qdf_bitmap(wlan_connect_req_links, WLAN_UMAC_MLO_MAX_VDEVS);
 	qdf_bitmap(wlan_connected_links, WLAN_UMAC_MLO_MAX_VDEVS);
 	struct wlan_mlo_key_mgmt key_mgmt[WLAN_MAX_ML_BSS_LINKS];
+	struct mlo_link_info links_info[WLAN_MAX_ML_BSS_LINKS];
 	struct wlan_cm_connect_req *connect_req;
 	struct wlan_cm_connect_req *copied_conn_req;
 #ifdef WLAN_MLO_USE_SPINLOCK
@@ -1176,6 +1199,9 @@ struct wlan_mlo_sta {
 	bool ml_chan_switch_in_progress;
 #ifdef WLAN_FEATURE_11BE_MLO_TTLM
 	struct ttlm_send_cmd_info ttlm_send_info;
+#endif
+#ifdef WLAN_FEATURE_11BN
+	struct wlan_npca_caps npca_cap;
 #endif
 };
 
@@ -1689,6 +1715,7 @@ struct wlan_mlo_bridge_sta {
  * @mlo_mlme_ext_teardown_tdls: Callback to teardown TDLS
  * @mlo_mlme_ext_link_add_join_continue: Callback to continue link add connecting
  * @mlo_mlme_ext_link_add_fetch_nss: Callback to fetch NSS for link add
+ * @mlo_mlme_ext_get_cb_mode_for_freq: Callback to get cb_mode for freq
  */
 struct mlo_mlme_ext_ops {
 	QDF_STATUS (*mlo_mlme_ext_validate_conn_req)(
@@ -1745,6 +1772,10 @@ struct mlo_mlme_ext_ops {
 				(uint8_t vdev_id,
 				 struct scan_cache_entry *scan_entry,
 				 uint8_t *tx_nss, uint8_t *rx_nss);
+	QDF_STATUS (*mlo_mlme_ext_get_cb_mode_for_freq)
+				(uint8_t vdev_id,
+				 qdf_freq_t freq,
+				 uint8_t *cb_mode);
 };
 
 /*
@@ -1753,8 +1784,10 @@ struct mlo_mlme_ext_ops {
  * @mlo_mgr_osif_clear_link_info: Callback to clear existing link info.
  * @mlo_mgr_osif_update_mac_addr: Callback to notify MAC addr update complete
  *                                from old link id to new link id for the vdev.
- * @mlo_roam_osif_update_mac_addr: Callback to notify MAC addr update during
-				   roam sync for the vdev.
+ * @mlo_roam_osif_update_mac_addr: Callback invoked for every active link
+ *                                 during roam sync to sync FW-assigned per-link
+ *                                 MAC into vdev_mlme and HDD. Called even when
+ *                                 MAC is unchanged to ensure consistency.
  * @mlo_mgr_osif_link_rej_update_mac_addr: Callback to notify MAC addr update
  *                                for link rejection.
  * @mlo_link_recfg_osif_update_mac_addr: Callback to notify mac addr update for
@@ -1881,6 +1914,9 @@ struct mlo_link_num_param {
  * @dont_reschedule_workqueue: don't reschedule force scc workqueue
  * after set link response
  * @set_link_for_recfg: set link command for link recfg
+ * @set_link_for_smd_recfg: set link command issued from SMD roam path;
+ * WLAN_SER_CMD_LINK_RECFG is not queued in this path so the active-cmd
+ * guard in mlo_ser_set_link_req must be skipped
  */
 struct mlo_control_flags {
 	bool overwrite_force_active_bitmap;
@@ -1890,6 +1926,7 @@ struct mlo_control_flags {
 	uint8_t post_re_evaluate_loops;
 	bool dont_reschedule_workqueue;
 	bool set_link_for_recfg;
+	bool set_link_for_smd_recfg;
 };
 
 /* struct ml_link_force_cmd - force command for links
@@ -2232,4 +2269,17 @@ struct wlan_mlo_sta_entry {
 	struct qdf_mac_addr peer_mld_addr;
 };
 
+#ifdef WLAN_FEATURE_11BN_ECU
+/**
+ * struct mlo_persta_ecu_info - Per-STA Profile ECU info from Basic variant MLE
+ * @link_id: Link ID of the affiliated AP
+ * @ebpcc: Enhanced BSS Parameter Change Count value from STA Info field
+ * @ebpcc_present: Whether EBPCC is present in this Per-STA Profile
+ */
+struct mlo_persta_ecu_info {
+	uint8_t link_id;
+	uint8_t ebpcc;
+	bool ebpcc_present;
+};
+#endif /* WLAN_FEATURE_11BN_ECU */
 #endif

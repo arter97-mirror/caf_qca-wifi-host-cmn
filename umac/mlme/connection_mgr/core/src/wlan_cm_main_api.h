@@ -1008,6 +1008,25 @@ void cm_vdev_scan_cancel(struct wlan_objmgr_pdev *pdev,
 			 struct wlan_objmgr_vdev *vdev);
 
 /**
+ * cm_pdev_scan_cancel() - Cancel all scans on the pdev
+ * @pdev: pdev object
+ * @vdev: vdev object of the connecting vdev
+ *
+ * Cancel all scans on the pdev (not just a single vdev) before starting
+ * connection. This prevents long-duration scans on other vdevs (e.g.,
+ * P2P-ROC) from blocking the VDEV_START critical channel request, which
+ * can cause timeouts and crashes.
+ *
+ * Synchronously cancels and waits, bounded to 200ms, so a connect
+ * attempt does not race with an in-progress scan. Must only be called
+ * from the connect request's calling thread (dispatcher entry point).
+ *
+ * Return: void
+ */
+void cm_pdev_scan_cancel(struct wlan_objmgr_pdev *pdev,
+			 struct wlan_objmgr_vdev *vdev);
+
+/**
  * cm_fill_disconnect_resp_from_cm_id() - Fill disconnect response
  * @cm_ctx: connection manager context
  * @cm_id: cm id of connect/disconnect req
@@ -1712,5 +1731,31 @@ static inline bool cm_is_nontx_scan_params_valid(struct cm_connect_req *cm_req)
  * Return: True/False
  */
 bool cm_is_link_switch_connection(struct wlan_objmgr_vdev *vdev);
+
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+/**
+ * cm_get_sp_ie_rsnxe() - Extract RSNXE capability bytes from a Security
+ * Profile IE and build a synthetic RSNXE IE in the caller-supplied buffer.
+ * @entry: scan cache entry for the selected AP candidate
+ * @buf: caller-supplied buffer (must be at least 6 bytes)
+ * @buf_len: size of @buf
+ * @rsnxe_cap_out: set to the parsed capability bytes on success
+ * @cap_len_out: set to the (n-1) encoded cap length on success
+ *
+ * Return: true if SP IE was present and ext_rsn_caps were extracted.
+ */
+bool cm_get_sp_ie_rsnxe(struct scan_cache_entry *entry,
+			uint8_t *buf, uint8_t buf_len,
+			const uint8_t **rsnxe_cap_out,
+			uint8_t *cap_len_out);
+#else
+static inline bool cm_get_sp_ie_rsnxe(struct scan_cache_entry *entry,
+				      uint8_t *buf, uint8_t buf_len,
+				      const uint8_t **rsnxe_cap_out,
+				      uint8_t *cap_len_out)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_SECURITY_PROFILE */
 
 #endif /* __WLAN_CM_MAIN_API_H__ */

@@ -774,6 +774,7 @@ struct dp_tx_ext_desc_pool_s {
  * struct dp_tx_desc_s - Tx Descriptor
  * @next: Next in the chain of descriptors in freelist or in the completion list
  * @nbuf: Buffer Address
+ * @tx_info: Tx classification index value
  * @length:
  * @magic:
  * @timestamp_tick:
@@ -807,6 +808,7 @@ struct dp_tx_ext_desc_pool_s {
 struct dp_tx_desc_s {
 	struct dp_tx_desc_s *next;
 	qdf_nbuf_t nbuf;
+	uint8_t tx_info;
 	uint16_t length;
 #ifdef DP_TX_TRACKING
 	uint32_t magic;
@@ -846,6 +848,7 @@ struct dp_tx_desc_s {
 struct dp_tx_desc_s {
 	struct dp_tx_desc_s *next;
 	qdf_nbuf_t nbuf;
+	uint8_t tx_info;
 	uint16_t length;
 #ifdef DP_TX_TRACKING
 	uint32_t magic;
@@ -1513,6 +1516,8 @@ struct dp_soc_stats {
 		uint32_t tx_comp[MAX_TCL_DATA_RINGS];
 		/* Number of tx completions force freed */
 		uint32_t tx_comp_force_freed;
+		/* Number of tx desc double free attempts detected */
+		uint32_t tx_comp_desc_double_free;
 		/* Tx completion ring near full */
 		uint32_t near_full;
 		/* Tx drops with buffer src as HAL_TX_COMP_RELEASE_SOURCE_FW */
@@ -1672,6 +1677,8 @@ struct dp_soc_stats {
 			uint32_t invalid_cookie;
 			/* Count of stale cookie read in RX path */
 			uint32_t stale_cookie;
+			/* Count of stale REO descriptor detected in RX path */
+			uint32_t stale_rx_desc;
 			/* Delba sent count due to RX 2k jump */
 			uint32_t rx_2k_jump_delba_sent;
 			/* RX 2k jump msdu indicated to stack count */
@@ -1753,7 +1760,7 @@ struct dp_soc_stats {
 		uint64_t opt_dp_pkts[DP_RX_PATH_MAX];
 
 		/* packet count per core - per ring */
-		uint64_t ring_packets[NR_CPUS][MAX_REO_DEST_RINGS];
+		uint64_t ring_packets[QDF_MAX_AVAILABLE_CPU][MAX_REO_DEST_RINGS];
 #ifdef WLAN_DP_LOAD_BALANCE_SUPPORT
 		/* packet count per ring */
 		struct dp_rx_pkt_cnt_stats rx_pkt_cnt[MAX_REO_DEST_RINGS];
@@ -1922,6 +1929,7 @@ struct rx_refill_buff_pool {
  * @pp_size: Size of the page pool
  * @page_size: Size of the page used in page pool
  * @in_use: Where page pool is in use or not
+ * @pp_track_id: Tracking ID assigned to the page pool
  */
 struct dp_page_pool_t {
 	enum qdf_dp_tx_pp_type type;
@@ -2035,7 +2043,7 @@ struct dp_tx_pp_params {
  * @idle_pool_lo: Lower order idle page pool list
  * @last_used_pool: Fast path optimization: Cache last successfully used pool
  * @max_active_pools: Maximum number of active pools allocated
- * @'max_idle_pools: Maximum number of idle pools allowed
+ * @max_idle_pools: Maximum number of idle pools allowed
  * @active_pool_count: active pool list count
  * @idle_pool_ho_cnt: Higher order idle page pool list count
  * @idle_pool_lo_cnt: Lower order idle page pool list count
@@ -2616,6 +2624,10 @@ struct dp_swlm_ops {
  *			   throughput did not meet session threshold
  * @tcl.coalesce_success: Num of TCL HP writes coalesced successfully.
  * @tcl.coalesce_fail: Num of TCL HP writes coalesces failed
+ * @tcl.timer_dom_coalesce_dis: Num times coalescing disabled by
+ *				timer-dominance monitor
+ * @tcl.timer_dom_coalesce_ena: Num times coalescing re-enabled by
+ *				timer-dominance monitor
  */
 struct dp_swlm_stats {
 	struct {
@@ -2629,6 +2641,8 @@ struct dp_swlm_stats {
 		uint32_t tput_criteria_fail;
 		uint32_t coalesce_success;
 		uint32_t coalesce_fail;
+		uint32_t timer_dom_coalesce_dis;
+		uint32_t timer_dom_coalesce_ena;
 	} tcl[MAX_TCL_DATA_RINGS];
 };
 
@@ -2647,6 +2661,16 @@ struct dp_swlm_stats {
  * @prev_rx_bytes: Previous RX bytes accounted
  * @expire_time: expiry time for sample
  * @tput_pass_cnt: threshold throughput pass counter
+ * @consec_timer_flush_cnt: consecutive sessions ended via time threshold or
+ *		flush timer without an intervening bytes-threshold flush;
+ *		reset to 0 when a session ends via the bytes threshold
+ * @mon_win_ts: start timestamp (us) of the current monitor window
+ * @mon_bytes_flush_cnt: total bytes-thresh flush events in the window
+ * @mon_timer_flush_cnt: total timer-triggered flush events in the window
+ * @coalesce_disable: 1 if timer-dominance monitor has disabled coalescing
+ * @consec_timer_dom_cnt: consecutive windows with timer-dominance
+ *			  above threshold
+ * @coalesce_last_dis_ts: timestamp (us) when coalescing was last disabled
  */
 struct dp_swlm_tcl_params {
 	struct dp_soc *soc;
@@ -2661,6 +2685,13 @@ struct dp_swlm_tcl_params {
 	uint32_t prev_rx_bytes;
 	uint64_t expire_time;
 	uint32_t tput_pass_cnt;
+	uint32_t consec_timer_flush_cnt;
+	uint64_t mon_win_ts;
+	uint32_t mon_bytes_flush_cnt;
+	uint32_t mon_timer_flush_cnt;
+	uint8_t  coalesce_disable;
+	uint32_t consec_timer_dom_cnt;
+	uint64_t coalesce_last_dis_ts;
 };
 
 /**
@@ -2919,6 +2950,7 @@ enum dp_context_type {
  * @dp_dal_rx_process_nbuf_list: Function for RX NBUF list processing (DP DAL)
  * @dp_rx_validate_and_fetch_rx_desc: Validate and fetch RX desc (DP DAL)
  * @dp_dal_tx_comp_check_reserved_cookie: Check DAL reserved bit in cookie (DP DAL)
+ * @dp_srng_rx_ring_desc_mark_invalid: Poison REO dest ring descriptors on init
  */
 struct dp_arch_ops {
 	/* INIT/DEINIT Arch Ops */
@@ -3089,7 +3121,8 @@ struct dp_arch_ops {
 #endif
 #endif
 	uint8_t (*get_hw_link_id)(struct dp_pdev *pdev);
-	void (*dp_rx_peer_set_link_id)(qdf_nbuf_t nbuf, uint32_t peer_mdata);
+	void (*dp_rx_peer_set_link_id)(struct dp_soc *soc, qdf_nbuf_t nbuf,
+				       uint32_t peer_mdata);
 	uint64_t (*get_reo_qdesc_addr)(hal_soc_handle_t hal_soc_hdl,
 				       uint8_t *dst_ring_desc,
 				       uint8_t *buf,
@@ -3252,6 +3285,9 @@ struct dp_arch_ops {
 	bool (*dp_dal_tx_comp_check_reserved_cookie)(struct dp_soc *soc,
 						     void *tx_comp_hal_desc);
 #endif
+	void (*dp_srng_rx_ring_desc_mark_invalid)(struct dp_soc *soc,
+						  struct dp_srng *srng);
+
 };
 
 /**
@@ -3269,6 +3305,7 @@ struct dp_arch_ops {
  * @dyn_resource_mgr_support: Dynamic RX buffer allocation support
  * @direct_refill_support: direct refill support
  * @dal_d3_wow_support: DAL D3 WOW support
+ * @passthru_ampdu_support: passthru_ampdu_support
  */
 struct dp_soc_features {
 	uint8_t pn_in_reo_dest:1,
@@ -3285,6 +3322,9 @@ struct dp_soc_features {
 	bool dyn_resource_mgr_support;
 	bool direct_refill_support;
 	bool dal_d3_wow_support;
+#ifdef DRIVER_PASSTHRU_MODE
+	bool passthru_ampdu_support;
+#endif
 };
 
 enum sysfs_printing_mode {
@@ -3688,6 +3728,9 @@ struct dp_soc {
 	/* Number of TCL data rings */
 	uint8_t num_tcl_data_rings;
 
+	/* Number of TX rings for embedded (non-IPA) path */
+	uint8_t num_embedded_tx_paths;
+
 	/* TCL CMD_CREDIT ring */
 	bool init_tcl_cmd_cred_ring;
 
@@ -3829,6 +3872,12 @@ struct dp_soc {
 	uint32_t htt_vdev_id_m;
 	uint8_t htt_mld_peer_valid_s;
 	uint32_t htt_mld_peer_valid_m;
+	uint8_t htt_logical_link_id_s;
+	uint32_t htt_logical_link_id_m;
+	uint8_t htt_opt_dp_ctrl_refill_s;
+	uint32_t htt_opt_dp_ctrl_refill_m;
+	uint8_t htt_passthru_pkt_s;
+	uint32_t htt_passthru_pkt_m;
 	/* rx peer metadata version */
 	uint8_t rx_peer_metadata_ver;
 
@@ -3939,6 +3988,7 @@ struct dp_soc {
 	struct dp_ipa_resources ipa_resource;
 	ipa_uc_op_cb_type ipa_uc_op_cb;
 	void *usr_ctxt;
+	uint32_t l3_header_padding_len;
 #endif /* IPA_OFFLOAD */
 	bool is_opt_dp_filter_active;
 
@@ -3978,8 +4028,6 @@ struct dp_soc {
 	uint32_t num_wds_ast_entries;
 	/* peer extended rate statistics context at soc level*/
 	struct cdp_soc_rate_stats_ctx *rate_stats_ctx;
-	/* peer extended rate statistics control flag */
-	bool peerstats_enabled;
 
 	/* 8021p PCP-TID map values */
 	uint8_t pcp_tid_map[PCP_TID_MAP_MAX];
@@ -4181,11 +4229,15 @@ struct dp_soc {
 #ifdef DP_TX_COMP_RING_DESC_SANITY_CHECK
 	struct dp_stale_entry tx_comp_stale_entry[MAX_TCL_DATA_RINGS];
 #endif
+#ifdef DP_RX_RING_DESC_SANITY_CHECK
+	struct dp_stale_entry rx_stale_entry[MAX_REO_DEST_RINGS];
+#endif
 	/* TX Monitor stale entry tracking - one per MAC ID */
 	struct dp_stale_entry tx_mon_stale_entry[MAX_NUM_LMAC_HW];
 #ifdef DP_RX_MSDU_DONE_FAIL_HISTORY
 	struct dp_msdu_done_fail_history *msdu_done_fail_hist;
 #endif
+	uint8_t stale_link_desc;
 #ifdef DP_RX_PEEK_MSDU_DONE_WAR
 	struct dp_rx_msdu_done_fail_desc_list msdu_done_fail_desc_list;
 	uint8_t dp_rx_msdu_done_retry_cnt[MAX_REO_DEST_RINGS];
@@ -4233,7 +4285,8 @@ struct dp_soc {
  */
 #ifndef CONFIG_X86
 QDF_COMPILE_TIME_ASSERT(num_cpu_check,
-	NR_CPUS <= (sizeof(((struct dp_soc *)0)->service_rings_running) * 8));
+	WLAN_MAX_CPUS <=
+	(sizeof(((struct dp_soc *)0)->service_rings_running) * 8));
 #endif
 
 #define MAX_RX_MAC_RINGS 2
@@ -5334,6 +5387,9 @@ struct dp_vdev {
 #ifdef DRIVER_PASSTHRU_MODE
 	qdf_freq_t passthru_freq;
 #endif
+#ifdef FEATURE_WLAN_PREDICTIVE_ROAMING
+	bool predictive_roam_stats_enabled;
+#endif
 };
 
 enum {
@@ -5792,7 +5848,7 @@ struct dp_peer_extd_tx_stats {
 	uint32_t mpdu_success_with_retries;
 	struct cdp_pkt_info tx_ucast_total;
 	struct cdp_pkt_info tx_ucast_success;
-#ifdef WLAN_FEATURE_11BE
+#if defined(WLAN_FEATURE_11BE) || defined(WLAN_FEATURE_11BN)
 	struct cdp_pkt_type su_be_ppdu_cnt;
 	struct cdp_pkt_type mu_be_ppdu_cnt[TXRX_TYPE_MU_MAX];
 	uint32_t punc_bw[MAX_PUNCTURED_MODE];
@@ -5992,7 +6048,7 @@ struct dp_peer_extd_rx_stats {
 		 preamble_info:4;
 
 	uint32_t mpdu_retry_cnt;
-#ifdef WLAN_FEATURE_11BE
+#if defined(WLAN_FEATURE_11BE) || defined(WLAN_FEATURE_11BN)
 	struct cdp_pkt_type su_be_ppdu_cnt;
 	struct cdp_pkt_type mu_be_ppdu_cnt[TXRX_TYPE_MU_MAX];
 	uint32_t punc_bw[MAX_PUNCTURED_MODE];
@@ -6301,6 +6357,9 @@ struct dp_peer {
 	uint8_t txpt_classify_idx;
 	qdf_atomic_t txpt_info_setup_done;
 #endif
+#ifdef DRIVER_PASSTHRU_MODE
+	uint8_t is_peer_assoc_done;
+#endif
 };
 
 /**
@@ -6527,14 +6586,6 @@ QDF_STATUS dp_srng_init_idx(struct dp_soc *soc, struct dp_srng *srng,
 void dp_srng_deinit(struct dp_soc *soc, struct dp_srng *srng,
 		    int ring_type, int ring_num);
 
-void dp_print_peer_txrx_stats_be(struct cdp_peer_stats *peer_stats,
-				 enum peer_stats_type stats_type);
-void dp_print_peer_txrx_stats_li(struct cdp_peer_stats *peer_stats,
-				 enum peer_stats_type stats_type);
-
-void dp_print_peer_txrx_stats_rh(struct cdp_peer_stats *peer_stats,
-				 enum peer_stats_type stats_type);
-
 /**
  * dp_should_timer_irq_yield() - Decide if the bottom half should yield
  * @soc: DP soc handle
@@ -6628,4 +6679,16 @@ void dp_rx_err_update_protocol_stats(struct dp_soc *soc, struct dp_pdev *pdev,
 				     qdf_nbuf_t nbuf,
 				     union hal_wbm_err_info_u *wbm_err,
 				     uint8_t *rx_tlv_hdr);
+
+#ifdef DRIVER_PASSTHRU_MODE
+static inline bool dp_get_passthru_ampdu_support(struct dp_soc *soc)
+{
+	return soc->features.passthru_ampdu_support;
+}
+#else
+static inline bool dp_get_passthru_ampdu_support(struct dp_soc *soc)
+{
+	return false;
+}
+#endif
 #endif /* _DP_TYPES_H_ */

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -123,10 +123,13 @@ enum scan_mode_6ghz {
  * <ini>
  * gEnableDFSChnlScan - Enable/Disable scan on DFS channels
  * @Min: 0
- * @Max: 1
+ * @Max: 2
  * @Default: 1
  *
  * This ini is used to enable/disable scan on DFS channels.
+ * 0 - Disable DFS channel scan
+ * 1 - Enable DFS channel scan
+ * 2 - Enable DFS channel scan including low-span scans
  *
  * Related: Scan
  *
@@ -134,9 +137,10 @@ enum scan_mode_6ghz {
  *
  * </ini>
  */
-#define CFG_ENABLE_DFS_SCAN CFG_INI_BOOL( \
+#define CFG_ENABLE_DFS_SCAN CFG_INI_UINT( \
 				"gEnableDFSChnlScan", \
-				true, \
+				0, 2, 1, \
+				CFG_VALUE_OR_DEFAULT, \
 				"enable dfs scan")
 
 /*
@@ -1226,6 +1230,17 @@ enum scan_mode_6ghz {
 			0, \
 			CFG_VALUE_OR_DEFAULT, \
 			"p2p scan burst duration")
+
+/*
+ * <ini>
+ * p2p_scan_dwell_time_en_on_single_chan - Enable/Disable Enhance
+ * dwell times for Single channel P2P scan.
+ */
+#define CFG_P2P_SCAN_EN_DWELL_TIME CFG_INI_BOOL( \
+		"p2p_scan_dwell_time_en_on_single_chan", \
+		0, \
+		"P2P scan dwell time enhanced for Single channel")
+
 /*
  * <ini>
  * go_scan_burst_duration - Burst duration in case of split scan when GO is
@@ -1551,5 +1566,6 @@ enum scan_mode_6ghz {
 	CFG(CFG_SKIP_6GHZ_AND_INDOOR_FREQ_SCAN) \
 	CFG_SCAN_PNO \
 	CFG(CFG_LAST_SCAN_AGEOUT_TIME) \
-	CFG(CFG_SCAN_CACHE_REPORT_MAX_TIME_IN_SEC)
+	CFG(CFG_SCAN_CACHE_REPORT_MAX_TIME_IN_SEC) \
+	CFG(CFG_P2P_SCAN_EN_DWELL_TIME)
 #endif /* __CONFIG_SCAN_H */

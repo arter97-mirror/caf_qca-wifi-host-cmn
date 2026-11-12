@@ -574,6 +574,8 @@ dp_pdev_iterate_peer_lock_safe(struct dp_pdev *pdev,
 	qdf_spin_lock_bh(&pdev->vdev_list_lock);
 	DP_PDEV_ITERATE_VDEV_LIST(pdev, vdev) {
 		num_peers[i] = vdev->num_peers;
+		if (!num_peers[i])
+			continue;
 		peer_array[i] = qdf_mem_malloc(num_peers[i] *
 					       sizeof(struct dp_peer *));
 		if (!peer_array[i])
@@ -1808,8 +1810,13 @@ void dp_link_peer_add_mld_peer(struct dp_peer *link_peer,
 			       struct dp_peer *mld_peer)
 {
 	/* increase mld_peer ref_cnt */
-	dp_peer_get_ref(NULL, mld_peer, DP_MOD_ID_CDP);
-	link_peer->mld_peer = mld_peer;
+	if (QDF_STATUS_SUCCESS ==
+	    dp_peer_get_ref(NULL, mld_peer, DP_MOD_ID_CDP)) {
+		link_peer->mld_peer = mld_peer;
+		return;
+	}
+
+	link_peer->mld_peer = NULL;
 }
 
 /**
@@ -2699,6 +2706,37 @@ void dp_peer_rx_bufq_resources_deinit(struct dp_txrx_peer *txrx_peer)
 #endif
 
 /**
+ * dp_peer_assert_inactive_state() - assert valid peer state for INACTIVE
+ *                                   transition based on FEATURE_AST
+ * @peer: DP peer
+ * @state: new state (DP_PEER_STATE_INACTIVE)
+ * @peer_state: current peer state
+ *
+ * Return: None
+ */
+#ifdef FEATURE_AST
+static inline void
+dp_peer_assert_inactive_state(struct dp_peer *peer,
+			      enum dp_peer_state state,
+			      uint8_t peer_state)
+{
+	DP_PEER_STATE_ASSERT
+		(peer, state,
+		 (peer_state == DP_PEER_STATE_LOGICAL_DELETE));
+}
+#else
+static inline void
+dp_peer_assert_inactive_state(struct dp_peer *peer,
+			      enum dp_peer_state state,
+			      uint8_t peer_state)
+{
+	DP_PEER_STATE_ASSERT
+		(peer, state,
+		 (peer_state == DP_PEER_STATE_ACTIVE));
+}
+#endif /* FEATURE_AST */
+
+/**
  * dp_peer_update_state() - update dp peer state
  *
  * @soc: core DP soc context
@@ -2741,9 +2779,7 @@ dp_peer_update_state(struct dp_soc *soc,
 				(peer, state,
 				 (peer_state == DP_PEER_STATE_ACTIVE));
 		else
-			DP_PEER_STATE_ASSERT
-				(peer, state,
-				 (peer_state == DP_PEER_STATE_LOGICAL_DELETE));
+			dp_peer_assert_inactive_state(peer, state, peer_state);
 		break;
 
 	case DP_PEER_STATE_FREED:

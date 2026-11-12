@@ -50,6 +50,7 @@
 #endif
 #include "wlan_scan_utils_api.h"
 #include "wlan_mlme_vdev_mgr_interface.h"
+#include "wlan_vdev_mgr_utils_api.h"
 
 void
 cm_fill_failure_resp_from_cm_id(struct cnx_mgr *cm_ctx,
@@ -61,6 +62,16 @@ cm_fill_failure_resp_from_cm_id(struct cnx_mgr *cm_ctx,
 	resp->cm_id = cm_id;
 	resp->vdev_id = wlan_vdev_get_id(cm_ctx->vdev);
 	resp->reason = reason;
+	/*
+	 * If no candidate found in scan cache, set status code to
+	 * STATUS_NO_NETWORK_FOUND (65528, maps to framework vendor status
+	 * 1025) so that framework handles it as a temporary failure
+	 * (AP not found) rather than permanently disabling the network.
+	 * This aligns the behavior with the CM_JOIN_TIMEOUT path which
+	 * already reports STATUS_NO_NETWORK_FOUND correctly.
+	 */
+	if (reason == CM_NO_CANDIDATE_FOUND)
+		resp->status_code = STATUS_NO_NETWORK_FOUND;
 	/* Get bssid and ssid and freq for the cm id from the req list */
 	cm_fill_bss_info_in_connect_rsp_by_cm_id(cm_ctx, cm_id, resp);
 }
@@ -456,8 +467,13 @@ bool cm_is_ml_connection(struct wlan_objmgr_vdev *vdev,
 	wlan_psoc_mlme_get_11be_capab(wlan_vdev_get_psoc(vdev), &eht_capab);
 	mld_mac = (struct qdf_mac_addr *)wlan_vdev_mlme_get_mldaddr(vdev);
 
+	mlme_debug("eht_cap:%d mac_zero:%d user_flag:%d phy_mode_allow_mlo:%d",
+		   eht_capab, !qdf_is_macaddr_zero(mld_mac),
+		   !wlan_vdev_mlme_get_user_dis_eht_flag(vdev),
+		   IS_WLAN_PHYMODE_ALLOW_MLO(req->cur_candidate->entry->phy_mode));
 	if (eht_capab && !qdf_is_macaddr_zero(mld_mac) &&
-	    IS_WLAN_PHYMODE_EHT(req->cur_candidate->entry->phy_mode) &&
+	    !wlan_vdev_mlme_get_user_dis_eht_flag(vdev) &&
+	    IS_WLAN_PHYMODE_ALLOW_MLO(req->cur_candidate->entry->phy_mode) &&
 	    req->cur_candidate->entry->ie_list.ehtop &&
 	    req->cur_candidate->entry->ie_list.multi_link_bv &&
 	    wlan_cm_is_eht_allowed_for_current_security(wlan_vdev_get_psoc(vdev),
@@ -467,6 +483,25 @@ bool cm_is_ml_connection(struct wlan_objmgr_vdev *vdev,
 
 	return false;
 }
+
+#ifdef WLAN_FEATURE_11BN_SMD
+static void cm_clear_smd_identifier(struct wlan_objmgr_vdev *vdev)
+{
+	struct wlan_mlo_dev_context *mlo_dev = vdev->mlo_dev_ctx;
+
+	if (!mlo_dev || !mlo_dev->smd_ctx)
+		return;
+
+	qdf_mutex_acquire(&mlo_dev->smd_ctx->smd_ctx_lock);
+	qdf_mem_zero(&mlo_dev->smd_ctx->smd_identifier,
+		     sizeof(mlo_dev->smd_ctx->smd_identifier));
+	qdf_mutex_release(&mlo_dev->smd_ctx->smd_ctx_lock);
+}
+#else
+static inline void cm_clear_smd_identifier(struct wlan_objmgr_vdev *vdev)
+{
+}
+#endif
 
 static QDF_STATUS cm_update_vdev_mlme_macaddr(struct cnx_mgr *cm_ctx,
 					      struct cm_connect_req *req)
@@ -507,6 +542,7 @@ static QDF_STATUS cm_update_vdev_mlme_macaddr(struct cnx_mgr *cm_ctx,
 				   QDF_MAC_ADDR_REF(mac->bytes));
 		}
 		wlan_vdev_mlme_clear_mlo_vdev(vdev);
+		cm_clear_smd_identifier(vdev);
 	}
 
 	return QDF_STATUS_SUCCESS;
@@ -626,6 +662,7 @@ static void cm_create_bss_peer(struct cnx_mgr *cm_ctx,
 
 	wlan_psoc_mlme_get_11be_capab(wlan_vdev_get_psoc(vdev), &eht_capab);
 	if (eht_capab && wlan_vdev_mlme_is_mlo_vdev(vdev) &&
+	    !wlan_vdev_mlme_get_user_dis_eht_flag(vdev) &&
 	    wlan_cm_is_eht_allowed_for_current_security(wlan_vdev_get_psoc(vdev),
 							req->cur_candidate->entry,
 							true)) {
@@ -997,6 +1034,8 @@ static bool cm_is_retry_with_same_candidate(struct cnx_mgr *cm_ctx,
 	uint8_t mlo_link_num;
 	qdf_freq_t freq;
 	bool retry_without_pmkid_cache = false;
+	bool retry_reason_match = false;
+	bool single_candidate = false;
 
 	psoc = wlan_pdev_get_psoc(wlan_vdev_get_pdev(cm_ctx->vdev));
 
@@ -1038,18 +1077,34 @@ static bool cm_is_retry_with_same_candidate(struct cnx_mgr *cm_ctx,
 	if (resp->status_code == STATUS_ASSOC_REJECTED_TEMPORARILY)
 		goto use_same_candidate;
 
-	/* Try again for the JOIN timeout if only one candidate */
-	if (resp->reason == CM_JOIN_TIMEOUT &&
-	    (qdf_list_size(req->candidate_list) == 1 ||
-	     req->num_bss == 1)) {
+	/*
+	 * Try again for the JOIN timeout, or for AUTH/ASSOC timeout on a SAE
+	 * connection or ASSOC timeout on an AP with the reconnect on assoc
+	 * timeout OUI, only if there is one candidate left.
+	 */
+	if (resp->reason == CM_JOIN_TIMEOUT ||
+	    (resp->reason == CM_AUTH_FAILED && sae_connection) ||
+	    (resp->reason == CM_ASSOC_TIMEOUT &&
+	     (sae_connection ||
+	      mlme_get_reconn_after_assoc_timeout_flag(psoc,
+						       resp->vdev_id))))
+		retry_reason_match = true;
+
+	if (qdf_list_size(req->candidate_list) == 1 || req->num_bss == 1)
+		single_candidate = true;
+
+	if (retry_reason_match && single_candidate) {
 		/*
 		 * If there is a interface connected which can lead to MCC,
 		 * do not retry as it can lead to beacon miss on that interface.
 		 * Coz as part of vdev start mac remain on candidate freq for 3
 		 * sec.
 		 */
-		if (policy_mgr_will_freq_lead_to_mcc(psoc, freq))
-			return false;
+		if (resp->reason == CM_JOIN_TIMEOUT ||
+		    resp->reason == CM_ASSOC_TIMEOUT) {
+			if (policy_mgr_will_freq_lead_to_mcc(psoc, freq))
+				return false;
+		}
 
 		/* For some MLO AP, we receive beacon during join time, but
 		 * AP didn't send probe response, and AP sends probe response
@@ -1057,21 +1112,13 @@ static bool cm_is_retry_with_same_candidate(struct cnx_mgr *cm_ctx,
 		 * for join timeout if scan entry age is less than Join timeout
 		 * value.
 		 */
-		max_retry_count +=
-		 cm_increase_retry_by_scan_age(
-				psoc,
-				wlan_vdev_get_pdev(cm_ctx->vdev),
-				req, resp);
-
-		goto use_same_candidate;
-	}
-
-	/*
-	 * Try again for the ASSOC timeout in SAE connection or
-	 * AP has reconnect on assoc timeout OUI.
-	 */
-	if (resp->reason == CM_ASSOC_TIMEOUT && (sae_connection ||
-	    (mlme_get_reconn_after_assoc_timeout_flag(psoc, resp->vdev_id)))) {
+		if (resp->reason == CM_JOIN_TIMEOUT) {
+			max_retry_count +=
+			 cm_increase_retry_by_scan_age(
+					psoc,
+					wlan_vdev_get_pdev(cm_ctx->vdev),
+					req, resp);
+		}
 
 		goto use_same_candidate;
 	}
@@ -1150,6 +1197,9 @@ static inline void cm_update_advance_filter(struct wlan_objmgr_pdev *pdev,
 	filter->enable_adaptive_11r =
 		wlan_mlme_adaptive_11r_enabled(psoc);
 	filter->mrsno_gen = wlan_vdev_get_rsno_gen_supported(cm_ctx->vdev);
+	filter->security_profile =
+		wlan_vdev_get_security_profile_enabled(cm_ctx->vdev);
+	filter->eppke_allowed = wlan_vdev_is_eppke_allowed(cm_ctx->vdev);
 	if (wlan_vdev_mlme_get_opmode(cm_ctx->vdev) != QDF_STA_MODE)
 		return;
 	/* For link vdev, we don't filter any channels.
@@ -1895,6 +1945,12 @@ QDF_STATUS cm_connect_start(struct cnx_mgr *cm_ctx,
 			reason = CM_NO_CANDIDATE_FOUND;
 			goto connect_err;
 		}
+
+		if (cm_req->req.source != CM_MLO_LINK_SWITCH_CONNECT &&
+		    cm_req->req.source != CM_MLO_LINK_ADD_CONNECT &&
+		    !wlan_vdev_mlme_is_mlo_link_vdev(cm_ctx->vdev) &&
+		    !wlan_cm_check_mlo_roam_auth_status(cm_ctx->vdev))
+			mlme_cm_osif_connect_start_notify(vdev_id);
 	}
 
 	if (mlo_is_sta_bridge_vdev(cm_ctx->vdev)) {
@@ -2101,6 +2157,93 @@ cm_connect_req_update_ml_partner_info(struct cnx_mgr *cm_ctx,
 {}
 #endif
 
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * cm_connect_req_update_smd_info() - Update SMD context from scan entry
+ * @cm_ctx: Connection manager context
+ * @cm_req: Connection request
+ * @scan_entry: Scan cache entry for selected candidate
+ *
+ * Reads the SMD IE cached by the scan module (scan_entry->ie_list.smd_info)
+ * and populates the MLO device SMD context. Called when a candidate is
+ * selected, before the association request is sent.
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+cm_connect_req_update_smd_info(struct cnx_mgr *cm_ctx,
+			       struct cm_req *cm_req,
+			       struct scan_cache_entry *scan_entry)
+{
+	struct wlan_objmgr_vdev *vdev = cm_ctx->vdev;
+	struct wlan_mlo_dev_context *mlo_dev;
+	struct smd_context *smd_ctx;
+	const uint8_t *ie;
+	uint8_t cap_byte;
+
+	if (!vdev || !scan_entry)
+		return QDF_STATUS_E_INVAL;
+
+	mlo_dev = vdev->mlo_dev_ctx;
+	if (!mlo_dev)
+		return QDF_STATUS_E_NOENT;
+
+	if (!wlan_vdev_is_smd_enabled(vdev)) {
+		mlme_debug("Supplicant did not advertise SMD support, skip SMD ctx update");
+		return QDF_STATUS_E_NOSUPPORT;
+	}
+
+	/* ie[0]=EID, ie[1]=len, ie[2]=ext_id, ie[3..8]=identifier,
+	 * ie[9]=capabilities, ie[10]=timeout
+	 */
+	ie = scan_entry->ie_list.smd_info;
+	if (!ie) {
+		mlme_debug("No SMD IE in scan entry");
+		return QDF_STATUS_E_NOENT;
+	}
+
+	if (!mlo_dev->smd_ctx) {
+		mlo_dev->smd_ctx = qdf_mem_common_alloc(sizeof(struct smd_context));
+		if (!mlo_dev->smd_ctx)
+			return QDF_STATUS_E_NOMEM;
+
+		qdf_mutex_create(&mlo_dev->smd_ctx->smd_ctx_lock);
+	}
+
+	cap_byte = ie[9];
+	smd_ctx = mlo_dev->smd_ctx;
+	qdf_mutex_acquire(&smd_ctx->smd_ctx_lock);
+
+	qdf_mem_copy(smd_ctx->smd_identifier.bytes, &ie[3], QDF_MAC_ADDR_SIZE);
+	smd_ctx->smd_capabilities.smd_type =
+		SMD_CAP_GET_TYPE(cap_byte);
+	smd_ctx->smd_capabilities.ptk_mode =
+		SMD_CAP_GET_PTK_MODE(cap_byte);
+	smd_ctx->smd_capabilities.dl_data_forwarding =
+		SMD_CAP_GET_DL_DATA_FWD(cap_byte);
+	smd_ctx->smd_capabilities.max_prepared_targets =
+		SMD_CAP_GET_MAX_TARGET(cap_byte);
+	smd_ctx->smd_capabilities.neighbor_ap_probe_support =
+		SMD_CAP_GET_NEIGH_AP_PROBE(cap_byte);
+	smd_ctx->timeout_tu = ie[10];
+
+	qdf_mutex_release(&smd_ctx->smd_ctx_lock);
+
+	mlme_info("SMD context updated from scan entry: ID=" QDF_MAC_ADDR_FMT,
+		  QDF_MAC_ADDR_REF(smd_ctx->smd_identifier.bytes));
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static inline
+QDF_STATUS cm_connect_req_update_smd_info(struct cnx_mgr *cm_ctx,
+					  struct cm_req *cm_req,
+					  struct scan_cache_entry *scan_entry)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_FEATURE_11BE_MLO_ADV_FEATURE)
 static void
 cm_override_partner_link_akm(struct cnx_mgr *cm_ctx, struct cm_req *cm_req)
@@ -2170,6 +2313,7 @@ static QDF_STATUS cm_get_valid_candidate(struct cnx_mgr *cm_ctx,
 	struct qdf_mac_addr *pmksa_mac;
 	bool canidate_list_updated = false;
 	bool dlm_canidate_list_updated = false;
+	struct scan_cache_entry *scan_entry;
 
 	psoc = wlan_vdev_get_psoc(cm_ctx->vdev);
 	if (!psoc) {
@@ -2298,9 +2442,18 @@ try_same_candidate:
 
 	cm_connect_req_update_ml_partner_info(cm_ctx, cm_req,
 					      use_same_candidate);
+
 	if (!use_same_candidate &&
 	    wlan_vdev_mlme_is_mlo_link_vdev(cm_ctx->vdev)) {
 		cm_override_partner_link_akm(cm_ctx, cm_req);
+	}
+
+	if (cm_req->connect_req.cur_candidate) {
+		scan_entry = cm_req->connect_req.cur_candidate->entry;
+		if (QDF_IS_STATUS_ERROR(cm_connect_req_update_smd_info(
+						cm_ctx, cm_req, scan_entry)))
+			mlme_debug(CM_PREFIX_FMT "No SMD IE, proceeding without SMD",
+				   CM_PREFIX_REF(vdev_id, cm_req->cm_id));
 	}
 
 flush_single_pmk:
@@ -2671,6 +2824,231 @@ void cm_update_per_peer_ucastcipher_crypto_params(struct wlan_objmgr_vdev *vdev,
 	neg_sec_info->ucastcipherset = ucastcipherset;
 }
 
+#ifdef WLAN_FEATURE_11BI_SECURITY
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+/**
+ * cm_get_sp_ie_rsnxe() - Extract RSNXE capability bytes from a Security
+ * Profile IE and build a synthetic RSNXE IE in the caller-supplied buffer.
+ * @entry: scan cache entry for the selected AP candidate
+ * @buf: caller-supplied buffer
+ * @buf_len: size of @buf
+ * @rsnxe_cap_out: set to the parsed capability bytes on success
+ * @cap_len_out: set to the (n-1) encoded cap length on success
+ *
+ * When a Security Profile IE is present and matched, its Extended RSN
+ * Capabilities field overrides the RSNXE IE per IEEE P802.11bn §37.32.
+ * The SP ext_rsn_caps are raw capability bytes (no EID/Len header); this
+ * function wraps them in a synthetic RSNXE IE so that
+ * wlan_crypto_parse_rsnxe_ie() can parse them uniformly.
+ *
+ * Return: true if SP IE was present and ext_rsn_caps were extracted.
+ */
+bool cm_get_sp_ie_rsnxe(struct scan_cache_entry *entry,
+			uint8_t *buf, uint8_t buf_len,
+			const uint8_t **rsnxe_cap_out,
+			uint8_t *cap_len_out)
+{
+	const uint8_t *sp_ie;
+	uint8_t ext_rsn_offset, ext_len, copy_len;
+
+	if (buf_len < 2 /* IE EID + LEN */)
+		return false;
+
+	if (!entry->neg_sec_info.sec_profile_valid)
+		return false;
+
+	sp_ie = util_scan_entry_security_profile(entry);
+	if (!sp_ie || sp_ie[1] < 4)
+		return false;
+
+	ext_rsn_offset = WLAN_SP_IE_EXT_RSN_OFFSET(sp_ie);
+	ext_len = (sp_ie[1] > ext_rsn_offset) ? sp_ie[1] - ext_rsn_offset : 0;
+	if (!ext_len)
+		return false;
+
+	copy_len = ext_len < buf_len - 2 ? ext_len : buf_len - 2;
+	buf[0] = WLAN_ELEMID_RSNXE;
+	buf[1] = copy_len;
+	qdf_mem_copy(buf + 2, sp_ie + WLAN_SP_IE_DATA_OFFSET + ext_rsn_offset,
+		     copy_len);
+
+	*rsnxe_cap_out = wlan_crypto_parse_rsnxe_ie(buf, cap_len_out);
+	return true;
+}
+
+/**
+ * cm_sp_ie_implies_eppke() - Check if AP Security Profile IE implies EPPKE.
+ * @entry: scan cache entry for the selected AP candidate
+ * @vdev: vdev object
+ *
+ * If the AP advertises a Security Profile IE with profile 1
+ * (EPPKE|SAE-EXT-KEY) or profile 2 (EPPKE|FT-SAE-EXT-KEY), treat the AP as
+ * EPPKE-capable even when EPPKE is absent from its RSN IE.
+ * Profiles 1 and 2 are bits 1 and 2 of the SP IE bitmap byte (offset 5).
+ *
+ * Return: true if the SP IE implies EPPKE support, false otherwise.
+ */
+static bool
+cm_sp_ie_implies_eppke(struct scan_cache_entry *entry,
+		       struct wlan_objmgr_vdev *vdev)
+{
+	const uint8_t *sp_ie;
+
+	if (!wlan_vdev_get_security_profile_enabled(vdev))
+		return false;
+
+	sp_ie = util_scan_entry_security_profile(entry);
+	return sp_ie && sp_ie[1] >= 4 && (sp_ie[5] & (BIT(1) | BIT(2)));
+}
+#else
+static inline bool
+cm_sp_ie_implies_eppke(struct scan_cache_entry *entry,
+		       struct wlan_objmgr_vdev *vdev)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_SECURITY_PROFILE */
+
+/**
+ * cm_strip_injected_eppke() - Remove EPPKE bits injected for candidate
+ * expansion if the AP does not fully support EPPKE.
+ * @req: connect request carrying eppke_allowed flag and crypto info
+ * @ap_key_mgmt: key_mgmt bitmask parsed from the AP's RSN IE
+ * @entry: scan cache entry for the selected AP candidate
+ *
+ * EPPKE AKM and auth bits are injected pre-connect by
+ * osif_cm_expand_auth_for_eppke() so the scan filter can match EPPKE-capable
+ * APs alongside SAE APs.  Once the AP is selected, strip the injected bits
+ * if the AP does not truly support EPPKE:
+ *   1. AP does not advertise EPPKE AKM in its RSN IE.
+ *   2. AP advertises EPPKE AKM but the effective RSNXE (from the Security
+ *      Profile IE if present and matched, otherwise from the RSNXE IE
+ *      selected by the negotiated RSN generation) is missing any of the four
+ *      capabilities required for EPPKE per IEEE 802.11bi:
+ *        KEK_IN_PASN / ASSOC_FRM_ENCRYPTION / PMKSA_PRIVACY
+ * In both cases strip both WLAN_CRYPTO_AUTH_EPPKE and
+ * WLAN_CRYPTO_KEY_MGMT_EPPKE so lim_get_11bi_auth_type() and the WMI
+ * path see the correct (non-EPPKE) security parameters.
+ */
+static void cm_strip_injected_eppke(struct wlan_cm_connect_req *req,
+				    uint32_t ap_key_mgmt,
+				    struct scan_cache_entry *entry)
+{
+	/* synthetic RSNXE IE buf: EID(1) + Len(1) + 4 cap bytes (through byte 3) */
+	uint8_t sp_rsnxe_buf[2 + WLAN_SP_IE_EPPKE_MIN_EXT_RSN_LEN];
+	const uint8_t *rsnxe_ie = NULL;
+	const uint8_t *rsnxe_cap = NULL;
+	uint8_t cap_len = 0;
+	bool eppke_caps_ok = false;
+	bool via_sp = false;
+
+	if (!req->eppke_allowed)
+		return;
+
+	if (!QDF_HAS_PARAM(ap_key_mgmt, WLAN_CRYPTO_KEY_MGMT_EPPKE)) {
+		mlme_debug("vdev:%d EPPKE absent from AP RSN IE (ap_akm:0x%x): stripping auth:0x%x akm:0x%x",
+			   req->vdev_id, ap_key_mgmt,
+			   req->crypto.auth_type, req->crypto.akm_suites);
+		goto strip;
+	}
+
+	/*
+	 * AP has EPPKE in its RSN IE.  Use the Security Profile IE's Extended
+	 * RSN Capabilities if present and matched (overrides RSNXE per
+	 * IEEE P802.11bn §37.32), otherwise fall back to the RSNXE IE for
+	 * the negotiated RSN generation.
+	 */
+	via_sp = cm_get_sp_ie_rsnxe(entry, sp_rsnxe_buf,
+				    sizeof(sp_rsnxe_buf),
+				    &rsnxe_cap, &cap_len);
+	if (!via_sp) {
+		rsnxe_ie = util_scan_entry_rsnxe_by_gen(
+				entry, entry->neg_sec_info.rsn_gen_selected);
+		rsnxe_cap = wlan_crypto_parse_rsnxe_ie(rsnxe_ie, &cap_len);
+	}
+	eppke_caps_ok = wlan_crypto_eppke_rsnxe_caps_valid(rsnxe_cap,
+							   cap_len, via_sp);
+	mlme_debug("vdev:%d EPPKE RSNXE check via %s: caps_ok=%d",
+		   req->vdev_id, via_sp ? "SP IE" : "RSNXE IE", eppke_caps_ok);
+
+	if (!eppke_caps_ok)
+		goto strip;
+
+	mlme_debug("vdev:%d EPPKE caps valid: keeping bits auth:0x%x akm:0x%x",
+		   req->vdev_id,
+		   req->crypto.auth_type, req->crypto.akm_suites);
+	return;
+
+strip:
+	mlme_debug("vdev:%d stripping EPPKE bits auth_type:0x%x akm:0x%x",
+		   req->vdev_id, req->crypto.auth_type, req->crypto.akm_suites);
+	QDF_CLEAR_PARAM(req->crypto.auth_type, WLAN_CRYPTO_AUTH_EPPKE);
+	QDF_CLEAR_PARAM(req->crypto.akm_suites, WLAN_CRYPTO_KEY_MGMT_EPPKE);
+}
+
+/**
+ * cm_update_per_peer_eppke_crypto_params() - Strip injected EPPKE bits and
+ * re-sync AUTH_MODE after candidate selection.
+ * @vdev: vdev object
+ * @connect_req: connection request carrying eppke_allowed flag
+ *
+ * Parse the selected AP's RSN IE to get its raw AKM set. If the AP's
+ * Security Profile IE implies EPPKE (profile 1 or 2) but the RSN IE omits
+ * the EPPKE AKM, synthesise the EPPKE AKM bit before calling
+ * cm_strip_injected_eppke(). Then re-sync WLAN_CRYPTO_PARAM_AUTH_MODE so
+ * lim_is_11bi_auth_mode() and lim_set_privacy() see the final auth type.
+ */
+static void
+cm_update_per_peer_eppke_crypto_params(struct wlan_objmgr_vdev *vdev,
+				       struct cm_connect_req *connect_req)
+{
+	struct wlan_crypto_params ap_crypto = {0};
+	const uint8_t *rsn_ie =
+		util_scan_entry_rsn(connect_req->cur_candidate->entry);
+	uint32_t ap_akm = 0;
+
+	if (!connect_req->req.eppke_allowed)
+		return;
+
+	if (rsn_ie &&
+	    QDF_IS_STATUS_SUCCESS(
+		wlan_get_crypto_params_from_rsn_ie(&ap_crypto, rsn_ie,
+						   rsn_ie[1] + 2,
+						   NULL)))
+		ap_akm = ap_crypto.key_mgmt;
+
+	if (!QDF_HAS_PARAM(ap_akm, WLAN_CRYPTO_KEY_MGMT_EPPKE) &&
+	    cm_sp_ie_implies_eppke(connect_req->cur_candidate->entry, vdev))
+		QDF_SET_PARAM(ap_akm, WLAN_CRYPTO_KEY_MGMT_EPPKE);
+
+	mlme_debug("vdev:%d eppke_allowed: AP raw RSN akm:0x%x",
+		   connect_req->req.vdev_id, ap_akm);
+	cm_strip_injected_eppke(&connect_req->req, ap_akm,
+				connect_req->cur_candidate->entry);
+	/*
+	 * Re-sync AUTH_MODE in the vdev crypto params after stripping.
+	 * cm_fill_vdev_crypto_params() set AUTH_MODE earlier with EPPKE
+	 * injected; if cm_strip_injected_eppke() removed it, AUTH_MODE
+	 * must be updated so lim_is_11bi_auth_mode() and
+	 * lim_set_privacy() see the correct (stripped) auth type.
+	 */
+	wlan_crypto_set_vdev_param(vdev, WLAN_CRYPTO_PARAM_AUTH_MODE,
+				   connect_req->req.crypto.auth_type);
+}
+#else
+static inline void cm_strip_injected_eppke(struct wlan_cm_connect_req *req,
+					   uint32_t ap_key_mgmt,
+					   struct scan_cache_entry *entry)
+{
+}
+
+static inline void
+cm_update_per_peer_eppke_crypto_params(struct wlan_objmgr_vdev *vdev,
+				       struct cm_connect_req *connect_req)
+{
+}
+#endif /* WLAN_FEATURE_11BI_SECURITY */
+
 static
 void cm_update_per_peer_crypto_params(struct wlan_objmgr_vdev *vdev,
 				      struct cm_connect_req *connect_req)
@@ -2690,11 +3068,23 @@ void cm_update_per_peer_crypto_params(struct wlan_objmgr_vdev *vdev,
 	 */
 	neg_sec_info = &connect_req->cur_candidate->entry->neg_sec_info;
 	rsn_caps = connect_req->req.crypto.rsn_caps;
+
 	if (!(neg_sec_info->rsn_caps & WLAN_CRYPTO_RSN_CAP_MFP_ENABLED &&
 	     rsn_caps & WLAN_CRYPTO_RSN_CAP_MFP_ENABLED)) {
 		rsn_caps &= ~WLAN_CRYPTO_RSN_CAP_MFP_ENABLED;
 		rsn_caps &= ~WLAN_CRYPTO_RSN_CAP_MFP_REQUIRED;
 		rsn_caps &= ~WLAN_CRYPTO_RSN_CAP_OCV_SUPPORTED;
+	}
+
+	/*
+	 * All Security Profile element profiles mandate PMF.
+	 * Force MFPC and MFPR in the outgoing RSNE RSN Capabilities so the
+	 * AP accepts the association even when the RSNE alone says PSK/no-PMF.
+	 */
+	if (neg_sec_info->sec_profile_valid &&
+	    neg_sec_info->sec_profile_num >= 0) {
+		rsn_caps |= WLAN_CRYPTO_RSN_CAP_MFP_ENABLED;
+		rsn_caps |= WLAN_CRYPTO_RSN_CAP_MFP_REQUIRED;
 	}
 
 	/* Update the new rsn caps */
@@ -2703,6 +3093,7 @@ void cm_update_per_peer_crypto_params(struct wlan_objmgr_vdev *vdev,
 
 	cm_update_per_peer_key_mgmt_crypto_params(vdev, neg_sec_info);
 	cm_update_per_peer_ucastcipher_crypto_params(vdev, neg_sec_info);
+	cm_update_per_peer_eppke_crypto_params(vdev, connect_req);
 }
 
 /*
@@ -3141,6 +3532,8 @@ void cm_update_link_channel_info(struct wlan_objmgr_vdev *vdev,
 	struct wlan_channel channel = {0};
 	struct mlme_legacy_priv *mlme_priv;
 	struct assoc_channel_info *assoc_chan_info;
+	uint8_t cb_mode;
+	QDF_STATUS status;
 
 	mlme_priv = wlan_vdev_mlme_get_ext_hdl(vdev);
 	if (!mlme_priv) {
@@ -3168,6 +3561,12 @@ void cm_update_link_channel_info(struct wlan_objmgr_vdev *vdev,
 	channel.ch_cfreq1 = cache_entry->channel.cfreq0;
 	channel.ch_cfreq2 = cache_entry->channel.cfreq1;
 	channel.ch_width = cm_get_ch_width_from_phymode(cache_entry->phy_mode);
+
+	status = mlo_mlme_get_cb_mode_for_freq(vdev->vdev_objmgr.vdev_id,
+					       freq, &cb_mode);
+
+	if (QDF_IS_STATUS_SUCCESS(status) && !cb_mode)
+		channel.ch_width = CH_WIDTH_20MHZ;
 	/*
 	 * Supplicant needs non zero center_freq1 in case of 20 MHz connection
 	 * also as a response of get_channel request. In case of 20 MHz channel
@@ -3179,7 +3578,12 @@ void cm_update_link_channel_info(struct wlan_objmgr_vdev *vdev,
 	if (wlan_reg_is_24ghz_ch_freq(channel.ch_freq) &&
 	    channel.ch_width == CH_WIDTH_40MHZ) {
 		assoc_chan_info = &mlme_priv->connect_info.assoc_chan_info;
-		assoc_chan_info->sec_2g_freq = channel.ch_cfreq1;
+		if (channel.ch_cfreq1 == channel.ch_freq + BW_10_MHZ)
+			assoc_chan_info->sec_2g_freq =
+					channel.ch_freq + BW_20_MHZ;
+		if (channel.ch_cfreq1 == channel.ch_freq - BW_10_MHZ)
+			assoc_chan_info->sec_2g_freq =
+					channel.ch_freq - BW_20_MHZ;
 	}
 
 	util_scan_free_cache_entry(cache_entry);
@@ -3478,20 +3882,32 @@ post_err:
 }
 
 static void
-cm_copy_crypto_prarams(struct wlan_cm_connect_crypto_info *dst_params,
+cm_copy_crypto_prarams(struct wlan_cm_connect_req *req,
 		       struct wlan_crypto_params  *src_params)
 {
+	struct wlan_cm_connect_crypto_info *dst_params = &req->crypto;
+
 	/*
 	 * As akm suites and ucast ciphers can be multiple. So, do ORing to
 	 * keep it along with newly added one's (newly added one will anyway
 	 * be part of it)
+	 * Don't overwrite the authmode here for 11bi security
 	 */
 	dst_params->akm_suites |= src_params->key_mgmt;
-	dst_params->auth_type = src_params->authmodeset;
 	dst_params->ciphers_pairwise |= src_params->ucastcipherset;
 	dst_params->group_cipher = src_params->mcastcipherset;
 	dst_params->mgmt_ciphers = src_params->mgmtcipherset;
 	dst_params->rsn_caps = src_params->rsn_caps;
+
+	if (!QDF_HAS_PARAM(dst_params->auth_type, WLAN_CRYPTO_AUTH_EPPKE) &&
+	    !QDF_HAS_PARAM(dst_params->auth_type,
+			   WLAN_CRYPTO_AUTH_8021X_IN_AUTH))
+		dst_params->auth_type = src_params->authmodeset;
+
+	mlme_debug("akm_suites:0x%x pwise:0x%x grp_cipher:0x%x mgmt_cipher:0x%x rsn_caps:0x%x auth_type:0x%x",
+		   dst_params->akm_suites, dst_params->ciphers_pairwise,
+		   dst_params->group_cipher, dst_params->mgmt_ciphers,
+		   dst_params->rsn_caps, dst_params->auth_type);
 }
 
 static void
@@ -3525,7 +3941,7 @@ cm_set_crypto_params_from_ie(struct wlan_cm_connect_req *req)
 						    req->assoc_ie.len,
 						    NULL);
 	if (QDF_IS_STATUS_SUCCESS(status)) {
-		cm_copy_crypto_prarams(&req->crypto, &crypto_params);
+		cm_copy_crypto_prarams(req, &crypto_params);
 		return;
 	}
 
@@ -3534,7 +3950,7 @@ cm_set_crypto_params_from_ie(struct wlan_cm_connect_req *req)
 						    req->assoc_ie.len,
 						    NULL);
 	if (QDF_IS_STATUS_SUCCESS(status)) {
-		cm_copy_crypto_prarams(&req->crypto, &crypto_params);
+		cm_copy_crypto_prarams(req, &crypto_params);
 		return;
 	}
 
@@ -3542,7 +3958,7 @@ cm_set_crypto_params_from_ie(struct wlan_cm_connect_req *req)
 						     req->assoc_ie.ptr,
 						     req->assoc_ie.len);
 	if (QDF_IS_STATUS_SUCCESS(status))
-		cm_copy_crypto_prarams(&req->crypto, &crypto_params);
+		cm_copy_crypto_prarams(req, &crypto_params);
 }
 
 static QDF_STATUS
@@ -3610,7 +4026,13 @@ QDF_STATUS cm_connect_start_req(struct wlan_objmgr_vdev *vdev,
 	if (!cm_ctx)
 		return QDF_STATUS_E_INVAL;
 
-	cm_vdev_scan_cancel(wlan_vdev_get_pdev(cm_ctx->vdev), cm_ctx->vdev);
+	/*
+	 * Cancel all scans on the pdev (not just this vdev) before starting
+	 * connection. This prevents long-duration scans on other vdevs
+	 * (e.g., P2P-ROC) from blocking the VDEV_START critical channel
+	 * request, which can cause timeouts and crashes.
+	 */
+	cm_pdev_scan_cancel(wlan_vdev_get_pdev(cm_ctx->vdev), cm_ctx->vdev);
 
 	/*
 	 * This would be freed as part of removal from cm req list if adding

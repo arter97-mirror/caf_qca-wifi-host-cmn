@@ -114,6 +114,13 @@ bool ipa_config_is_uc_enabled(void)
 	return g_ipa_config ? wlan_ipa_uc_is_enabled(g_ipa_config) : 0;
 }
 
+uint32_t ipa_get_l3_hdr_padding_len(void)
+{
+	struct wlan_ipa_priv *ipa_ctx = wlan_ipa_get_obj_context();
+
+	return ipa_ctx ? ipa_ctx->l3_hdr_padding_len : L3_HEADER_PADDING_LEN;
+}
+
 bool ipa_config_is_opt_wifi_dp_enabled(void)
 {
 	return g_ipa_config ? wlan_ipa_is_opt_wifi_dp_enabled(g_ipa_config) : 0;
@@ -155,6 +162,12 @@ ipa_send_intrabss_enable_disable(struct wlan_objmgr_psoc *psoc,
 				 struct ipa_intrabss_control_params *req)
 {
 	return tgt_ipa_intrabss_enable_disable(psoc, req);
+}
+
+QDF_STATUS
+ipa_send_l3_hdr_padding_cfg(struct wlan_objmgr_psoc *psoc, bool enable)
+{
+	return tgt_ipa_l3_hdr_padding_cfg(psoc, enable);
 }
 
 void ipa_set_dp_handle(struct wlan_objmgr_psoc *psoc, void *dp_soc)
@@ -272,7 +285,7 @@ void ipa_set_opt_dp_ctrl_flt(struct wlan_objmgr_pdev *pdev,
 		wlan_ipa_wdi_opt_dpath_flt_add_cb(ipa_obj, flt);
 		break;
 	case IPA_OPT_DP_CTRL_ADD:
-		wlan_ipa_wdi_opt_dpath_ctrl_flt_add_cb(ipa_obj, flt);
+		wlan_ipa_wdi_opt_dpath_ctrl_flt_add_cb_wrapper(ipa_obj, flt);
 		break;
 	default:
 		ipa_err("invalid operation %d", opr);
@@ -635,6 +648,36 @@ void ipa_flush(struct wlan_objmgr_pdev *pdev)
 	return wlan_ipa_flush(ipa_obj);
 }
 
+#ifdef WLAN_STA_SEAMLESS_ROAMING
+void ipa_sw_routing_set(struct wlan_objmgr_pdev *pdev,
+			qdf_netdev_t net_dev, uint8_t device_mode,
+			uint8_t session_id, uint8_t *mac_addr,
+			bool is_enable)
+{
+	struct wlan_ipa_priv *ipa_obj;
+	struct wlan_objmgr_psoc *psoc = wlan_pdev_get_psoc(pdev);
+
+	if (!ipa_config_is_enabled()) {
+		ipa_info("ipa is disabled");
+		return;
+	}
+
+	if (!ipa_cb_is_ready()) {
+		ipa_info("ipa is not ready");
+		return;
+	}
+
+	ipa_obj = ipa_psoc_get_priv_obj(psoc);
+	if (!ipa_obj) {
+		ipa_err("IPA object is NULL");
+		return;
+	}
+
+	wlan_ipa_sw_routing_set(ipa_obj, net_dev, device_mode,
+				session_id, mac_addr, is_enable);
+}
+#endif
+
 QDF_STATUS ipa_suspend(struct wlan_objmgr_pdev *pdev)
 {
 	struct wlan_ipa_priv *ipa_obj;
@@ -996,6 +1039,8 @@ void ipa_component_config_update(struct wlan_objmgr_psoc *psoc)
 		cfg_get(psoc, CFG_DP_IPA_WDS_STATUS);
 	g_ipa_config->ipa_vlan_support =
 		cfg_get(psoc, CFG_DP_IPA_ENABLE_VLAN_SUPPORT);
+	g_ipa_config->l3_hdr_padding_support =
+		cfg_get(psoc, CFG_DP_IPA_L3_HDR_PADDING);
 }
 
 void ipa_component_config_free(void)

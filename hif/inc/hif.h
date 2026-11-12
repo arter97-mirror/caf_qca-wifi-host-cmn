@@ -376,7 +376,7 @@ struct qca_napi_info {
 	uint8_t              cpu;
 	int                  irq;
 	cpumask_t            cpumask;
-	struct qca_napi_stat stats[NR_CPUS];
+	struct qca_napi_stat stats[QDF_MAX_AVAILABLE_CPU];
 #ifdef RECEIVE_OFFLOAD
 	/* will only be present for data rx CE's */
 	void (*offld_flush_cb)(void *);
@@ -467,7 +467,7 @@ struct qca_napi_data {
 	uint32_t             exec_map;
 	uint32_t             user_cpu_affin_mask;
 	struct qca_napi_info *napis[CE_COUNT_MAX];
-	struct qca_napi_cpu  napi_cpu[NR_CPUS];
+	struct qca_napi_cpu  napi_cpu[QDF_MAX_AVAILABLE_CPU];
 	int                  lilcl_head, bigcl_head;
 	enum qca_napi_tput_state napi_mode;
 	struct qdf_cpuhp_handler *cpuhp_handler;
@@ -592,6 +592,29 @@ enum hif_system_pm_state {
 	HIF_SYSTEM_PM_STATE_BUS_SUSPENDED,
 };
 
+#ifdef WLAN_FEATURE_AFFINITY_MGR
+/**
+ * struct hif_cpu_affinity - CPU affinity mask info for IRQ
+ *
+ * @current_irq_mask: Current CPU mask set for IRQ
+ * @wlan_requested_mask: CPU mask requested by WLAN
+ * @walt_taken_mask: Current CPU taken by Audio
+ * @last_updated: Last time IRQ CPU affinity was updated
+ * @last_affined_away: Last time when IRQ was affined away
+ * @update_requested: IRQ affinity hint set requested by WLAN
+ * @irq: IRQ number
+ */
+struct hif_cpu_affinity {
+	qdf_cpu_mask current_irq_mask;
+	qdf_cpu_mask wlan_requested_mask;
+	qdf_cpu_mask walt_taken_mask;
+	uint64_t last_updated;
+	uint64_t last_affined_away;
+	bool update_requested;
+	int irq;
+};
+#endif
+
 #ifdef WLAN_FEATURE_DP_EVENT_HISTORY
 #define HIF_NUM_INT_CONTEXTS		HIF_MAX_GROUP
 
@@ -649,29 +672,6 @@ struct hif_event_misc {
 	int32_t last_irq_index;
 	uint64_t last_irq_ts;
 };
-
-#ifdef WLAN_FEATURE_AFFINITY_MGR
-/**
- * struct hif_cpu_affinity - CPU affinity mask info for IRQ
- *
- * @current_irq_mask: Current CPU mask set for IRQ
- * @wlan_requested_mask: CPU mask requested by WLAN
- * @walt_taken_mask: Current CPU taken by Audio
- * @last_updated: Last time IRQ CPU affinity was updated
- * @last_affined_away: Last time when IRQ was affined away
- * @update_requested: IRQ affinity hint set requested by WLAN
- * @irq: IRQ number
- */
-struct hif_cpu_affinity {
-	qdf_cpu_mask current_irq_mask;
-	qdf_cpu_mask wlan_requested_mask;
-	qdf_cpu_mask walt_taken_mask;
-	uint64_t last_updated;
-	uint64_t last_affined_away;
-	bool update_requested;
-	int irq;
-};
-#endif
 
 /**
  * struct hif_event_history - history for one interrupt group
@@ -790,6 +790,13 @@ static inline void hif_event_history_deinit(struct hif_opaque_softc *hif_ctx,
 {
 }
 #endif /* WLAN_FEATURE_DP_EVENT_HISTORY */
+
+#ifndef WLAN_FEATURE_DP_EVENT_HISTORY
+static inline uint64_t hif_get_log_timestamp(void)
+{
+	return qdf_sched_clock();
+}
+#endif
 
 #ifndef HIF_SDIO
 void hif_display_ctrl_traffic_pipes_state(struct hif_opaque_softc *hif_ctx);
@@ -933,6 +940,7 @@ struct htc_callbacks {
  * @prealloc_put_consistent_mem_unaligned: put unaligned consistent mem to pool
  * @prealloc_get_multi_pages: get prealloc multi pages memory
  * @prealloc_put_multi_pages: put prealloc multi pages memory back to pool
+ * @athdiag_read_write: athdiag read/write register value via WMI.
  * This Structure provides callback pointer for HIF to query hdd for driver
  * states.
  */
@@ -955,6 +963,9 @@ struct hif_driver_state_callbacks {
 					 bool cacheable);
 	void (*prealloc_put_multi_pages)(uint32_t desc_type,
 					 struct qdf_mem_multi_page_t *pages);
+	int (*athdiag_read_write)(uint32_t offset, uint32_t memtype,
+				  uint32_t datalen, uint8_t *buf,
+				  bool is_write);
 };
 
 /* This API detaches the HTC layer from the HIF device */
@@ -1526,6 +1537,30 @@ QDF_STATUS hif_rtpm_restore_autosuspend_delay(void);
 int hif_rtpm_get_autosuspend_delay(void);
 
 /**
+ * hif_rtpm_set_wow_tbtt_nack_delay() - Set the short RTPM autosuspend
+ *  delay used to retry RTPM suspend after a TBTT-collision WOW nack, and
+ *  mark it as the active override so it can be dropped on the next WMI
+ *  tx/rx or suspend failure.
+ * @delay: delay in ms to be set
+ *
+ * Return: QDF_STATUS_SUCCESS if delay is set successfully,
+ *         QDF_STATUS_E_INVAL if the RTPM context is not initialized or
+ *         the delay value is out of range.
+ */
+QDF_STATUS hif_rtpm_set_wow_tbtt_nack_delay(int delay);
+
+/**
+ * hif_rtpm_reset_wow_tbtt_nack_delay() - Drop the TBTT-nack short RTPM
+ *  autosuspend delay override, if currently active, and restore the
+ *  configured default delay.
+ *
+ * Return: QDF_STATUS_SUCCESS if the override was active and has been
+ *         reset, QDF_STATUS_E_ALREADY if the override wasn't active,
+ *         QDF_STATUS_E_INVAL if the RTPM context is not initialized.
+ */
+QDF_STATUS hif_rtpm_reset_wow_tbtt_nack_delay(void);
+
+/**
  * hif_runtime_lock_init() - API to initialize Runtime PM context
  * @lock: QDF lock context
  * @name: Context name
@@ -1789,6 +1824,21 @@ void hif_fastpath_resume(struct hif_opaque_softc *hif_ctx);
 int hif_rtpm_get_state(void);
 
 /**
+ * hif_rtpm_is_suspend_owner_thread() - check if the caller is the
+ *                                      thread currently driving the
+ *                                      runtime suspend
+ *
+ * A runtime suspend is only ever driven by one thread at a time, so
+ * comparing the caller's pid to the recorded suspend owner tells
+ * apart that thread from any other thread that happens to run while
+ * pm_state is HIF_RTPM_STATE_SUSPENDING.
+ *
+ * Return: true if pm_state is HIF_RTPM_STATE_SUSPENDING and the
+ *         caller is the thread that set it.
+ */
+bool hif_rtpm_is_suspend_owner_thread(void);
+
+/**
  * hif_rtpm_display_last_busy_hist() - Display runtimepm last busy history
  * @hif_ctx: HIF context
  *
@@ -1856,6 +1906,18 @@ static inline int hif_rtpm_get_autosuspend_delay(void)
 { return 0; }
 
 static inline
+QDF_STATUS hif_rtpm_set_wow_tbtt_nack_delay(int delay)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS hif_rtpm_reset_wow_tbtt_nack_delay(void)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
 int hif_runtime_lock_init(qdf_runtime_lock_t *lock, const char *name)
 { return 0; }
 
@@ -1870,6 +1932,10 @@ int hif_rtpm_get(uint8_t type, uint32_t id)
 static inline
 QDF_STATUS hif_rtpm_put(uint8_t type, uint32_t id)
 { return QDF_STATUS_SUCCESS; }
+
+static inline
+bool hif_rtpm_is_suspend_owner_thread(void)
+{ return false; }
 
 static inline
 int hif_pm_runtime_allow_suspend(struct hif_pm_runtime_lock *data)
@@ -2094,8 +2160,6 @@ void hif_update_tx_ring(struct hif_opaque_softc *osc, u_int32_t num_htt_cmpls);
 int hif_send_fast(struct hif_opaque_softc *osc, qdf_nbuf_t nbuf,
 	uint32_t transfer_id, uint32_t download_len);
 void hif_pkt_dl_len_set(void *hif_sc, unsigned int pkt_download_len);
-void hif_ce_war_disable(void);
-void hif_ce_war_enable(void);
 void hif_disable_interrupt(struct hif_opaque_softc *osc, uint32_t pipe_num);
 #ifdef QCA_NSS_WIFI_OFFLOAD_SUPPORT
 struct hif_pipe_addl_info *hif_get_addl_pipe_info(struct hif_opaque_softc *osc,
@@ -2385,17 +2449,6 @@ uint32_t hif_get_soc_version(struct hif_opaque_softc *hif_handle);
 void hif_set_initial_wakeup_cb(struct hif_opaque_softc *hif_ctx,
 			       void (*callback)(void *),
 			       void *priv);
-/*
- * Note: For MCL, #if defined (HIF_CONFIG_SLUB_DEBUG_ON) needs to be checked
- * for defined here
- */
-#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF)
-ssize_t hif_dump_desc_trace_buf(struct device *dev,
-				struct device_attribute *attr, char *buf);
-ssize_t hif_input_desc_trace_buf_index(struct hif_softc *scn,
-					const char *buf, size_t size);
-ssize_t hif_disp_ce_enable_desc_data_hist(struct hif_softc *scn, char *buf);
-#endif/*#if defined(HIF_CONFIG_SLUB_DEBUG_ON)||defined(HIF_CE_DEBUG_DATA_BUF)*/
 
 /**
  * hif_set_ce_service_max_yield_time() - sets CE service max yield time
@@ -2857,6 +2910,28 @@ void hif_set_grp_intr_affinity(struct hif_opaque_softc *scn,
 {
 }
 #endif
+
+#ifdef WLAN_DP_NAPI_IPI_REDIRECT
+/**
+ * hif_set_napi_redirect_cpu() - Enable/disable IPI-based NAPI poll redirect.
+ * @hif_ctx:     HIF handle
+ * @tx_grp_bmap: TX completion groups bitmap (cdp_get_tx_rings_grp_bitmap).
+ *               Pass 0 to skip TX groups.
+ * @rx_grp_bmap: RX groups bitmap (cdp_get_rx_rings_grp_bitmap).
+ *               Pass 0 to skip RX groups.
+ * @enable:      true = redirect to perf CPU; false = disable (local schedule)
+ */
+void hif_set_napi_redirect_cpu(struct hif_opaque_softc *hif_ctx,
+			       uint32_t tx_grp_bmap,
+			       uint32_t rx_grp_bmap,
+			       bool enable);
+#else
+static inline void
+hif_set_napi_redirect_cpu(struct hif_opaque_softc *hif_ctx,
+			  uint32_t tx_grp_bmap,
+			  uint32_t rx_grp_bmap,
+			  bool enable) {}
+#endif
 /**
  * hif_get_max_wmi_ep() - Get max WMI EPs configured in target svc map
  * @scn: hif opaque handle
@@ -3149,6 +3224,11 @@ void hif_set_grp_affinity_cpumaskwise(struct hif_opaque_softc *hif_ctx,
 					  uint32_t napi_thread_cpumask);
 void hif_set_affn_override_enabled(struct hif_opaque_softc *hif_ctx,
 				   bool value);
+#elif defined(FEATURE_STATIC_IRQ_AFFINITY)
+void hif_set_grp_affinity_cpumaskwise(struct hif_opaque_softc *hif_ctx,
+				      uint32_t grp_irq_mask,
+				      uint32_t irq_cpumask,
+				      uint32_t napi_thread_cpumask);
 #endif
 QDF_STATUS hif_bus_get_device_handle(struct hif_opaque_softc *hif_ctx,
 				     void **handle);

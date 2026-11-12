@@ -956,7 +956,7 @@ struct platform_bus_ops plat_ops_bypass_mode = {
 	.stop = dp_dal_bus_stop_bypass_mode,
 	.request_irq = dp_dal_request_irq_bypass_mode,
 	.rx = dp_dal_rx_bypass_mode,
-	.rx_replenish = dp_dal_rx_replenish_bypass_mode,
+	.rx_replenish = dp_dal_rx_replenish_bypass_mode_wrapper,
 	.rxbm_sync = dp_dal_rx_rxbm_sync_bypass_mode,
 	.tx = dp_dal_tx_bypass_mode,
 	.tx_cpl = dp_dal_tx_cpl_bypass_mode,
@@ -1043,6 +1043,46 @@ dp_dal_set_msi_config(void *priv, uint8_t ring_num, uint8_t ring_type,
 	}
 }
 
+#ifdef DP_FEATURE_DIRECT_REFILL
+static inline void
+dp_dal_store_refill_ring_info(struct dp_soc *soc, uint32_t hp, uint32_t tp,
+			      uint8_t refill_ring_type)
+{
+	struct hal_srng *hal_srng;
+	int mac_id = 0;
+
+	hal_srng =
+		(struct hal_srng *)soc->replenish_rings[mac_id][refill_ring_type]->hal_srng;
+	if (hal_srng) {
+		hal_srng->u.src_ring.hp = hp;
+		hal_srng->u.src_ring.cached_tp = tp;
+		dp_info("Updated rx refill ring  HP=0x%x TP=0x%x",
+			hp, tp);
+	} else {
+		dp_err("SRNG is null for rx refill ring %d", refill_ring_type);
+	}
+}
+#else
+static inline void
+dp_dal_store_refill_ring_info(struct dp_soc *soc, uint32_t hp, uint32_t tp,
+			      uint8_t refill_ring_type)
+{
+	struct hal_srng *hal_srng;
+	int mac_id = 0;
+
+	hal_srng =
+		(struct hal_srng *)soc->rx_refill_buf_ring[mac_id].hal_srng;
+	if (hal_srng) {
+		hal_srng->u.src_ring.hp = hp;
+		hal_srng->u.src_ring.cached_tp = tp;
+		dp_info("Updated rx refill ring  HP=0x%x TP=0x%x",
+			hp, tp);
+	} else {
+		dp_err("SRNG is null for rx refill ring");
+	}
+}
+#endif
+
 static inline void
 dp_dal_store_ring_info(struct dp_soc *soc, uint8_t ring_type,
 		       uint8_t ring_num, uint32_t hp, uint32_t tp)
@@ -1107,23 +1147,7 @@ dp_dal_store_ring_info(struct dp_soc *soc, uint8_t ring_type,
 		}
 		break;
 	case RXDMA_BUF:
-		if (ring_num != 0) {
-			dp_err("Invalid Rx refill ring num %d rcvd", ring_num);
-			return;
-		}
-
-		hal_srng =
-			(struct hal_srng *)soc->rx_refill_buf_ring[ring_num].hal_srng;
-		if (hal_srng) {
-			hal_srng->u.src_ring.hp = hp;
-			hal_srng->u.src_ring.cached_tp = tp;
-			dp_info("Updated rx refill ring  HP=0x%x TP=0x%x",
-				hp, tp);
-		} else {
-			dp_err("SRNG is null for rx refill ring");
-			return;
-		}
-
+		dp_dal_store_refill_ring_info(soc, hp, tp, ring_num);
 		break;
 	default:
 		dp_err("invalid ring type %d received", ring_type);
@@ -1553,7 +1577,7 @@ static void dp_dal_rx_replenish_retry_handler(void *arg)
 	if (global_plat_ops->rx_replenish(dal_ctx, failures, false)) {
 		/* replenish via bypass path if mode switch in progress */
 		if (soc->dal_mode_switch_in_progress) {
-			ret = dp_dal_rx_replenish_bypass_mode(
+			ret = dp_dal_rx_replenish_bypass_mode_wrapper(
 						dal_ctx, failures, false);
 			if (!ret) {
 				qdf_atomic_sub(failures,
@@ -1806,8 +1830,9 @@ int dp_dal_rx_buffers_replenish(struct dp_soc *soc, uint32_t mac_id,
 	ret = global_plat_ops->rx_replenish(dal_ctx, num_req_buffers, false);
 	if (ret) {
 		if (soc->dal_mode_switch_in_progress)
-			dp_dal_rx_replenish_bypass_mode(dal_ctx,
-							num_req_buffers, false);
+			dp_dal_rx_replenish_bypass_mode_wrapper(dal_ctx,
+								num_req_buffers,
+								false);
 		else
 			qdf_atomic_add(num_req_buffers,
 				       &dal_ctx->rx_replenish_failures);
@@ -2276,6 +2301,50 @@ dp_dal_update_ring_params(struct dp_soc *soc, struct hal_srng *srng,
 	dp_dal_update_ring_hp_tp_addr(soc, srng, dal_ring);
 }
 
+#ifdef DP_FEATURE_DIRECT_REFILL
+static inline
+void dp_dal_save_refill_ring_info(struct dp_soc *soc, struct dp_srng *srng,
+				  int refill_ring_num)
+{
+	struct dal_srng *dal_ring;
+	struct dp_dal_ctx *dal_ctx = soc->dal_ctx;
+
+	switch (refill_ring_num) {
+	case DP_DAL_REFILL_RING:
+		dal_ring = &dal_ctx->rx_refill_ring;
+		dp_dal_update_ring_params(soc,
+					  (struct hal_srng *)srng->hal_srng,
+					  dal_ring);
+		dal_ring->initialized = true;
+		break;
+	case DP_DAL_DIRECT_REFILL_RING:
+
+		dal_ring = &dal_ctx->direct_refill_ring;
+		dp_dal_update_ring_params(soc,
+					  (struct hal_srng *)srng->hal_srng,
+					  dal_ring);
+		dal_ring->initialized = true;
+		break;
+	default:
+		dp_err("invalid refill ring num - %d", refill_ring_num);
+	}
+}
+#else
+static inline
+void dp_dal_save_refill_ring_info(struct dp_soc *soc, struct dp_srng *srng,
+				  int refill_ring_num)
+{
+	struct dal_srng *dal_ring;
+	struct dp_dal_ctx *dal_ctx = soc->dal_ctx;
+
+	dal_ring = &dal_ctx->rx_refill_ring;
+	dp_dal_update_ring_params(soc,
+				  (struct hal_srng *)srng->hal_srng,
+				  dal_ring);
+	dal_ring->initialized = true;
+}
+#endif
+
 void dp_dal_save_srng_info(struct dp_soc *soc, struct dp_srng *srng,
 			   enum hal_ring_type type, int ring_num)
 {
@@ -2342,11 +2411,7 @@ void dp_dal_save_srng_info(struct dp_soc *soc, struct dp_srng *srng,
 		dal_ctx->num_tx_cmpl_ring_info++;
 		break;
 	case RXDMA_BUF:
-		dal_ring = &dal_ctx->rx_refill_ring;
-		dp_dal_update_ring_params(soc,
-					  (struct hal_srng *)srng->hal_srng,
-					  dal_ring);
-		dal_ring->initialized = true;
+		dp_dal_save_refill_ring_info(soc, srng, ring_num);
 		break;
 	default:
 		dp_err("Invalid ring info rcvd srng %pK type %d ring_num %d",

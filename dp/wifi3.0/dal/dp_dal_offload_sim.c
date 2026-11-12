@@ -7,6 +7,7 @@
 #include "dp_dal_sim.h"
 #include <qdf_mem.h>
 #include "dal_vndr_hal_be.h"
+#include "dal_vndr_hal_bn.h"
 #include "dal_vndr_hal_internal.h"
 
 #ifdef FEATURE_DP_DAL_SIM
@@ -211,6 +212,90 @@ dp_dal_offload_sim_hal_addrs_params_init(struct dp_dal_offload_sim_ctx *offload_
 }
 #endif
 
+#ifdef CONFIG_BORON
+/**
+ * dp_dal_offload_sim_overwrite_tx_desc() - Overwrite tx descriptor
+ * for offload simulation for BN.
+ * @hal_soc_hdl: hal soc handle
+ * @txdesc: tx descriptor
+ *
+ * This function overwrites tx descriptor sent by wlan host to
+ * offload sim with those field values whose set apis are provided
+ * in dal vendor hal.
+ *
+ * Return: None
+ *
+ */
+static inline void
+dp_dal_offload_sim_overwrite_tx_desc(void *hal_soc_hdl, void *txdesc)
+{
+	uint64_t dma_addr;
+	uint32_t paddr_lo, paddr_hi;
+	uint8_t rbm_id, frag;
+	uint32_t desc_id;
+	uint16_t buf_len, pkt_offset;
+	uint8_t l3_cksum_en, l4_cksum_en;
+	uint8_t bank_id, vdev_id;
+	uint8_t txpt_ci_idx, txpt_tos_tc, is_bcast, is_mcast;
+	uint8_t l3_type, l4_proto, type_or_len;
+	uint16_t l4_dport;
+	uint8_t snap_oui_zero_or_f8, snap_oui_not_zero_or_not_f8;
+	uint8_t is_s_vlan, is_c_vlan;
+	uint8_t hlos_tid;
+
+	if (!hal_soc_hdl || !txdesc) {
+		dp_err_rl("Invalid parameters");
+		return;
+	}
+
+	paddr_lo = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, BUF_ADDR_INFO_BUFFER_ADDR_31_0);
+	paddr_hi = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, BUF_ADDR_INFO_BUFFER_ADDR_39_32);
+	dma_addr = ((uint64_t)paddr_hi << 32) | (uint64_t)paddr_lo;
+	rbm_id = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, BUF_ADDR_INFO_RETURN_BUFFER_MANAGER);
+	desc_id = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, BUF_ADDR_INFO_SW_BUFFER_COOKIE);
+	frag = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, BUF_OR_EXT_DESC_TYPE);
+	buf_len = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, DATA_LENGTH);
+	pkt_offset = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, METADATA_LENGTH);
+	l3_cksum_en = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, L3_CHECKSUM_ENABLE);
+	l4_cksum_en = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, L4_CHECKSUM_ENABLE);
+	bank_id = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, BANK_ID);
+	vdev_id = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, VDEV_ID);
+	txpt_ci_idx = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, TXPT_CLASSIFY_INFO_INDEX);
+	txpt_tos_tc = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, TOS_TC_VALUE);
+	is_bcast = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, DA_IS_BCAST);
+	is_mcast = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, DA_IS_BCAST_MCAST);
+	l3_type = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, L3_TYPE);
+	l4_proto = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, L4_PROTOCOL);
+	type_or_len = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, TYPE_OR_LENGTH);
+	l4_dport = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, L4_PORT);
+	snap_oui_zero_or_f8 = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, SNAP_OUI_ZERO_OR_F8);
+	snap_oui_not_zero_or_not_f8 = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, SNAP_OUI_NOT_ZERO_AND_NOT_F8);
+	is_s_vlan = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, S_VLAN_TAG_PRESENT);
+	is_c_vlan = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, C_VLAN_TAG_PRESENT);
+	hlos_tid = DAL_VNDR_HAL_TX_DESC_GET_BN(txdesc, TCL_ASSIST_CMD, HLOS_TID);
+
+	dal_vndr_hal_tx_desc_set_buf_addr(hal_soc_hdl, txdesc, dma_addr, rbm_id, desc_id, frag);
+	dal_vndr_hal_tx_desc_set_buf_length(hal_soc_hdl, txdesc, buf_len);
+	dal_vndr_hal_tx_desc_set_buf_offset(hal_soc_hdl, txdesc, pkt_offset);
+	dal_vndr_hal_tx_desc_set_l3_checksum_en(hal_soc_hdl, txdesc, l3_cksum_en);
+	dal_vndr_hal_tx_desc_set_l4_checksum_en(hal_soc_hdl, txdesc, l4_cksum_en);
+	dal_vndr_hal_tx_desc_set_bank_id(hal_soc_hdl, txdesc, bank_id);
+	dal_vndr_hal_tx_desc_set_vdev_id(hal_soc_hdl, txdesc, vdev_id);
+	dal_vndr_hal_tx_desc_set_peer_txpt_ci_index(hal_soc_hdl, txdesc, txpt_ci_idx);
+	dal_vndr_hal_tx_desc_set_peer_txpt_ci_tos_tc_val(hal_soc_hdl, txdesc, txpt_tos_tc);
+	dal_vndr_hal_tx_desc_set_da_is_bcast_mcast(hal_soc_hdl, txdesc, is_bcast, is_mcast);
+	dal_vndr_hal_tx_desc_set_l3_type(hal_soc_hdl, txdesc, l3_type);
+	dal_vndr_hal_tx_desc_set_l4_protocol(hal_soc_hdl, txdesc, l4_proto);
+	dal_vndr_hal_tx_desc_set_type_or_length(hal_soc_hdl, txdesc, type_or_len);
+	dal_vndr_hal_tx_desc_set_dport(hal_soc_hdl, txdesc, l4_dport);
+	dal_vndr_hal_tx_desc_set_snap_oui_zero_or_f8(hal_soc_hdl, txdesc, snap_oui_zero_or_f8);
+	dal_vndr_hal_tx_desc_set_snap_oui_not_zero_or_not_f8(hal_soc_hdl, txdesc, snap_oui_not_zero_or_not_f8);
+	dal_vndr_hal_tx_desc_set_s_vlan_tag(hal_soc_hdl, txdesc, is_s_vlan);
+	dal_vndr_hal_tx_desc_set_c_vlan_tag(hal_soc_hdl, txdesc, is_c_vlan);
+	dal_vndr_hal_tx_desc_set_hlos_tid(hal_soc_hdl, txdesc, hlos_tid);
+}
+
+#else
 /**
  * dp_dal_offload_sim_overwrite_tx_desc() - Overwrite tx descriptor
  * for offload simulation.
@@ -325,7 +410,7 @@ dp_dal_offload_sim_overwrite_tx_desc(void *hal_soc_hdl, void *txdesc)
 	dal_vndr_hal_tx_desc_set_tx_notify_frame(hal_soc_hdl, txdesc,
 						 tx_notify_frame);
 }
-
+#endif
 /**
  * dp_dal_offload_sim_hal_ring_init() - Init dal_vndr_hal_srng structure.
  * @offload_sim_ctx: offload sim ctx
@@ -358,6 +443,26 @@ dp_dal_offload_sim_hal_ring_init(struct dp_dal_offload_sim_ctx *offload_sim_ctx,
 		offload_sim_ctx, hal_srng, sim_srng);
 	DAL_VNDR_SRNG_LOCK_INIT(&hal_srng->lock);
 }
+
+#ifdef DP_FEATURE_DIRECT_REFILL
+static inline
+void dp_dal_offload_replenish_ring_init(
+		struct dp_dal_sim_ctx *dal_sim_ctx,
+		struct dp_dal_offload_sim_ctx *offload_ctx)
+{
+	dp_dal_offload_sim_hal_ring_init(
+			offload_ctx,
+			&offload_ctx->direct_refill_ring_hal_srng,
+			&dal_sim_ctx->direct_refill_ring);
+}
+#else
+static inline
+void dp_dal_offload_replenish_ring_init(
+		struct dp_dal_sim_ctx *dal_sim_ctx,
+		struct dp_dal_offload_sim_ctx *offload_ctx)
+{
+}
+#endif
 
 int dp_dal_offload_sim_init(struct dp_dal_sim_ctx *dal_sim_ctx)
 {
@@ -421,6 +526,7 @@ int dp_dal_offload_sim_init(struct dp_dal_sim_ctx *dal_sim_ctx)
 					 &offload_ctx->rx_refill_ring_hal_srng,
 					 &dal_sim_ctx->rx_refill_ring);
 
+	dp_dal_offload_replenish_ring_init(dal_sim_ctx, offload_ctx);
 	/* Vendor HAL ops can be overridden here if needed with target_type*/
 	dal_vndr_hal_ops_attach(&offload_ctx->hal_soc);
 
@@ -887,6 +993,31 @@ int dp_dal_offload_sim_get_tx_compl_desc(struct dp_dal_sim_ctx *dal_sim_ctx,
 	return retrieved;
 }
 
+#ifdef DP_FEATURE_DIRECT_REFILL
+static inline
+uint32_t dp_dal_offload_sim_get_rx_replenish_avail_entries(
+				struct dp_dal_offload_sim_ctx *offload_ctx)
+{
+	struct dal_vndr_hal_srng *direct_refill_ring;
+	uint32_t num_entries_avail = 0;
+
+	direct_refill_ring = &offload_ctx->direct_refill_ring_hal_srng;
+	DAL_VNDR_SRNG_LOCK(&direct_refill_ring->lock);
+	num_entries_avail = dal_vndr_hal_srng_src_num_avail(
+					&offload_ctx->hal_soc,
+					direct_refill_ring, 1);
+	DAL_VNDR_SRNG_UNLOCK(&direct_refill_ring->lock);
+	return num_entries_avail;
+}
+#else
+static inline
+uint32_t dp_dal_offload_sim_get_rx_replenish_avail_entries(
+				struct dp_dal_offload_sim_ctx *offload_ctx)
+{
+	return 0;
+}
+#endif
+
 uint32_t
 dp_dal_offload_sim_get_rx_refill_avail_entries(struct dp_dal_sim_ctx *dal_sim_ctx)
 {
@@ -917,9 +1048,12 @@ dp_dal_offload_sim_get_rx_refill_avail_entries(struct dp_dal_sim_ctx *dal_sim_ct
 							&offload_ctx->hal_soc,
 							rx_refill_ring,
 							1);
+
 	/* Release the ring lock */
 	DAL_VNDR_SRNG_UNLOCK(&rx_refill_ring->lock);
 
+	num_entries_avail +=
+		dp_dal_offload_sim_get_rx_replenish_avail_entries(offload_ctx);
 	dp_debug("RX refill ring available entries: %u", num_entries_avail);
 
 	return num_entries_avail;
@@ -949,6 +1083,38 @@ dp_dal_offload_sim_sync_refill_ring_hp_to_ddr(struct dp_dal_sim_ctx *sim_ctx)
 	DAL_VNDR_SRNG_UNLOCK(&rx_refill_ring->lock);
 }
 
+#ifdef DP_FEATURE_DIRECT_REFILL
+void dp_dal_offload_sim_sync_refill_ring_hp(struct dp_dal_sim_ctx *dal_sim_ctx)
+{
+	struct dp_dal_offload_sim_ctx *offload_ctx;
+	struct dal_vndr_hal_srng *rx_refill_ring;
+	struct dal_vndr_hal_srng *direct_refill_ring;
+
+	if (!dal_sim_ctx) {
+		dp_err("NULL simulator context, can't sync refill ring");
+		return;
+	}
+
+	offload_ctx =
+		(struct dp_dal_offload_sim_ctx *)dal_sim_ctx->offload_sim_ctx;
+	if (!offload_ctx) {
+		dp_err("NULL offload context");
+		return;
+	}
+
+	rx_refill_ring = &offload_ctx->rx_refill_ring_hal_srng;
+
+	DAL_VNDR_SRNG_LOCK(&rx_refill_ring->lock);
+	dal_vndr_hal_srng_sync_hp(&offload_ctx->hal_soc, rx_refill_ring);
+	DAL_VNDR_SRNG_UNLOCK(&rx_refill_ring->lock);
+
+	direct_refill_ring = &offload_ctx->direct_refill_ring_hal_srng;
+	DAL_VNDR_SRNG_LOCK(&direct_refill_ring->lock);
+	dal_vndr_hal_srng_sync_hp(&offload_ctx->hal_soc, direct_refill_ring);
+	DAL_VNDR_SRNG_UNLOCK(&direct_refill_ring->lock);
+}
+
+#else
 void dp_dal_offload_sim_sync_refill_ring_hp(struct dp_dal_sim_ctx *dal_sim_ctx)
 {
 	struct dp_dal_offload_sim_ctx *offload_ctx;
@@ -972,6 +1138,50 @@ void dp_dal_offload_sim_sync_refill_ring_hp(struct dp_dal_sim_ctx *dal_sim_ctx)
 	dal_vndr_hal_srng_sync_hp(&offload_ctx->hal_soc, rx_refill_ring);
 	DAL_VNDR_SRNG_UNLOCK(&rx_refill_ring->lock);
 }
+#endif
+#ifdef DP_FEATURE_DIRECT_REFILL
+static inline int
+dp_dal_offload_sim_replenish_rxdma_ring(
+		struct dp_dal_offload_sim_ctx *offload_ctx,
+		struct dp_dal_sim_ctx *dal_sim_ctx,
+		u32 cnt, struct dal_buffer_addr_info *buf_addr_info,
+		u32 start)
+{
+	struct dal_vndr_hal_srng *direct_refill_ring;
+	u32 i;
+	void *replenish_desc;
+
+	direct_refill_ring = &offload_ctx->direct_refill_ring_hal_srng;
+	dp_dal_offload_sim_ring_access_start(offload_ctx, direct_refill_ring);
+	for (i = start; i < cnt; i++) {
+		replenish_desc = dal_vndr_hal_srng_src_get_next(
+						&offload_ctx->hal_soc,
+						direct_refill_ring);
+		if (!replenish_desc) {
+			dp_err_rl("replenish ring full synced %u/%u descriptors",
+				  i, cnt);
+			break;
+		}
+
+		dal_vndr_hal_rxbm_sync(&offload_ctx->hal_soc,
+				       replenish_desc,
+				       &buf_addr_info[i]);
+	}
+
+	dp_dal_offload_sim_ring_access_end(offload_ctx, direct_refill_ring);
+	return i;
+}
+#else
+static inline int
+dp_dal_offload_sim_replenish_rxdma_ring(
+		struct dp_dal_offload_sim_ctx *offload_ctx,
+		struct dp_dal_sim_ctx *dal_sim_ctx,
+		u32 cnt, struct dal_buffer_addr_info *buf_addr_info,
+		u32 start)
+{
+	return start;
+}
+#endif
 
 int dp_dal_offload_sim_rxbm_sync(struct dp_dal_sim_ctx *dal_sim_ctx,
 				 u32 cnt, void **rx_buff)
@@ -1013,11 +1223,8 @@ int dp_dal_offload_sim_rxbm_sync(struct dp_dal_sim_ctx *dal_sim_ctx,
 		refill_desc = dal_vndr_hal_srng_src_get_next(
 							&offload_ctx->hal_soc,
 							rx_refill_ring);
-		if (!refill_desc) {
-			dp_err_rl("refill ring full synced %u/%u descriptors",
-				  i, cnt);
+		if (!refill_desc)
 			break;
-		}
 
 		/* Copy descriptor from rx_buff array to refill ring entry */
 		dal_vndr_hal_rxbm_sync(&offload_ctx->hal_soc,
@@ -1028,8 +1235,10 @@ int dp_dal_offload_sim_rxbm_sync(struct dp_dal_sim_ctx *dal_sim_ctx,
 	/* End ring access and release lock */
 	dp_dal_offload_sim_ring_access_end(offload_ctx, rx_refill_ring);
 
-	dp_debug("synced %u RX buffer descriptors to refill ring",
-		 i);
+	i = dp_dal_offload_sim_replenish_rxdma_ring(offload_ctx, dal_sim_ctx,
+						    cnt, buf_addr_info, i);
+	dp_debug("synced %u/%u RX buffer descriptors to refill ring",
+		 i, cnt);
 
 	return i;
 }
@@ -1085,6 +1294,9 @@ int dp_dal_offload_sim_fetch_current_hp_tp(struct dp_dal_sim_ctx *dal_sim_ctx,
 		break;
 	case OFFLOAD_SIM_RING_TYPE_RX_REFILL:
 		hal_srng = &offload_ctx->rx_refill_ring_hal_srng;
+		break;
+	case OFFLOAD_SIM_RING_TYPE_DIRECT_REFILL:
+		hal_srng = &offload_ctx->direct_refill_ring_hal_srng;
 		break;
 	default:
 		dp_err("Invalid ring_type %d", ring_type);

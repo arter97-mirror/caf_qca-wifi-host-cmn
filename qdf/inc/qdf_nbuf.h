@@ -148,6 +148,22 @@
 #define EAP_EXP_MSG_OPCODE_OFFSET 0x1E
 #define EAP_EXP_MSG_TYPE_OFFSET 0x29
 
+#define WBUFF_MODULE_ID_SHIFT 4
+#define WBUFF_MODULE_ID_BITMASK 0xF0
+
+#define WBUFF_POOL_ID_SHIFT 1
+#define WBUFF_POOL_ID_BITMASK 0xE
+
+/* Number of pools supported per module */
+#define WBUFF_MAX_POOLS 16
+#define WBUFF_MAX_POOL_ID WBUFF_MAX_POOLS
+
+enum wbuff_module_id {
+	WBUFF_MODULE_WMI_TX,
+	WBUFF_MODULE_CE_RX,
+	WBUFF_MAX_MODULES,
+};
+
 enum wsc_op_code {
 	WSC_UPNP = 0, /* No OP Code in UPnP transport */
 	WSC_START = 0x01,
@@ -1151,6 +1167,7 @@ struct qdf_radiotap_ext2 {
 
 /**
  * enum qdf_proto_type - protocol type
+ * @QDF_PROTO_TYPE_INVALID: INVALID
  * @QDF_PROTO_TYPE_DHCP: DHCP
  * @QDF_PROTO_TYPE_EAPOL: EAPOL
  * @QDF_PROTO_TYPE_ARP: ARP
@@ -1162,6 +1179,7 @@ struct qdf_radiotap_ext2 {
  * @QDF_PROTO_TYPE_MAX: Max enumeration
  */
 enum qdf_proto_type {
+	QDF_PROTO_TYPE_INVALID,
 	QDF_PROTO_TYPE_DHCP,
 	QDF_PROTO_TYPE_EAPOL,
 	QDF_PROTO_TYPE_ARP,
@@ -1571,14 +1589,14 @@ qdf_nbuf_unmap_nbytes_single_paddr(qdf_device_t osdev, qdf_nbuf_t buf,
 				   qdf_dma_addr_t phy_addr, qdf_dma_dir_t dir,
 				   int nbytes)
 {
-	__qdf_record_nbuf_nbytes(__qdf_nbuf_get_end_offset(buf), dir, false);
-
 	if (qdf_skip_dma_map_unmap(osdev, buf, dir)) {
 		dma_sync_single_for_cpu(osdev->dev, phy_addr,
 					nbytes, __qdf_dma_dir_to_os(dir));
 		if (QDF_DMA_FROM_DEVICE == dir || QDF_DMA_BIDIRECTIONAL == dir)
 			qdf_page_pool_dec_buf_count(buf);
 	} else {
+		__qdf_record_nbuf_nbytes(__qdf_nbuf_get_end_offset(buf),
+					 dir, false);
 		__qdf_mem_unmap_nbytes_single(osdev, phy_addr, dir, nbytes);
 	}
 }
@@ -2349,6 +2367,34 @@ QDF_STATUS qdf_nbuf_smmu_unmap_debug(qdf_nbuf_t nbuf,
 
 #endif /* IPA_OFFLOAD */
 
+/**
+ * typedef qdf_nbuf_direct_free_cb_t - callback invoked by
+ * qdf_nbuf_free_debug() when the nbuf being freed still carries wbuff
+ * dev_scratch metadata (i.e. it is being freed directly instead of via
+ * wbuff_buff_put(), bypassing wbuff's pool bookkeeping entirely).
+ * @nbuf: the buffer being freed
+ * @func: caller of qdf_nbuf_free()
+ * @line: caller's line number
+ *
+ * DEBUG: this indirection exists because qdf/ has no dependency on
+ * wbuff/ (wbuff depends on qdf, never the reverse) -- wbuff registers
+ * this callback at init time via qdf_nbuf_register_direct_free_cb() so
+ * qdf_nbuf_free_debug() can record the bypass into wbuff's own trace
+ * table without qdf_nbuf.c needing to know wbuff exists.
+ */
+typedef void (*qdf_nbuf_direct_free_cb_t)(qdf_nbuf_t nbuf, const char *func,
+					  uint32_t line);
+
+/**
+ * qdf_nbuf_register_direct_free_cb() - DEBUG: register the callback
+ * invoked by qdf_nbuf_free_debug() for wbuff-owned buffers being freed
+ * directly (bypassing wbuff_buff_put()).
+ * @cb: callback to register, or NULL to unregister
+ *
+ * Return: None
+ */
+void qdf_nbuf_register_direct_free_cb(qdf_nbuf_direct_free_cb_t cb);
+
 #ifdef NBUF_MEMORY_DEBUG
 
 #define QDF_NET_BUF_TRACK_MAX_SIZE    (1024)
@@ -2665,6 +2711,18 @@ qdf_nbuf_dev_kfree_list_debug(qdf_nbuf_queue_head_t *nbuf_queue_head,
 			      const char *func_name,
 			      uint32_t line_num);
 
+/**
+ * qdf_nbuf_linearize() - linearize nbuf with debug bookkeeping
+ * @buf: Network buf instance
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+#define qdf_nbuf_linearize(buf) \
+	qdf_nbuf_linearize_debug(buf, __func__, __LINE__)
+
+int qdf_nbuf_linearize_debug(qdf_nbuf_t buf, const char *func_name,
+			     uint32_t line_num);
+
 #define qdf_nbuf_page_frag_alloc(d, s, r, a, p) \
 	qdf_nbuf_page_frag_alloc_debug(d, s, r, a, p, __func__, __LINE__)
 
@@ -2884,6 +2942,18 @@ static inline void
 qdf_nbuf_dev_kfree_list(qdf_nbuf_queue_head_t *nbuf_queue_head)
 {
 	__qdf_nbuf_dev_kfree_list(nbuf_queue_head);
+}
+
+/**
+ * qdf_nbuf_linearize() - linearize nbuf
+ * @buf: Network buf instance
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+static inline int
+qdf_nbuf_linearize(qdf_nbuf_t buf)
+{
+	return __qdf_nbuf_linearize(buf);
 }
 
 #define qdf_nbuf_page_frag_alloc(osdev, size, reserve, align, pf_cache) \
@@ -3954,6 +4024,18 @@ static inline enum qdf_proto_subtype
 qdf_nbuf_data_get_dhcp_subtype(uint8_t *data)
 {
 	return __qdf_nbuf_data_get_dhcp_subtype(data);
+}
+
+/**
+ * qdf_nbuf_get_dhcp_transaction_id() - get DHCP transaction ID from nbuf
+ * @buf: skb pointer
+ *
+ * Return: DHCP transaction ID
+ */
+static inline uint32_t
+qdf_nbuf_get_dhcp_transaction_id(qdf_nbuf_t buf)
+{
+	return __qdf_nbuf_get_dhcp_transaction_id(buf);
 }
 
 /**
@@ -5880,12 +5962,6 @@ qdf_nbuf_expand(qdf_nbuf_t buf, uint32_t headroom, uint32_t tailroom)
 	return __qdf_nbuf_expand(buf, headroom, tailroom);
 }
 
-static inline int
-qdf_nbuf_linearize(qdf_nbuf_t buf)
-{
-	return __qdf_nbuf_linearize(buf);
-}
-
 static inline bool
 qdf_nbuf_is_cloned(qdf_nbuf_t buf)
 {
@@ -6368,6 +6444,15 @@ unsigned int qdf_nbuf_update_radiotap(struct mon_rx_status *rx_status,
  * Return: radiotap length.
  */
 uint16_t qdf_nbuf_get_radiotap_len(qdf_nbuf_t nbuf);
+
+/**
+ * qdf_nbuf_ieee80211_get_dest_mac() - get pointer to destination mac
+ *  address
+ * @nbuf: Pointer to nbuf
+ *
+ * Return: pointer to destination mac address
+ */
+uint8_t *qdf_nbuf_ieee80211_get_dest_mac(qdf_nbuf_t nbuf);
 
 /**
  * qdf_nbuf_mark_wakeup_frame() - mark wakeup frame.

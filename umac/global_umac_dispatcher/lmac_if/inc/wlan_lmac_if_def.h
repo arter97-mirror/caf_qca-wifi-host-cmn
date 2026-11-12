@@ -42,6 +42,8 @@
 #include "wlan_crypto_global_def.h"
 #include "wifi_pos_public_struct.h"
 
+struct wmi_rtt_peer_meas_req_cmd_params;
+
 #ifdef WLAN_CFR_ENABLE
 #include "wlan_cfr_utils_api.h"
 #endif
@@ -174,6 +176,10 @@ typedef struct cp_stats_power_datapath_info stats_cp_stats_power_datapath_info;
  * @send_req_power_datapath_stats: Sends power datapath stats request
  * @send_req_qsh_stats: Sends qsh scan stats request to FW
  * @send_req_coex_stats: Send coex stats request to FW
+ * @is_ctas_plim_indication_supported: Check FW support for C-TAS PLIM
+ * @send_tas_mode: send tas mode to firmware
+ * @send_get_avg_tx_power: send get_avg_tx_power request to firmware
+ * @send_get_tx_power_calling: send get_tx_power_calling request to firmware
  */
 struct wlan_lmac_if_cp_stats_tx_ops {
 	QDF_STATUS (*cp_stats_attach)(struct wlan_objmgr_psoc *psoc);
@@ -221,6 +227,16 @@ struct wlan_lmac_if_cp_stats_tx_ops {
 					struct request_info *req);
 #endif
 	QDF_STATUS (*send_req_coex_stats)(struct wlan_objmgr_psoc *psoc);
+#ifdef WLAN_FEATURE_CTAS
+	bool (*is_ctas_plim_indication_supported)(
+					struct wlan_objmgr_psoc *psoc);
+	QDF_STATUS (*send_tas_mode)(struct wlan_objmgr_psoc *psoc,
+				    enum host_tas_direction direction);
+	QDF_STATUS (*send_get_avg_tx_power)(struct wlan_objmgr_psoc *psoc,
+					    uint32_t dsi_id);
+	QDF_STATUS (*send_get_tx_power_calling)(struct wlan_objmgr_psoc *psoc,
+						uint32_t dsi_id);
+#endif /* WLAN_FEATURE_CTAS */
 };
 
 /**
@@ -1096,6 +1112,8 @@ struct wlan_lmac_if_iot_sim_tx_ops {
  *                                    request buffer.
  * @send_rtt_pasn_auth_status: Send PASN peers authentication status
  * @send_rtt_pasn_deauth: Send PASN peer deauth command
+ * @send_rtt_peer_meas_req: Send peer measurement request command to FW
+ * @send_rtt_peer_meas_cancel: Send peer measurement cancel command to FW
  */
 struct wlan_lmac_if_wifi_pos_tx_ops {
 	QDF_STATUS (*wifi_pos_register_events)(struct wlan_objmgr_psoc *psoc);
@@ -1118,6 +1136,12 @@ struct wlan_lmac_if_wifi_pos_tx_ops {
 			 struct wlan_pasn_auth_status *data);
 	QDF_STATUS (*send_rtt_pasn_deauth)(struct wlan_objmgr_psoc *psoc,
 					   struct qdf_mac_addr *peer_mac);
+	QDF_STATUS (*send_rtt_peer_meas_req)(
+			struct wlan_objmgr_psoc *psoc,
+			struct wmi_rtt_peer_meas_req_cmd_params *params);
+	QDF_STATUS (*send_rtt_peer_meas_cancel)(
+			struct wlan_objmgr_psoc *psoc,
+			uint32_t req_id);
 };
 #endif
 
@@ -1184,6 +1208,10 @@ struct sta_uapsd_trig_params;
  * @set_offchan_mode: function to set tdls offchannel mode
  * @tdls_reg_ev_handler: function to register for tdls events
  * @tdls_unreg_ev_handler: function to unregister for tdls events
+ * @request_stats_info: function to send WMI_REQUEST_STATS_INFO_CMDID to FW;
+ *                      @vdev_id identifies the STA vdev; @enable=1 starts FW
+ *                      TDLS stats collection (SCC only). FW handles disable
+ *                      automatically on disconnect/MCC.
  *
  * tdls module uses these functions to avail ol/da lmac services
  */
@@ -1198,6 +1226,8 @@ struct wlan_lmac_if_tdls_tx_ops {
 					 void *arg);
 	QDF_STATUS (*tdls_unreg_ev_handler) (struct wlan_objmgr_psoc *psoc,
 					    void *arg);
+	QDF_STATUS (*request_stats_info)(struct wlan_objmgr_psoc *psoc,
+					 uint8_t vdev_id, uint32_t enable);
 };
 
 /* fwd declarations for tdls rx ops */
@@ -1583,6 +1613,7 @@ struct wlan_lmac_if_green_ap_tx_ops {
 #ifdef FEATURE_COEX
 struct coex_config_params;
 struct coex_multi_config;
+struct wlan_mlme_nss_chains;
 
 /**
  * struct wlan_lmac_if_coex_tx_ops - south bound tx function pointers for coex
@@ -1590,6 +1621,8 @@ struct coex_multi_config;
  * @coex_multi_config_send: function pointer to send multiple coex config to fw
  * @coex_get_multi_config_support: function pointer to get multiple coex config
  * support or not
+ * @vdev_nss_chains_params_send: function pointer to send N79 vdev nss/chains
+ * config to fw
  */
 struct wlan_lmac_if_coex_tx_ops {
 	QDF_STATUS (*coex_config_send)(struct wlan_objmgr_pdev *pdev,
@@ -1597,6 +1630,10 @@ struct wlan_lmac_if_coex_tx_ops {
 	QDF_STATUS (*coex_multi_config_send)(struct wlan_objmgr_pdev *pdev,
 					     struct coex_multi_config *param);
 	bool (*coex_get_multi_config_support)(struct wlan_objmgr_psoc *psoc);
+	QDF_STATUS (*vdev_nss_chains_params_send)(
+				struct wlan_objmgr_psoc *psoc,
+				uint8_t vdev_id,
+				struct wlan_mlme_nss_chains *params);
 };
 #endif
 
@@ -1661,6 +1698,8 @@ struct wlan_lmac_if_ipa_tx_ops {
 	QDF_STATUS (*ipa_intrabss_control_req)(
 				struct wlan_objmgr_psoc *psoc,
 				struct ipa_intrabss_control_params *req);
+	QDF_STATUS (*ipa_l3_hdr_padding_cfg_req)(struct wlan_objmgr_psoc *psoc,
+						 bool enable);
 };
 #endif
 /**
@@ -1896,6 +1935,8 @@ struct wlan_lmac_if_mlo_rx_ops {
  * @nudge_req: function pointer to send TWT nudge dialog command to FW
  * @set_ac_param: function pointer to send TWT access category param to FW
  * @unavailability_mode: Function pointer to send TWT unavailability mode to FW
+ * @p2p_chan_usage_unavail: Function pointer to send P2P channel usage
+ * unavailability request to FW
  * @register_events: function pointer to register events from FW
  * @deregister_events: function pointer to deregister events from FW
  */
@@ -1919,6 +1960,9 @@ struct wlan_lmac_if_twt_tx_ops {
 	QDF_STATUS (*unavailability_mode)(struct wlan_objmgr_psoc *psoc,
 					  struct wlan_objmgr_vdev *vdev,
 					  bool unavailability_mode);
+	QDF_STATUS (*p2p_chan_usage_unavail)(
+			struct wlan_objmgr_psoc *psoc,
+			struct twt_p2p_chan_usage_unavail_params *params);
 	QDF_STATUS (*register_events)(struct wlan_objmgr_psoc *psoc);
 	QDF_STATUS (*deregister_events)(struct wlan_objmgr_psoc *psoc);
 };
@@ -2688,6 +2732,8 @@ struct wlan_lmac_if_iot_sim_rx_ops {
  * confirm event for PASN Peer.
  * @wifi_pos_ranging_peer_delete_cb: Ranging peer delete handle function
  * pointer.
+ * @wifi_pos_rtt_peer_meas_report_cb: Callback to handle RTT peer measurement
+ * report event.
  * @wifi_pos_vdev_delete_all_ranging_peers_rsp_cb: Callback to handle vdev
  * delete all ranging peers response
  * @wifi_pos_vdev_delete_all_ranging_peers_cb: Delete all ranging peers for
@@ -2710,6 +2756,9 @@ struct wlan_lmac_if_wifi_pos_rx_ops {
 			(struct wlan_objmgr_psoc *psoc,
 			 struct wlan_pasn_request *info,
 			 uint8_t vdev_id, uint8_t num_peers);
+	QDF_STATUS (*wifi_pos_rtt_peer_meas_report_cb)
+			(struct wlan_objmgr_psoc *psoc,
+			 struct wifi_pos_peer_meas_report *report);
 	QDF_STATUS (*wifi_pos_vdev_delete_all_ranging_peers_rsp_cb)
 			(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id);
 	QDF_STATUS (*wifi_pos_vdev_delete_all_ranging_peers_cb)

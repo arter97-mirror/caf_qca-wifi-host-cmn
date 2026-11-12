@@ -141,13 +141,22 @@ int dp_dal_sim_attach(void *priv);
  */
 void dp_dal_sim_detach(void *priv);
 
+#ifndef DP_FEATURE_DIRECT_REFILL
 /* Total number of rings used for DAL SIM
  * 2 Rx rings + 2 Tx rings + 2 Tx cmpl rings + 1 Rx reffill ring
  */
 #define DAL_SIM_TOTAL_NUM_RINGS (DAL_SIM_NUM_RX_RINGS + \
 				 DAL_SIM_NUM_TX_RINGS + \
 				 DAL_SIM_NUM_TX_RINGS + 1)
-
+#else
+/* Total number of rings used for DAL SIM
+ * 2 Rx rings + 2 Tx rings + 2 Tx cmpl rings + 1 Rx reffill ring + 1 Replenish
+ * ring
+ */
+#define DAL_SIM_TOTAL_NUM_RINGS (DAL_SIM_NUM_RX_RINGS + \
+				 DAL_SIM_NUM_TX_RINGS + \
+				 DAL_SIM_NUM_TX_RINGS + 1 + 1)
+#endif
 /* Number of RX and TX rings for DAL simulator */
 #define DAL_SIM_NUM_RX_RINGS DAL_RX_RINGS_MAX
 #define DAL_SIM_NUM_TX_RINGS DAL_TX_RINGS_MAX
@@ -290,6 +299,7 @@ struct dal_sim_srng {
  * @tx_cmpl_ring: Array of HAL SRNG structures for TX completion rings
  * @tx_ring: Array of HAL SRNG structures for TX rings
  * @rx_refill_ring: HAL SRNG structure for RX refill ring
+ * @direct_refill_ring: HAL SRNG structure for RX replenish ring (SW2RXDMA)
  * @rx_sw2sw_ring: SW2SW rings for RX rings (per ring ID)
  * @tx_cpl_sw2sw_ring: SW2SW rings for TX completion rings (per ring ID)
  * @stats: Statistics for the simulator
@@ -335,6 +345,7 @@ struct dp_dal_sim_ctx {
 	struct dal_sim_srng tx_cmpl_ring[DAL_SIM_NUM_TX_RINGS];
 	struct dal_sim_srng tx_ring[DAL_SIM_NUM_TX_RINGS];
 	struct dal_sim_srng rx_refill_ring;
+	struct dal_sim_srng direct_refill_ring;
 
 	/* SW2SW rings for maintaining descriptors per ring ID */
 	struct dp_dal_sim_sw2sw_ring rx_sw2sw_ring[DAL_SIM_NUM_RX_RINGS];

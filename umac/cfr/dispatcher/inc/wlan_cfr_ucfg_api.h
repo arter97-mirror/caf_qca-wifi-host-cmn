@@ -43,6 +43,15 @@ ucfg_cfr_send_stop(struct wlan_objmgr_vdev *vdev, uint32_t reason)
 #endif
 
 /**
+ * ucfg_cfr_is_ini_disabled() - Check if CFR is disabled for a given pdev
+ * via the cfr_disable INI bitmap.
+ * @pdev: pointer to pdev object
+ *
+ * Return: true if CFR is disabled for this pdev, false otherwise.
+ */
+bool ucfg_cfr_is_ini_disabled(struct wlan_objmgr_pdev *pdev);
+
+/**
  * ucfg_cfr_start_capture() - function to start cfr capture for connected client
  * @pdev: pointer to pdev object
  * @peer: pointer to peer object
@@ -183,6 +192,16 @@ QDF_STATUS ucfg_cfr_set_rcc_mode(struct wlan_objmgr_vdev *vdev,
  * Return: if the rcc is enabled or not
  */
 bool ucfg_cfr_get_rcc_enabled(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * ucfg_cfr_set_capture_agc() - function to configure agc gain fixed or not
+ * @vdev: pointer to vdev object
+ * @params: user config
+ *
+ * Return: status
+ */
+QDF_STATUS ucfg_cfr_set_capture_agc(struct wlan_objmgr_vdev *vdev,
+				    struct cfr_wlanconfig_param *params);
 
 /**
  * ucfg_cfr_set_tara_config() - function to configure TA/RA address and mask

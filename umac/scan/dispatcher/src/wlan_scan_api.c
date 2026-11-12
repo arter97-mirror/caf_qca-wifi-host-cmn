@@ -261,7 +261,7 @@ wlan_scan_cfg_get_dfs_chan_scan_allowed(struct wlan_objmgr_psoc *psoc,
 	if (!scan_obj)
 		return;
 
-	*enable_dfs_scan = scan_obj->scan_def.allow_dfs_chan_in_scan;
+	*enable_dfs_scan = !!scan_obj->scan_def.allow_dfs_chan_in_scan;
 }
 
 void
@@ -919,6 +919,19 @@ wlan_scan_entry_by_bssid_and_security(struct wlan_objmgr_pdev *pdev,
 {
 	return scm_scan_get_entry_by_bssid_and_security(pdev, bssid, vdev_id,
 							ch_freq);
+}
+
+QDF_STATUS
+wlan_scan_fetch_chan_linkid_params_for_rnr(struct wlan_objmgr_pdev *pdev,
+					   struct qdf_mac_addr *bssid,
+					   uint8_t *entry_chan_num,
+					   uint8_t *entry_op_class,
+					   uint8_t *entry_link_id)
+{
+	return scm_fetch_entry_chan_linkid_params_for_rnr(pdev, bssid,
+							  entry_chan_num,
+							  entry_op_class,
+							  entry_link_id);
 }
 
 #ifdef WLAN_AUX_SUPPORT

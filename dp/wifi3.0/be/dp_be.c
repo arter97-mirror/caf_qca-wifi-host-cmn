@@ -25,6 +25,8 @@
 #include "dp_be_tx.h"
 #include "dp_be_rx.h"
 #include "dp_tx_desc.h"
+#include "dp_be_tx.h"
+#include "bn/dp_bn_tx.h"
 #ifdef WIFI_MONITOR_SUPPORT
 #if !defined(DISABLE_MON_CONFIG) && (defined(WLAN_PKT_CAPTURE_TX_2_0) || \
 	defined(WLAN_PKT_CAPTURE_RX_2_0))
@@ -2128,8 +2130,7 @@ dp_rxdma_ring_sel_cfg_be(struct dp_soc *soc)
 	htt_tlv_filter.ppdu_end_user_stats_ext = 0;
 	htt_tlv_filter.ppdu_end_status_done = 0;
 	htt_tlv_filter.enable_fp = 1;
-	htt_tlv_filter.enable_md = 0;
-	htt_tlv_filter.enable_md = 0;
+
 	htt_tlv_filter.enable_mo = 0;
 
 	htt_tlv_filter.fp_mgmt_filter = 0;
@@ -2142,7 +2143,6 @@ dp_rxdma_ring_sel_cfg_be(struct dp_soc *soc)
 	htt_tlv_filter.mo_mgmt_filter = 0;
 	htt_tlv_filter.mo_ctrl_filter = 0;
 	htt_tlv_filter.mo_data_filter = 0;
-	htt_tlv_filter.md_data_filter = 0;
 
 	htt_tlv_filter.offset_valid = true;
 
@@ -2257,8 +2257,7 @@ dp_rxdma_ring_sel_cfg_be(struct dp_soc *soc)
 	htt_tlv_filter.ppdu_end_user_stats_ext = 0;
 	htt_tlv_filter.ppdu_end_status_done = 0;
 	htt_tlv_filter.enable_fp = 1;
-	htt_tlv_filter.enable_md = 0;
-	htt_tlv_filter.enable_md = 0;
+
 	htt_tlv_filter.enable_mo = 0;
 
 	htt_tlv_filter.fp_mgmt_filter = 0;
@@ -2271,7 +2270,6 @@ dp_rxdma_ring_sel_cfg_be(struct dp_soc *soc)
 	htt_tlv_filter.mo_mgmt_filter = 0;
 	htt_tlv_filter.mo_ctrl_filter = 0;
 	htt_tlv_filter.mo_data_filter = 0;
-	htt_tlv_filter.md_data_filter = 0;
 
 	htt_tlv_filter.offset_valid = true;
 
@@ -2494,6 +2492,57 @@ static void dp_soc_interrupt_detach_be(struct cdp_soc_t *txrx_soc)
 	return dp_soc_interrupt_detach(txrx_soc);
 }
 
+#ifdef CONFIG_BORON
+static inline bool
+dp_service_srngs_be_wbm_rel(struct dp_intr *int_ctx, struct dp_soc *soc,
+			    uint8_t rx_wbm_rel_mask, int *budget,
+			    uint32_t *remaining_quota)
+{
+	return false;
+}
+
+static inline void
+dp_service_srngs_be_reo_status(struct dp_intr *int_ctx, struct dp_soc *soc,
+			       uint8_t reo_status_mask)
+{
+}
+#else
+static inline bool
+dp_service_srngs_be_wbm_rel(struct dp_intr *int_ctx, struct dp_soc *soc,
+			    uint8_t rx_wbm_rel_mask, int *budget,
+			    uint32_t *remaining_quota)
+{
+	uint32_t work_done;
+
+	if (!rx_wbm_rel_mask)
+		return false;
+
+	work_done = dp_rx_wbm_err_process(int_ctx, soc,
+					  soc->rx_rel_ring.hal_srng,
+					  *remaining_quota);
+	if (work_done) {
+		int_ctx->intr_stats.num_rx_wbm_rel_ring_masks++;
+		dp_verbose_debug("WBM Release Ring: work_done %d budget %d",
+				 work_done, *budget);
+	}
+	*budget -= work_done;
+	if (*budget <= 0)
+		return true;
+	*remaining_quota = *budget;
+	return false;
+}
+
+static inline void
+dp_service_srngs_be_reo_status(struct dp_intr *int_ctx, struct dp_soc *soc,
+			       uint8_t reo_status_mask)
+{
+	if (reo_status_mask) {
+		if (dp_reo_status_ring_handler(int_ctx, soc))
+			int_ctx->intr_stats.num_reo_status_ring_masks++;
+	}
+}
+#endif /* CONFIG_BORON */
+
 static uint32_t dp_service_srngs_be(void *dp_ctx, uint32_t dp_budget, int cpu)
 {
 	struct dp_intr *int_ctx = (struct dp_intr *)dp_ctx;
@@ -2567,22 +2616,9 @@ static uint32_t dp_service_srngs_be(void *dp_ctx, uint32_t dp_budget, int cpu)
 	}
 
 	/* Process Rx WBM release ring interrupt */
-	if (rx_wbm_rel_mask) {
-		work_done = dp_rx_wbm_err_process(int_ctx, soc,
-						  soc->rx_rel_ring.hal_srng,
-						  remaining_quota);
-
-		if (work_done) {
-			intr_stats->num_rx_wbm_rel_ring_masks++;
-			dp_verbose_debug("WBM Release Ring: work_done %d budget %d",
-					 work_done, budget);
-		}
-
-		budget -=  work_done;
-		if (budget <= 0)
-			goto budget_done;
-		remaining_quota = budget;
-	}
+	if (dp_service_srngs_be_wbm_rel(int_ctx, soc, rx_wbm_rel_mask,
+					&budget, &remaining_quota))
+		goto budget_done;
 
 	/* Process Rx interrupts */
 	if (rx_mask) {
@@ -2607,10 +2643,7 @@ static uint32_t dp_service_srngs_be(void *dp_ctx, uint32_t dp_budget, int cpu)
 		}
 	}
 
-	if (reo_status_mask) {
-		if (dp_reo_status_ring_handler(int_ctx, soc))
-			int_ctx->intr_stats.num_reo_status_ring_masks++;
-	}
+	dp_service_srngs_be_reo_status(int_ctx, soc, reo_status_mask);
 
 	if (qdf_unlikely(!dp_monitor_is_vdev_timer_running(soc))) {
 		work_done = dp_process_lmac_rings(int_ctx, remaining_quota);
@@ -4086,11 +4119,13 @@ static bool dp_reo_remap_config_be(struct dp_soc *soc,
 		goto err_def;
 	}
 
+	hal_reo_remap_ix1_value_get_be(remap0);
+
 	hal_reo_remap_ix2_ix3_value_get_be(soc->hal_soc, reo_config,
 					   remap1, remap2);
 
-	dp_info("reo_config 0x%x, remap1 0x%x, remap2 0x%x",
-		reo_config, *remap1, *remap2);
+	dp_info("reo_config 0x%x, remap0 0x%x, remap1 0x%x, remap2 0x%x",
+		reo_config, *remap0, *remap1, *remap2);
 
 	return true;
 
@@ -4181,29 +4216,163 @@ void dp_initialize_arch_ops_be_ipa_opt_dp_ctrl(struct dp_arch_ops *arch_ops)
 static inline
 void dp_initialize_arch_ops_be_dal(struct dp_arch_ops *arch_ops)
 {
-	arch_ops->dp_tx_gen_hw_desc = dp_tx_gen_hw_desc_be;
+	arch_ops->dp_tx_gen_hw_desc = dp_tx_gen_hw_desc_be_bn;
 	arch_ops->dp_tx_hw_desc_sync = dp_tx_hw_desc_sync_be_bn;
 	arch_ops->dp_tx_desc_update_buffer_info =
 					dp_tx_desc_update_buffer_info_be_bn;
-	arch_ops->dp_dal_rx_process_nbuf_list = dp_dal_rx_process_nbuf_list_be;
+	arch_ops->dp_dal_rx_process_nbuf_list =
+					dp_dal_rx_process_nbuf_list_be_bn;
 	arch_ops->dp_rx_validate_and_fetch_rx_desc =
 					dp_rx_validate_and_fetch_rx_desc_be_bn;
 	arch_ops->dp_dal_tx_comp_check_reserved_cookie =
 					dp_dal_tx_comp_check_reserved_cookie_be;
 }
+
 #else
 static inline
 void dp_initialize_arch_ops_be_dal(struct dp_arch_ops *arch_ops)
 {
 }
+
 #endif
+
+#ifdef WLAN_FEATURE_11BE
+static const struct cdp_rate_debug
+dp_mu_be_rate_string[TXRX_TYPE_MU_MAX][MAX_MCS] = {
+	{
+		{"EHT MU-MIMO MCS 0 (BPSK 1/2)     ", MCS_VALID},
+		{"EHT MU-MIMO MCS 1 (QPSK 1/2)     ", MCS_VALID},
+		{"EHT MU-MIMO MCS 2 (QPSK 3/4)     ", MCS_VALID},
+		{"EHT MU-MIMO MCS 3 (16-QAM 1/2)   ", MCS_VALID},
+		{"EHT MU-MIMO MCS 4 (16-QAM 3/4)   ", MCS_VALID},
+		{"EHT MU-MIMO MCS 5 (64-QAM 2/3)   ", MCS_VALID},
+		{"EHT MU-MIMO MCS 6 (64-QAM 3/4)   ", MCS_VALID},
+		{"EHT MU-MIMO MCS 7 (64-QAM 5/6)   ", MCS_VALID},
+		{"EHT MU-MIMO MCS 8 (256-QAM 3/4)  ", MCS_VALID},
+		{"EHT MU-MIMO MCS 9 (256-QAM 5/6)  ", MCS_VALID},
+		{"EHT MU-MIMO MCS 10 (1024-QAM 3/4)", MCS_VALID},
+		{"EHT MU-MIMO MCS 11 (1024-QAM 5/6)", MCS_VALID},
+		{"EHT MU-MIMO MCS 12 (4096-QAM 3/4)", MCS_VALID},
+		{"EHT MU-MIMO MCS 13 (4096-QAM 5/6)", MCS_VALID},
+		{"EHT MU-MIMO MCS 14 (BPSK-DCM 1/2)", MCS_VALID},
+		{"EHT MU-MIMO MCS 15 (BPSK-DCM 1/2)", MCS_VALID},
+		{"INVALID ", MCS_INVALID},
+	},
+	{
+		{"EHT OFDMA MCS 0 (BPSK 1/2)     ", MCS_VALID},
+		{"EHT OFDMA MCS 1 (QPSK 1/2)     ", MCS_VALID},
+		{"EHT OFDMA MCS 2 (QPSK 3/4)     ", MCS_VALID},
+		{"EHT OFDMA MCS 3 (16-QAM 1/2)   ", MCS_VALID},
+		{"EHT OFDMA MCS 4 (16-QAM 3/4)   ", MCS_VALID},
+		{"EHT OFDMA MCS 5 (64-QAM 2/3)   ", MCS_VALID},
+		{"EHT OFDMA MCS 6 (64-QAM 3/4)   ", MCS_VALID},
+		{"EHT OFDMA MCS 7 (64-QAM 5/6)   ", MCS_VALID},
+		{"EHT OFDMA MCS 8 (256-QAM 3/4)  ", MCS_VALID},
+		{"EHT OFDMA MCS 9 (256-QAM 5/6)  ", MCS_VALID},
+		{"EHT OFDMA MCS 10 (1024-QAM 3/4)", MCS_VALID},
+		{"EHT OFDMA MCS 11 (1024-QAM 5/6)", MCS_VALID},
+		{"EHT OFDMA MCS 12 (4096-QAM 3/4)", MCS_VALID},
+		{"EHT OFDMA MCS 13 (4096-QAM 5/6)", MCS_VALID},
+		{"EHT OFDMA MCS 14 (BPSK-DCM 1/2)", MCS_VALID},
+		{"EHT OFDMA MCS 15 (BPSK-DCM 1/2)", MCS_VALID},
+		{"INVALID ", MCS_INVALID},
+	}
+};
+
+#else
+#endif
+
+/**
+ * dp_print_mu_be_ppdu_rates_info(): Print mu be rate for tx or rx
+ * @pkt_type_array: rate type array contains rate info
+ *
+ * Return: void
+ */
+static void
+dp_print_mu_be_ppdu_rates_info(struct cdp_pkt_type *pkt_type_array)
+{
+	uint8_t mcs, pkt_type;
+
+	DP_PRINT_STATS("PPDU Count");
+	for (pkt_type = 0; pkt_type < TXRX_TYPE_MU_MAX; pkt_type++) {
+		for (mcs = 0; mcs < MAX_MCS; mcs++) {
+			if (!dp_mu_be_rate_string[pkt_type][mcs].valid)
+				continue;
+
+			DP_PRINT_STATS("	%s = %d",
+				       dp_mu_be_rate_string[pkt_type][mcs].mcs_type,
+				       pkt_type_array[pkt_type].mcs_count[mcs]);
+		}
+
+		DP_PRINT_STATS("\n");
+	}
+}
+
+/**
+ * dp_print_peer_txrx_stats_be() - Print BE specific peer stats
+ * @peer_stats: cdp peer stats
+ * @stats_type: stats type tx or rx
+ *
+ * Return: void
+ */
+static void dp_print_peer_txrx_stats_be(struct cdp_peer_stats *peer_stats,
+					enum peer_stats_type stats_type)
+{
+	uint8_t i;
+
+	if (stats_type == PEER_TX_STATS) {
+		DP_PRINT_STATS("BW Counts = 20MHZ %d 40MHZ %d 80MHZ %d 160MHZ %d 320MHZ %d\n",
+			       peer_stats->tx.bw[CMN_BW_20MHZ],
+			       peer_stats->tx.bw[CMN_BW_40MHZ],
+			       peer_stats->tx.bw[CMN_BW_80MHZ],
+			       peer_stats->tx.bw[CMN_BW_160MHZ],
+			       peer_stats->tx.bw[CMN_BW_320MHZ]);
+		DP_PRINT_STATS("Punctured BW Counts = NO_PUNC %d 20MHz %d 40MHz %d 80MHz %d 120MHz %d\n",
+			       peer_stats->tx.punc_bw[NO_PUNCTURE],
+			       peer_stats->tx.punc_bw[PUNCTURED_20MHZ],
+			       peer_stats->tx.punc_bw[PUNCTURED_40MHZ],
+			       peer_stats->tx.punc_bw[PUNCTURED_80MHZ],
+			       peer_stats->tx.punc_bw[PUNCTURED_120MHZ]);
+		DP_PRINT_STATS("RU Locations");
+		for (i = 0; i < RU_INDEX_MAX; i++)
+			DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
+				       cdp_ru_string[i].ru_type,
+				       peer_stats->tx.ru_loc[i].num_msdu,
+				       peer_stats->tx.ru_loc[i].num_mpdu,
+				       peer_stats->tx.ru_loc[i].mpdu_tried);
+		dp_print_common_ppdu_rates_info(&peer_stats->tx.su_be_ppdu_cnt,
+						DOT11_BE);
+		dp_print_mu_be_ppdu_rates_info(&peer_stats->tx.mu_be_ppdu_cnt[0]);
+
+	} else {
+		DP_PRINT_STATS("BW Counts = 20MHZ %d 40MHZ %d 80MHZ %d 160MHZ %d 320MHZ %d",
+			       peer_stats->rx.bw[CMN_BW_20MHZ],
+			       peer_stats->rx.bw[CMN_BW_40MHZ],
+			       peer_stats->rx.bw[CMN_BW_80MHZ],
+			       peer_stats->rx.bw[CMN_BW_160MHZ],
+			       peer_stats->rx.bw[CMN_BW_320MHZ]);
+		DP_PRINT_STATS("Punctured BW Counts = NO_PUNC %d 20MHz %d 40MHz %d 80MHz %d 120MHz %d\n",
+			       peer_stats->rx.punc_bw[NO_PUNCTURE],
+			       peer_stats->rx.punc_bw[PUNCTURED_20MHZ],
+			       peer_stats->rx.punc_bw[PUNCTURED_40MHZ],
+			       peer_stats->rx.punc_bw[PUNCTURED_80MHZ],
+			       peer_stats->rx.punc_bw[PUNCTURED_120MHZ]);
+		dp_print_common_ppdu_rates_info(&peer_stats->rx.su_be_ppdu_cnt,
+						DOT11_BE);
+		dp_print_mu_be_ppdu_rates_info(&peer_stats->rx.mu_be_ppdu_cnt[0]);
+	}
+}
 
 void dp_initialize_arch_ops_be(struct dp_arch_ops *arch_ops)
 {
 #ifndef QCA_HOST_MODE_WIFI_DISABLED
 	arch_ops->tx_hw_enqueue = dp_tx_hw_enqueue_be_bn;
 	arch_ops->dp_rx_process = dp_rx_process_be_bn;
-	arch_ops->dp_tx_send_fast = dp_tx_fast_send_be;
+#if defined(CONFIG_BORON) && defined(QCA_DP_TX_NBUF_LIST_FREE)
+	arch_ops->dp_tx_send_fast = dp_tx_fast_send_bn;
+#else
+	arch_ops->dp_tx_send_fast = dp_tx_send;
+#endif
 	arch_ops->tx_comp_get_params_from_hal_desc =
 		dp_tx_comp_get_params_from_hal_desc_be;
 	arch_ops->tx_comp_ring_desc_mark_invalid =
@@ -4316,6 +4485,8 @@ void dp_initialize_arch_ops_be(struct dp_arch_ops *arch_ops)
 	arch_ops->dp_mlo_tx_pool_map = dp_mlo_tx_pool_map_be;
 	arch_ops->dp_mlo_tx_pool_unmap = dp_mlo_tx_pool_unmap_be;
 	arch_ops->dp_tx_override_flow_pool_id = dp_tx_override_flow_pool_id_be;
+	arch_ops->dp_srng_rx_ring_desc_mark_invalid =
+				dp_srng_rx_ring_desc_mark_invalid_be;
 
 	dp_initialize_arch_ops_be_ipa(arch_ops);
 	dp_initialize_arch_ops_be_single_dev(arch_ops);

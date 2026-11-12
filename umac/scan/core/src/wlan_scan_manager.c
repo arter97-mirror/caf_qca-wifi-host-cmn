@@ -26,6 +26,7 @@
 #include <wlan_scan_tgt_api.h>
 #include "wlan_scan_main.h"
 #include "wlan_scan_manager.h"
+#include "wlan_scan_manager_6ghz.h"
 #include "wlan_utility.h"
 #include "wlan_pmo_ucfg_api.h"
 #include <wlan_reg_services_api.h>
@@ -616,10 +617,7 @@ int scm_scan_get_burst_duration(int max_ch_time, bool miracast_enabled)
 		 * any stutter or glitch in miracast
 		 * during station scan
 		 */
-		if (max_ch_time <= SCAN_GO_MIN_ACTIVE_SCAN_BURST_DURATION)
-			burst_duration = max_ch_time;
-		else
-			burst_duration = SCAN_GO_MIN_ACTIVE_SCAN_BURST_DURATION;
+		burst_duration = SCAN_GO_MIN_ACTIVE_SCAN_BURST_DURATION;
 	} else {
 		/*
 		 * If miracast is not running, accommodate max
@@ -829,6 +827,8 @@ static void scm_req_update_concurrency_params(struct wlan_objmgr_vdev *vdev,
 					req->scan_req.burst_duration =
 						scan_obj->
 						scan_def.go_scan_burst_duration;
+				else if (sta_active && scan_obj->miracast_enabled)
+					req->scan_req.burst_duration = 0;
 				else
 					req->scan_req.burst_duration =
 						scm_scan_get_burst_duration(
@@ -838,22 +838,17 @@ static void scm_req_update_concurrency_params(struct wlan_objmgr_vdev *vdev,
 							miracast_enabled);
 				break;
 			}
+
+			if (ndi_present || (p2p_cli_present && sta_active)) {
+				req->scan_req.burst_duration = 0;
+				break;
+			}
+
 			if ((sta_active || p2p_cli_present)) {
 				if (scan_obj->scan_def.sta_scan_burst_duration)
 					req->scan_req.burst_duration =
 						scan_obj->scan_def.
 						sta_scan_burst_duration;
-				break;
-			}
-
-			if (go_present && sta_active) {
-				req->scan_req.burst_duration =
-					req->scan_req.dwell_time_active;
-				break;
-			}
-
-			if (ndi_present || (p2p_cli_present && sta_active)) {
-				req->scan_req.burst_duration = 0;
 				break;
 			}
 		} while (0);
@@ -1147,8 +1142,19 @@ scm_update_channel_list(struct scan_start_request *req,
 	 */
 	first_freq = req->scan_req.chan_list.chan[0].freq;
 	if ((req->scan_req.chan_list.num_chan == 1) &&
-	    (!utils_dfs_is_freq_in_nol(pdev, first_freq)))
+	    (!utils_dfs_is_freq_in_nol(pdev, first_freq))) {
+		/*
+		 * Exception: For single-channel 6 GHz connect scans,
+		 * attach cached RNR hints so FW gets S_SSID/H_BSSID.
+		 */
+		if (wlan_reg_is_6ghz_chan_freq(first_freq) &&
+		    wlan_reg_is_6ghz_band_set(pdev) &&
+		    (req->scan_req.scan_type == SCAN_TYPE_SCAN_FOR_CONNECT ||
+		     req->scan_req.scan_type == SCAN_TYPE_DEFAULT)) {
+			scm_add_rnr_info(pdev, req);
+		}
 		return;
+	}
 
 	/* do this only for STA and P2P-CLI mode */
 	if ((!(wlan_vdev_mlme_get_opmode(req->vdev) == QDF_STA_MODE) &&
@@ -1164,7 +1170,9 @@ scm_update_channel_list(struct scan_start_request *req,
 		skip_dfs_ch = false;
 
 	/* Skip DFS channels when LOW_SPAN scan flag is set */
-	if (req->scan_req.scan_policy_low_span)
+	if (req->scan_req.scan_policy_low_span &&
+	    scan_obj->scan_def.allow_dfs_chan_in_scan !=
+	    SCAN_DFS_ENABLE_LOW_SPAN)
 		skip_dfs_ch = true;
 
 	for (i = 0; i < req->scan_req.chan_list.num_chan; i++) {
@@ -1366,24 +1374,27 @@ scm_scan_req_update_params(struct wlan_objmgr_vdev *vdev,
 
 	if ((wlan_vdev_mlme_get_opmode(vdev) == QDF_P2P_DEVICE_MODE ||
 	     wlan_vdev_mlme_get_opmode(vdev) == QDF_P2P_CLIENT_MODE) &&
-	    !qdf_is_macaddr_zero(&req->scan_req.bssid_list[0]) &&
-	    !qdf_is_macaddr_broadcast(&req->scan_req.bssid_list[0])) {
-		req->scan_req.scan_ctrl_flags_ext |=
-			SCAN_FLAG_EXT_STOP_IF_BSSID_FOUND;
+	   ((!qdf_is_macaddr_zero(&req->scan_req.bssid_list[0]) &&
+	     !qdf_is_macaddr_broadcast(&req->scan_req.bssid_list[0])) ||
+	    scan_obj->scan_def.p2p_scan_dwell_time_en_on_single_chan)) {
+		if (!qdf_is_macaddr_zero(&req->scan_req.bssid_list[0]) &&
+		    !qdf_is_macaddr_broadcast(&req->scan_req.bssid_list[0]))
+			req->scan_req.scan_ctrl_flags_ext |=
+				SCAN_FLAG_EXT_STOP_IF_BSSID_FOUND;
 		if (req->scan_req.chan_list.num_chan == 1) {
 			req->scan_req.dwell_time_active =
-					P2P_ACTIVE_DWELL_TIME_WITH_BSSID;
+					P2P_ACTIVE_DWELL_TIME_SINGLE_CHAN;
 			req->scan_req.dwell_time_active_2g =
-					P2P_ACTIVE_DWELL_TIME_WITH_BSSID;
+					P2P_ACTIVE_DWELL_TIME_SINGLE_CHAN;
 			req->scan_req.dwell_time_active_6g =
-					P2P_ACTIVE_DWELL_TIME_WITH_BSSID;
+					P2P_ACTIVE_DWELL_TIME_SINGLE_CHAN;
 			req->scan_req.burst_duration =
-					P2P_ACTIVE_DWELL_TIME_WITH_BSSID;
+					P2P_ACTIVE_DWELL_TIME_SINGLE_CHAN;
 			req->scan_req.repeat_probe_time =
-					P2P_REPEAT_PROBE_TIME_WITH_BSSID;
+					P2P_REPEAT_PROBE_TIME_SINGLE_CHAN;
 			req->scan_req.n_probes =
 				req->scan_req.dwell_time_active /
-				P2P_REPEAT_PROBE_TIME_WITH_BSSID;
+				P2P_REPEAT_PROBE_TIME_SINGLE_CHAN;
 
 			scm_debug("p2p scan with bssid dwell and busrt time %d, probe time %d",
 				  req->scan_req.adaptive_dwell_time_mode,

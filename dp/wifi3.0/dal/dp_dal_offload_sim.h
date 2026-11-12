@@ -26,12 +26,14 @@
  * @OFFLOAD_SIM_RING_TYPE_TX_CPL: TX completion ring (WBM2SW)
  * @OFFLOAD_SIM_RING_TYPE_TX: Tx data ring (TCL DATA)
  * @OFFLOAD_SIM_RING_TYPE_RX_REFILL: Rx refill ring
+ * @OFFLOAD_SIM_RING_TYPE_RX_REPLENISH: Rx replenish ring
  */
 enum offload_sim_ring_type {
 	OFFLOAD_SIM_RING_TYPE_RX = 0,
 	OFFLOAD_SIM_RING_TYPE_TX_CPL = 1,
 	OFFLOAD_SIM_RING_TYPE_TX = 2,
 	OFFLOAD_SIM_RING_TYPE_RX_REFILL = 3,
+	OFFLOAD_SIM_RING_TYPE_DIRECT_REFILL = 4
 };
 
 /**
@@ -56,6 +58,8 @@ struct offload_sim_irq_ctx {
  * TX completion rings
  * @tx_ring_hal_srng: Array of vendor HAL SRNG structures for TX rings
  * @rx_refill_ring_hal_srng: Vendor HAL SRNG structure for RX refill ring
+ * @direct_refill_ring_hal_srng: Vendor HAL SRNG structure for direct refill
+ * ring
  * @rx_irq_ctx: IRQ context for RX rings
  * @tx_cpl_irq_ctx: IRQ context for TX completion rings
  * @suspend_msg_irq_num: IRQ number for suspend message
@@ -71,6 +75,7 @@ struct dp_dal_offload_sim_ctx {
 	struct dal_vndr_hal_srng tx_cmpl_ring_hal_srng[DAL_TX_RINGS_MAX];
 	struct dal_vndr_hal_srng tx_ring_hal_srng[DAL_TX_RINGS_MAX];
 	struct dal_vndr_hal_srng rx_refill_ring_hal_srng;
+	struct dal_vndr_hal_srng direct_refill_ring_hal_srng;
 	struct offload_sim_irq_ctx rx_irq_ctx[DAL_RX_RINGS_MAX];
 	struct offload_sim_irq_ctx tx_cpl_irq_ctx[DAL_TX_RINGS_MAX];
 	int suspend_msg_irq_num;

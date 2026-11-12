@@ -584,6 +584,7 @@ enum channel_state {
  * @REG_STANDARD_POWER_AP: Standard Power AP
  * @REG_VERY_LOW_POWER_AP: Very low power AP
  * @REG_INDOOR_ENABLED_AP: Indoor Enabled AP
+ * @REG_GEO_FENCED_VARIABLE_POWER_AP: Geo-fenced Variable Power AP
  * @REG_CURRENT_MAX_AP_TYPE: current maximum, used to determine array size
  * @REG_MAX_SUPP_AP_TYPE: Current maximum AP power typer supported in the IEEE
  * standard.
@@ -597,6 +598,7 @@ enum reg_6g_ap_type {
 	REG_VERY_LOW_POWER_AP = 2,
 #ifdef CONFIG_REG_CLIENT
 	REG_INDOOR_ENABLED_AP = 3,
+	REG_GEO_FENCED_VARIABLE_POWER_AP = 4,
 #endif
 	REG_CURRENT_MAX_AP_TYPE,
 	REG_MAX_SUPP_AP_TYPE = REG_CURRENT_MAX_AP_TYPE - 1,
@@ -1005,55 +1007,48 @@ struct get_usable_chan_req_params {
 
 /**
  * struct regulatory_channel
- * @center_freq: center frequency
- * @chan_num: channel number
- * @state: channel state
- * @chan_flags: channel flags
- * @tx_power: TX powers
- * @min_bw: min bandwidth
- * @max_bw: max bandwidth
- * @ant_gain: antenna gain
  * @nol_chan: whether channel is nol
  * @nol_history: Set NOL-History when STA vap detects RADAR.
- * @is_chan_hop_blocked: Whether channel is blocked for ACS hopping.
- * @ht40intol_flags: Contains Flags to indicate whether the 40PLUS/40MINUS
- *                   version of the channel is blocked by ACS due to
- *                   intolerance.
- * @psd_flag: is PSD channel or not
- * @psd_eirp: PSD power level
  * @is_static_punctured: is static punctured
  * @opclass_chan_disable: Whether the channel is disabled/enabled by a user
  *                        command. The command provides an opclass and a
  *                        subset of the channels belonging to that opclass
  *                        as inputs and expects the driver to disable/enable
  *                        the channels in the subset.
+ * @psd_flag: is PSD channel or not
+ * @chan_num: channel number
+ * @min_bw: min bandwidth
+ * @max_bw: max bandwidth
+ * @psd_eirp: PSD power level
+ * @tx_power: TX powers
+ * @chan_flags: channel flags
+ * @center_freq: center frequency
+ * @state: channel state
  * @power_type: channel power type
  */
 struct regulatory_channel {
-	qdf_freq_t center_freq;
-	uint8_t chan_num;
-	enum channel_state state;
-	uint32_t chan_flags;
-	int32_t tx_power;
-	uint16_t min_bw;
-	uint16_t max_bw;
-	uint8_t ant_gain;
 	bool nol_chan;
 	bool nol_history;
-#ifdef CONFIG_HOST_FIND_CHAN
-	bool is_chan_hop_blocked;
-	uint8_t ht40intol_flags;
+#ifdef CONFIG_REG_CLIENT
+	bool is_static_punctured;
+#else
+	bool opclass_chan_disable;
 #endif
 #ifdef CONFIG_BAND_6GHZ
 	bool psd_flag;
+#endif
+	uint8_t chan_num;
+	uint16_t min_bw;
+	uint16_t max_bw;
+#ifdef CONFIG_BAND_6GHZ
 	uint16_t psd_eirp;
 #endif
+	int32_t tx_power;
+	uint32_t chan_flags;
+	qdf_freq_t center_freq;
+	enum channel_state state;
 #ifdef CONFIG_REG_CLIENT
-	uint8_t is_static_punctured;
 	enum reg_6g_ap_type power_type;
-#endif
-#ifndef CONFIG_REG_CLIENT
-	bool opclass_chan_disable;
 #endif
 };
 
@@ -1645,6 +1640,8 @@ enum restart_beaconing_on_ch_avoid_rule {
  * @is_afc_reg_noaction: Whether no action to AFC power event
  * @sta_sap_scc_on_indoor_channel: Value of sap+sta scc on indoor support
  * @p2p_indoor_ch_support: Allow P2P GO in indoor channels
+ * @enable_social_channels_on_2g_disable: Enable 2.4 GHz social channels
+ * (2412/2437/2462) for P2P/NAN discovery when 2.4 GHz band is disabled
  */
 struct reg_config_vars {
 	uint32_t enable_11d_support;
@@ -1671,6 +1668,7 @@ struct reg_config_vars {
 #endif
 	bool sta_sap_scc_on_indoor_channel;
 	bool p2p_indoor_ch_support;
+	bool enable_social_channels_on_2g_disable;
 };
 
 /**
@@ -1832,6 +1830,16 @@ struct ch_avoid_ind_type {
 	uint32_t ch_avoid_range_cnt;
 	struct ch_avoid_freq_type avoid_freq_range[CH_AVOID_MAX_RANGE];
 	uint32_t restriction_mask;
+};
+
+/**
+ * struct gvp_op_ctrl
+ * @gvp_op_start: GVP operation start or stop
+ * @device_op_mode: device opmode that runs GVP operation
+ */
+struct gvp_op_ctrl {
+	bool gvp_op_start;
+	enum QDF_OPMODE device_op_mode;
 };
 
 /**

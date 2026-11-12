@@ -646,6 +646,12 @@ QDF_STATUS wmi_stats_handler(wmi_unified_t wmi_handle, void *buff, int32_t len,
 		curr_tlv_tag = WMITLV_GET_TLVTAG(WMITLV_GET_HDR(buf_ptr));
 		curr_tlv_len = WMITLV_GET_TLVLEN(WMITLV_GET_HDR(buf_ptr));
 
+		if (curr_tlv_len > len) {
+			wmi_debug("Invalid TLV len %d exceeds buf len %d",
+				  curr_tlv_len, len);
+			break;
+		}
+
 		wmi_debug("curr_tlv_len %d curr_tlv_tag %d rem_len %d",
 			  curr_tlv_len, curr_tlv_tag, len);
 		if (curr_tlv_len) {
@@ -1538,11 +1544,288 @@ wmi_inst_rssi_stats_ops_attach_tlv(struct wmi_ops *ops)
 }
 #endif
 
+#ifdef WLAN_FEATURE_CTAS
+/**
+ * wmi_convert_tas_direction() - Convert host TAS direction to WMI direction
+ * @direction: host-level TAS direction (enum host_tas_direction)
+ *
+ * Converts the host abstraction of TAS direction to the corresponding
+ * WMI firmware enum (wmi_plim_direction_type). Analogous to
+ * wmi_convert_dis_reason_code() for TWT disable reason.
+ *
+ * Return: wmi_plim_direction_type value
+ */
+static wmi_plim_direction_type
+wmi_convert_tas_direction(enum host_tas_direction direction)
+{
+	switch (direction) {
+	case HOST_TAS_DIRECTION_NONE:
+		return WMI_PLIM_DIRECTION_NONE;
+	case HOST_TAS_DIRECTION_INCREASE:
+		return WMI_PLIM_DIRECTION_INCREASE;
+	case HOST_TAS_DIRECTION_DECREASE:
+		return WMI_PLIM_DIRECTION_DECREASE;
+	default:
+		return WMI_PLIM_DIRECTION_NONE;
+	}
+}
+
+/**
+ * send_modify_tx_plim_cmd_tlv() - Send WMI_SET_MODIFY_TX_PLIM_CMDID to FW
+ * @wmi_handle: WMI handle
+ * @direction: TAS direction as host_tas_direction; converted to
+ *             wmi_plim_direction_type before writing to cmd
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_** on error
+ */
+static QDF_STATUS
+send_modify_tx_plim_cmd_tlv(wmi_unified_t wmi_handle,
+			    enum host_tas_direction direction)
+{
+	wmi_buf_t buf;
+	wmi_set_modify_tx_plim_cmd_fixed_param *cmd;
+	uint32_t len = sizeof(*cmd);
+	QDF_STATUS status;
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf)
+		return QDF_STATUS_E_NOMEM;
+
+	cmd = (wmi_set_modify_tx_plim_cmd_fixed_param *)wmi_buf_data(buf);
+	WMITLV_SET_HDR(
+		&cmd->tlv_header,
+		WMITLV_TAG_STRUC_wmi_set_modify_tx_plim_cmd_fixed_param,
+		WMITLV_GET_STRUCT_TLVLEN(
+			wmi_set_modify_tx_plim_cmd_fixed_param));
+	cmd->multiplier = 1;
+	cmd->direction = wmi_convert_tas_direction(direction);
+
+	wmi_debug("TAS WMI_SET_MODIFY_TX_PLIM_CMDID: multiplier=%u direction=%u",
+		  cmd->multiplier, cmd->direction);
+	wmi_mtrace(WMI_SET_MODIFY_TX_PLIM_CMDID, NO_SESSION, 0);
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_SET_MODIFY_TX_PLIM_CMDID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to send WMI_SET_MODIFY_TX_PLIM_CMDID");
+		wmi_buf_free(buf);
+	}
+
+	return status;
+}
+
+/**
+ * extract_modify_tx_plim_event_tlv() - Extract WMI_MODIFY_TX_PLIM_EVENTID
+ * @wmi_handle: WMI handle
+ * @evt_buf: pointer to event buffer
+ * @status: output, 0 = success, 1 = failure (from firmware)
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_** on error
+ */
+static QDF_STATUS
+extract_modify_tx_plim_event_tlv(wmi_unified_t wmi_handle, void *evt_buf,
+				 uint32_t *status)
+{
+	WMI_MODIFY_TX_PLIM_EVENTID_param_tlvs *param_buf;
+	wmi_modify_tx_plim_event_fixed_param *fixed_param;
+
+	param_buf = (WMI_MODIFY_TX_PLIM_EVENTID_param_tlvs *)evt_buf;
+	if (!param_buf) {
+		wmi_err("Invalid modify tx plim event buffer");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	fixed_param = param_buf->fixed_param;
+	if (!fixed_param) {
+		wmi_err("Invalid modify tx plim event fixed param");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	*status = fixed_param->status;
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * send_get_avg_tx_power_cmd_tlv() - Send WMI_GET_AVG_TX_POWER_CMDID to FW
+ * @wmi_handle: WMI handle
+ * @dsi_id: active Device State Index for which avg TX power is requested
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_** on error
+ */
+static QDF_STATUS
+send_get_avg_tx_power_cmd_tlv(wmi_unified_t wmi_handle, uint32_t dsi_id)
+{
+	wmi_buf_t buf;
+	wmi_get_avg_tx_power_cmd_fixed_param *cmd;
+	uint32_t len = sizeof(*cmd);
+	QDF_STATUS status;
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf)
+		return QDF_STATUS_E_NOMEM;
+
+	cmd = (wmi_get_avg_tx_power_cmd_fixed_param *)wmi_buf_data(buf);
+	WMITLV_SET_HDR(
+		&cmd->tlv_header,
+		WMITLV_TAG_STRUC_wmi_get_avg_tx_power_cmd_fixed_param,
+		WMITLV_GET_STRUCT_TLVLEN(
+			wmi_get_avg_tx_power_cmd_fixed_param));
+	cmd->dsi_id = dsi_id;
+
+	wmi_mtrace(WMI_GET_AVG_TX_POWER_CMDID, NO_SESSION, 0);
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_GET_AVG_TX_POWER_CMDID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to send WMI_GET_AVG_TX_POWER_CMDID");
+		wmi_buf_free(buf);
+	}
+
+	return status;
+}
+
+/**
+ * extract_avg_tx_power_event_tlv() - Extract WMI_AVG_TX_POWER_EVENTID
+ * @wmi_handle: WMI handle
+ * @evt_buf: event data buffer
+ * @fw_status: firmware status output
+ * @time_window_in_sec: time window output
+ * @chain_data: per-chain data output pointer
+ * @num_chains: number of chains output
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+extract_avg_tx_power_event_tlv(
+			wmi_unified_t wmi_handle, void *evt_buf,
+			uint32_t *fw_status,
+			uint32_t *time_window_in_sec,
+			wmi_avg_tx_power_region_per_antenna_chain **chain_data,
+			uint32_t *num_chains)
+{
+	WMI_AVG_TX_POWER_EVENTID_param_tlvs *param_buf;
+	wmi_avg_tx_power_event_fixed_param *fixed_param;
+
+	param_buf = (WMI_AVG_TX_POWER_EVENTID_param_tlvs *)evt_buf;
+	if (!param_buf) {
+		wmi_err("Invalid avg tx power event buffer");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	fixed_param = param_buf->fixed_param;
+	if (!fixed_param) {
+		wmi_err("Invalid avg tx power event fixed param");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	*fw_status = fixed_param->status;
+	*time_window_in_sec = fixed_param->time_window_in_sec;
+	*chain_data = param_buf->avg_tx_power_region_per_antenna_chain;
+	*num_chains = param_buf->num_avg_tx_power_region_per_antenna_chain;
+
+	wmi_debug("TAS WMI_AVG_TX_POWER_EVENTID: fw_status=%u time_window=%u num_chains=%u",
+		  *fw_status, *time_window_in_sec, *num_chains);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * send_get_tx_power_calling_cmd_tlv() - Send WMI_GET_TX_POWER_CALLING_CMDID
+ * @wmi_handle: WMI handle
+ * @dsi_id: DSI index for which effective per-chain power limits are requested
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_** on error
+ */
+static QDF_STATUS
+send_get_tx_power_calling_cmd_tlv(wmi_unified_t wmi_handle, uint32_t dsi_id)
+{
+	wmi_buf_t buf;
+	wmi_get_tx_power_calling_cmd_fixed_param *cmd;
+	uint32_t len = sizeof(*cmd);
+	QDF_STATUS status;
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf)
+		return QDF_STATUS_E_NOMEM;
+
+	cmd = (wmi_get_tx_power_calling_cmd_fixed_param *)wmi_buf_data(buf);
+	WMITLV_SET_HDR(
+		&cmd->tlv_header,
+		WMITLV_TAG_STRUC_wmi_get_tx_power_calling_cmd_fixed_param,
+		WMITLV_GET_STRUCT_TLVLEN(
+			wmi_get_tx_power_calling_cmd_fixed_param));
+	cmd->dsi_id = dsi_id;
+
+	wmi_mtrace(WMI_GET_TX_POWER_CALLING_CMDID, NO_SESSION, 0);
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_GET_TX_POWER_CALLING_CMDID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to send WMI_GET_TX_POWER_CALLING_CMDID");
+		wmi_buf_free(buf);
+	}
+
+	return status;
+}
+
+/**
+ * extract_plimit_table_event_tlv() - Extract WMI_PLIMIT_TABLE_EVENTID
+ * @wmi_handle: WMI handle
+ * @evt_buf: event data buffer
+ * @fw_status: firmware status output
+ * @dsi_id: DSI index output
+ * @chain_data: per-chain data output pointer
+ * @num_chains: number of chains output
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+extract_plimit_table_event_tlv(wmi_unified_t wmi_handle, void *evt_buf,
+			       uint32_t *fw_status, uint32_t *dsi_id,
+			       wmi_tx_power_per_antenna_chain **chain_data,
+			       uint32_t *num_chains)
+{
+	WMI_PLIMIT_TABLE_EVENTID_param_tlvs *param_buf;
+	wmi_plimit_table_event_fixed_param *fixed_param;
+
+	param_buf = (WMI_PLIMIT_TABLE_EVENTID_param_tlvs *)evt_buf;
+	if (!param_buf) {
+		wmi_err("Invalid plimit table event buffer");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	fixed_param = param_buf->fixed_param;
+	if (!fixed_param) {
+		wmi_err("Invalid plimit table event fixed param");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	*fw_status = fixed_param->status;
+	*dsi_id = fixed_param->dsi_id;
+	*chain_data = param_buf->tx_power_per_antenna_chain;
+	*num_chains = param_buf->num_tx_power_per_antenna_chain;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static void wmi_cp_stats_attach_ctas_tlv(struct wmi_ops *ops)
+{
+	ops->send_modify_tx_plim_cmd = send_modify_tx_plim_cmd_tlv;
+	ops->extract_modify_tx_plim_event = extract_modify_tx_plim_event_tlv;
+	ops->send_get_avg_tx_power_cmd = send_get_avg_tx_power_cmd_tlv;
+	ops->extract_avg_tx_power_event = extract_avg_tx_power_event_tlv;
+	ops->send_get_tx_power_calling_cmd = send_get_tx_power_calling_cmd_tlv;
+	ops->extract_plimit_table_event = extract_plimit_table_event_tlv;
+}
+#else
+static inline void wmi_cp_stats_attach_ctas_tlv(struct wmi_ops *ops)
+{
+}
+#endif /* WLAN_FEATURE_CTAS */
+
 void wmi_cp_stats_attach_tlv(wmi_unified_t wmi_handle)
 {
 	struct wmi_ops *ops = wmi_handle->ops;
 
 	ops->send_stats_request_cmd = send_stats_request_cmd_tlv;
+	wmi_cp_stats_attach_ctas_tlv(ops);
 #ifdef WLAN_FEATURE_BIG_DATA_STATS
 	ops->send_big_data_stats_request_cmd =
 				send_big_data_stats_request_cmd_tlv;

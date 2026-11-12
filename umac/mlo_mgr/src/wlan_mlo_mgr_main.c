@@ -648,8 +648,6 @@ bool mlo_mgr_ml_peer_exist_on_diff_ml_ctx(uint8_t *peer_addr,
 				}
 			}
 			mlo_dev_lock_release(mld_cur);
-			mlo_err("MLD ID %d exists with mac " QDF_MAC_ADDR_FMT,
-				mld_cur->mld_id, QDF_MAC_ADDR_REF(peer_addr));
 			ret_status = true;
 			goto check_same_ml_ctx;
 		}
@@ -676,8 +674,6 @@ bool mlo_mgr_ml_peer_exist_on_diff_ml_ctx(uint8_t *peer_addr,
 			}
 			ml_peerlist_lock_release(mlo_peer_list);
 			mlo_dev_lock_release(mld_cur);
-			mlo_err("MLD ID %d ML Peer exists with mac " QDF_MAC_ADDR_FMT,
-				mld_cur->mld_id, QDF_MAC_ADDR_REF(peer_addr));
 			ret_status = true;
 			goto check_same_ml_ctx;
 		}
@@ -691,6 +687,15 @@ bool mlo_mgr_ml_peer_exist_on_diff_ml_ctx(uint8_t *peer_addr,
 check_same_ml_ctx:
 	if (same_ml_ctx)
 		ret_status = false;
+
+	if (ret_status)
+		mlo_err("MLD ID %d exists with mac " QDF_MAC_ADDR_FMT
+			" on different ML dev context",
+			mld_cur->mld_id, QDF_MAC_ADDR_REF(peer_addr));
+	else if (same_ml_ctx)
+		mlo_debug("MLD ID %d mac " QDF_MAC_ADDR_FMT
+			  " on same ML dev context, allow",
+			  mld_cur->mld_id, QDF_MAC_ADDR_REF(peer_addr));
 
 g_ml_ref:
 	ml_link_lock_release(g_mlo_ctx);
@@ -1126,6 +1131,57 @@ mld_delete_from_bridge_vdev_list(struct wlan_objmgr_vdev *vdev)
 	return QDF_STATUS_SUCCESS;
 }
 #endif
+static
+void mlo_mgr_free_link_info_wmi_chan(struct wlan_mlo_dev_context *ml_dev)
+{
+	struct mlo_link_info *link_info;
+	uint8_t link_info_iter;
+
+	if (!ml_dev)
+		return;
+
+	if (!ml_dev->sta_ctx)
+		return;
+
+	link_info = &ml_dev->sta_ctx->links_info[0];
+	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
+	     link_info_iter++) {
+		if (link_info->link_chan_info) {
+			qdf_mem_free(link_info->link_chan_info);
+			link_info->link_chan_info = NULL;
+		}
+		link_info++;
+	}
+}
+
+static
+QDF_STATUS mlo_mgr_alloc_link_info_wmi_chan(struct wlan_mlo_dev_context *ml_dev)
+{
+	struct mlo_link_info *link_info;
+	uint8_t link_info_iter;
+
+	if (!ml_dev)
+		return QDF_STATUS_E_INVAL;
+
+	if (!ml_dev->sta_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	link_info = &ml_dev->sta_ctx->links_info[0];
+	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
+	     link_info_iter++) {
+		link_info->link_chan_info =
+			qdf_mem_malloc(sizeof(*link_info->link_chan_info));
+		if (!link_info->link_chan_info) {
+			mlo_err("link_chan_info alloc failed for link %d",
+				link_info_iter);
+			mlo_mgr_free_link_info_wmi_chan(ml_dev);
+			return QDF_STATUS_E_NOMEM;
+		}
+		link_info++;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
 
 static QDF_STATUS mlo_dev_ctx_init(struct wlan_objmgr_vdev *vdev)
 {
@@ -1209,11 +1265,26 @@ static QDF_STATUS mlo_dev_ctx_init(struct wlan_objmgr_vdev *vdev)
 		}
 		wlan_minidump_log(ml_dev->sta_ctx, sizeof(*ml_dev->sta_ctx),
 				  psoc, WLAN_MD_CP_MLO_STA, "wlan_mlo_sta");
+		status = mlo_mgr_alloc_link_info_wmi_chan(ml_dev);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			mlo_err("Failed to allocate link_info_wmi_chan");
+			wlan_minidump_remove(ml_dev->sta_ctx,
+					     sizeof(*ml_dev->sta_ctx),
+					     psoc, WLAN_MD_CP_MLO_STA,
+					     "wlan_mlo_sta");
+			qdf_mem_free(ml_dev->sta_ctx);
+			tsf_recalculation_lock_destroy(ml_dev);
+			mlo_dev_lock_destroy(ml_dev);
+			qdf_mem_free(ml_dev);
+			return status;
+		}
+
 		status = mlo_sta_allocate_shared_roam_objects(vdev, ml_dev);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			mlo_err("Failed to allocate shared roam objects");
 			tsf_recalculation_lock_destroy(ml_dev);
 			mlo_dev_lock_destroy(ml_dev);
+			mlo_mgr_free_link_info_wmi_chan(ml_dev);
 			qdf_mem_free(ml_dev->sta_ctx);
 			qdf_mem_free(ml_dev);
 			return status;
@@ -1230,6 +1301,7 @@ static QDF_STATUS mlo_dev_ctx_init(struct wlan_objmgr_vdev *vdev)
 					     sizeof(*ml_dev->sta_ctx), psoc,
 					     WLAN_MD_CP_MLO_STA,
 					     "wlan_mlo_sta");
+			mlo_mgr_free_link_info_wmi_chan(ml_dev);
 			qdf_mem_free(ml_dev->sta_ctx);
 			qdf_mem_free(ml_dev);
 			return QDF_STATUS_E_NOMEM;
@@ -1357,6 +1429,23 @@ static inline void mlo_epcs_ctx_deinit(struct wlan_mlo_dev_context *mlo_dev_ctx)
 {
 	epcs_dev_lock_destroy(&mlo_dev_ctx->epcs_ctx);
 }
+#ifdef WLAN_FEATURE_11BN_SMD
+static void wlan_smd_ctx_deinit(struct wlan_mlo_dev_context *ml_dev)
+{
+	if (!ml_dev->smd_ctx)
+		return;
+
+	qdf_mutex_destroy(&ml_dev->smd_ctx->smd_ctx_lock);
+	qdf_mem_common_free(ml_dev->smd_ctx);
+	ml_dev->smd_ctx = NULL;
+}
+#else
+static inline
+void wlan_smd_ctx_deinit(struct wlan_mlo_dev_context *ml_dev)
+{
+	return;
+}
+#endif
 
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 static void ml_free_copied_reassoc_rsp(struct wlan_mlo_sta *sta_ctx)
@@ -1448,6 +1537,7 @@ static QDF_STATUS mlo_dev_ctx_deinit(struct wlan_objmgr_vdev *vdev)
 			if (ml_dev->sta_ctx->assoc_rsp.ptr)
 				qdf_mem_free(ml_dev->sta_ctx->assoc_rsp.ptr);
 
+			mlo_mgr_free_link_info_wmi_chan(ml_dev);
 			ml_free_copied_reassoc_rsp(ml_dev->sta_ctx);
 			mlo_reset_cache_link_assoc_rsp(ml_dev);
 			copied_conn_req_lock_destroy(ml_dev->sta_ctx);
@@ -1479,6 +1569,7 @@ static QDF_STATUS mlo_dev_ctx_deinit(struct wlan_objmgr_vdev *vdev)
 		mlo_mgr_link_switch_deinit(ml_dev);
 		mlo_t2lm_ctx_deinit(vdev, ml_dev);
 		mlo_epcs_ctx_deinit(ml_dev);
+		wlan_smd_ctx_deinit(ml_dev);
 
 		/* Destroy DP MLO Device Context */
 		if (cdp_mlo_dev_ctxt_destroy(wlan_psoc_get_dp_handle(psoc),
@@ -1636,7 +1727,7 @@ static uint8_t wlan_mlo_get_active_vdev_id(struct wlan_objmgr_vdev *vdev)
 		return WLAN_UMAC_VDEV_ID_MAX;
 
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++) {
-		link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[i];
+		link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[i];
 
 		if (link_info->is_link_active)
 			return link_info->vdev_id;

@@ -33,7 +33,9 @@
 #include "host_diag_core_event.h"
 #include <wlan_t2lm_api.h>
 #include <wlan_mlme_api.h>
+#include <wlan_smd_roam.h>
 
+#define WLAN_MLO_SINGLE_LINK 1
 static QDF_STATUS
 mlo_mgr_update_link_rej_mac_addr_resp(struct wlan_objmgr_vdev *vdev,
 				      struct wlan_mlo_link_reject_req *link_rej_info)
@@ -90,8 +92,11 @@ void mlo_mgr_update_link_info_mac_addr(struct wlan_objmgr_vdev *vdev,
 	if (!vdev || !vdev->mlo_dev_ctx || !ml_mac_update)
 		return;
 
+	if (!vdev->mlo_dev_ctx->sta_ctx)
+		return;
+
 	link_mac_info = &ml_mac_update->link_mac_info[0];
-	link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[0];
+	link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 
 	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
 	     link_info_iter++) {
@@ -118,7 +123,10 @@ QDF_STATUS mlo_mgr_fetch_cnx_nss_by_bssid(struct wlan_objmgr_vdev *vdev,
 	if (!vdev || !vdev->mlo_dev_ctx)
 		return QDF_STATUS_E_NULL_VALUE;
 
-	link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[0];
+	if (!vdev->mlo_dev_ctx->sta_ctx)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
 	     link_info_iter++) {
 		if (qdf_is_macaddr_equal(&link_info->ap_link_addr, bssid)) {
@@ -134,7 +142,8 @@ QDF_STATUS mlo_mgr_fetch_cnx_nss_by_bssid(struct wlan_objmgr_vdev *vdev,
 }
 
 void mlo_mgr_update_ap_link_info(struct wlan_objmgr_vdev *vdev,
-				 struct mlo_link_info *data)
+				 struct mlo_link_info *data,
+				 uint8_t cb_mode)
 {
 	struct mlo_link_info *link_info;
 	uint8_t link_info_iter;
@@ -143,8 +152,11 @@ void mlo_mgr_update_ap_link_info(struct wlan_objmgr_vdev *vdev,
 	if (!vdev || !vdev->mlo_dev_ctx)
 		return;
 
+	if (!vdev->mlo_dev_ctx->sta_ctx)
+		return;
+
 	/* Check if link already exists */
-	link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[0];
+	link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
 	     link_info_iter++) {
 		if (qdf_is_macaddr_equal(&link_info->ap_link_addr,
@@ -157,7 +169,7 @@ void mlo_mgr_update_ap_link_info(struct wlan_objmgr_vdev *vdev,
 
 	/* Find first free link index if link does not exists */
 	if (!link_exist) {
-		link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[0];
+		link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 		for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
 		     link_info_iter++) {
 			if (qdf_is_macaddr_zero(&link_info->ap_link_addr))
@@ -170,6 +182,16 @@ void mlo_mgr_update_ap_link_info(struct wlan_objmgr_vdev *vdev,
 			return;
 	}
 
+	if (link_info->vdev_id == WLAN_INVALID_VDEV_ID && !cb_mode)
+		data->link_chan_info->ch_width = CH_WIDTH_20MHZ;
+	/*
+	 * Supplicant needs non zero center_freq1 in case of 20 MHz connection
+	 * also as a response of get_channel request. In case of 20 MHz channel
+	 * width central frequency is same as channel frequency
+	 */
+	if (data->link_chan_info->ch_width == CH_WIDTH_20MHZ)
+		data->link_chan_info->ch_cfreq1 = data->link_chan_info->ch_freq;
+
 	qdf_copy_macaddr(&link_info->ap_link_addr, &data->ap_link_addr);
 
 	qdf_mem_copy(link_info->link_chan_info, data->link_chan_info,
@@ -180,11 +202,17 @@ void mlo_mgr_update_ap_link_info(struct wlan_objmgr_vdev *vdev,
 	link_info->cnx_tx_nss = data->cnx_tx_nss;
 	link_info->cnx_rx_nss = data->cnx_rx_nss;
 
-	mlo_debug("VDEV %d link id %d cnx info - BSSID: " QDF_MAC_ADDR_FMT ", freq: %d, Tx/Rx nss %dx%d",
+	/* Mark link as active link in case of SLO */
+	if (link_info_iter == WLAN_MLO_SINGLE_LINK)
+		link_info->is_link_active = true;
+
+	mlo_debug("VDEV %d link id %d cnx info - BSSID: " QDF_MAC_ADDR_FMT ", freq: %d, Tx/Rx nss %dx%d ch_width %d, cb_mode %d",
 		  link_info->vdev_id, link_info->link_id,
 		  QDF_MAC_ADDR_REF(link_info->ap_link_addr.bytes),
 		  link_info->link_chan_info->ch_freq,
-		  link_info->cnx_tx_nss, link_info->cnx_rx_nss);
+		  link_info->cnx_tx_nss, link_info->cnx_rx_nss,
+		  link_info->link_chan_info->ch_width,
+		  cb_mode);
 }
 
 struct mlo_link_info *
@@ -198,7 +226,10 @@ mlo_mgr_get_ap_link_info(struct wlan_objmgr_vdev *vdev,
 	    qdf_is_macaddr_zero(ap_link_addr))
 		return NULL;
 
-	link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[0];
+	if (!vdev->mlo_dev_ctx->sta_ctx)
+		return NULL;
+
+	link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
 	     link_info_iter++) {
 		if (qdf_is_macaddr_equal(&link_info->ap_link_addr,
@@ -269,8 +300,10 @@ void mlo_mgr_update_link_info_reset(struct wlan_objmgr_psoc *psoc,
 	if (!ml_dev)
 		return;
 
-	link_info = &ml_dev->link_ctx->links_info[0];
+	if (!ml_dev->sta_ctx)
+		return;
 
+	link_info = &ml_dev->sta_ctx->links_info[0];
 	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
 	     link_info_iter++) {
 		if (!qdf_is_macaddr_zero(&link_info->ap_link_addr) &&
@@ -296,7 +329,7 @@ void mlo_mgr_reset_ap_link_info(struct wlan_objmgr_vdev *vdev)
 	uint8_t link_info_iter;
 	struct wlan_objmgr_psoc *psoc;
 
-	if (!vdev || !vdev->mlo_dev_ctx || !vdev->mlo_dev_ctx->link_ctx)
+	if (!vdev || !vdev->mlo_dev_ctx || !vdev->mlo_dev_ctx->sta_ctx)
 		return;
 
 	psoc = wlan_vdev_get_psoc(vdev);
@@ -305,7 +338,7 @@ void mlo_mgr_reset_ap_link_info(struct wlan_objmgr_vdev *vdev)
 		return;
 	}
 
-	link_info = &vdev->mlo_dev_ctx->link_ctx->links_info[0];
+	link_info = &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 
 	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
 	     link_info_iter++) {
@@ -334,45 +367,7 @@ struct mlo_link_info
 	if (!vdev || !vdev->mlo_dev_ctx)
 		return NULL;
 
-	return &vdev->mlo_dev_ctx->link_ctx->links_info[0];
-}
-
-static
-void mlo_mgr_alloc_link_info_wmi_chan(struct wlan_mlo_dev_context *ml_dev)
-{
-	struct mlo_link_info *link_info;
-	uint8_t link_info_iter;
-
-	if (!ml_dev)
-		return;
-
-	link_info = &ml_dev->link_ctx->links_info[0];
-	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
-	     link_info_iter++) {
-		link_info->link_chan_info =
-			qdf_mem_malloc(sizeof(*link_info->link_chan_info));
-		if (!link_info->link_chan_info)
-			return;
-		link_info++;
-	}
-}
-
-static
-void mlo_mgr_free_link_info_wmi_chan(struct wlan_mlo_dev_context *ml_dev)
-{
-	struct mlo_link_info *link_info;
-	uint8_t link_info_iter;
-
-	if (!ml_dev)
-		return;
-
-	link_info = &ml_dev->link_ctx->links_info[0];
-	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
-	     link_info_iter++) {
-		if (link_info->link_chan_info)
-			qdf_mem_free(link_info->link_chan_info);
-		link_info++;
-	}
+	return &vdev->mlo_dev_ctx->sta_ctx->links_info[0];
 }
 
 #ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
@@ -408,16 +403,21 @@ mlo_mgr_update_link_state_delete_flag(
 
 bool mlo_mgr_is_link_add_link_switch(struct wlan_objmgr_vdev *vdev)
 {
-	struct wlan_mlo_dev_context *mlo_dev_ctx = vdev->mlo_dev_ctx;
+	struct wlan_mlo_dev_context *mlo_dev_ctx;
 	struct wlan_mlo_link_switch_req *req;
 
+	if (!vdev)
+		return false;
+
+	mlo_dev_ctx = vdev->mlo_dev_ctx;
 	if (!mlo_dev_ctx || !mlo_dev_ctx->link_ctx ||
 	    !wlan_vdev_mlme_is_mlo_link_switch_in_progress(vdev))
 		return false;
 
 	req = &mlo_dev_ctx->link_ctx->last_req;
 
-	return req->reason == MLO_LINK_SWITCH_REASON_HOST_ADD_LINK;
+	return req->reason == MLO_LINK_SWITCH_REASON_HOST_ADD_LINK ||
+		req->reason == MLO_LINK_SWITCH_REASON_SMD_ROAM_ADD_LINK;
 }
 
 static void
@@ -689,11 +689,33 @@ struct mlo_link_info
 	if (!mlo_dev_ctx || link_id < 0 || link_id >= MAX_MLO_LINK_ID)
 		return NULL;
 
-	link_info = &mlo_dev_ctx->link_ctx->links_info[0];
+	link_info = &mlo_dev_ctx->sta_ctx->links_info[0];
 	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
 	     link_info_iter++) {
 		if (link_info->link_id == link_id)
 			return link_info;
+		link_info++;
+	}
+
+	return NULL;
+}
+
+struct mlo_link_info
+*mlo_mgr_get_ap_link_by_vdev_id(struct wlan_mlo_dev_context *mlo_dev_ctx,
+				int vdev_id)
+{
+	struct mlo_link_info *link_info;
+	uint8_t link_info_iter;
+
+	if (!mlo_dev_ctx)
+		return NULL;
+
+	link_info = &mlo_dev_ctx->sta_ctx->links_info[0];
+	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
+	     link_info_iter++) {
+		if (link_info->vdev_id == vdev_id)
+			return link_info;
+
 		link_info++;
 	}
 
@@ -729,7 +751,7 @@ bool mlo_mgr_if_freq_n_inactive_links_freq_same(struct wlan_objmgr_vdev *vdev,
 
 	tid_mapped_link_id = t2lm_get_tids_mapped_link_id(tid_mapped);
 
-	link_info = &mlo_dev_ctx->link_ctx->links_info[0];
+	link_info = &mlo_dev_ctx->sta_ctx->links_info[0];
 	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
 	     link_info_iter++) {
 		if (link_info->is_link_active ||
@@ -939,6 +961,35 @@ void mlo_mgr_link_switch_init_state(struct wlan_mlo_dev_context *mlo_dev_ctx)
 	mlo_dev_lock_release(mlo_dev_ctx);
 }
 
+#ifdef WLAN_FEATURE_11BN_SMD
+static enum mlo_link_switch_req_state
+mlo_mgr_smd_roam_get_next_state(struct wlan_mlo_dev_context *mlo_dev_ctx,
+				enum mlo_link_switch_req_state cur_state,
+				enum mlo_link_switch_req_state default_next)
+{
+	enum wlan_mlo_link_switch_reason reason =
+		mlo_dev_ctx->link_ctx->last_req.reason;
+
+	if (cur_state == MLO_LINK_SWITCH_STATE_INIT &&
+	    reason == MLO_LINK_SWITCH_REASON_SMD_ROAM_ADD_LINK)
+		return MLO_LINK_SWITCH_STATE_CONNECT_NEW_LINK;
+
+	if (cur_state == MLO_LINK_SWITCH_STATE_DISCONNECT_CURR_LINK &&
+	    reason == MLO_LINK_SWITCH_REASON_SMD_ROAM_REMOVE_LINK)
+		return MLO_LINK_SWITCH_STATE_COMPLETE_SUCCESS;
+
+	return default_next;
+}
+#else
+static enum mlo_link_switch_req_state
+mlo_mgr_smd_roam_get_next_state(struct wlan_mlo_dev_context *mlo_dev_ctx,
+				enum mlo_link_switch_req_state cur_state,
+				enum mlo_link_switch_req_state default_next)
+{
+	return default_next;
+}
+#endif /* WLAN_FEATURE_11BN_SMD */
+
 QDF_STATUS
 mlo_mgr_link_switch_trans_next_state(struct wlan_mlo_dev_context *mlo_dev_ctx)
 {
@@ -952,10 +1003,20 @@ mlo_mgr_link_switch_trans_next_state(struct wlan_mlo_dev_context *mlo_dev_ctx)
 		next_state = MLO_LINK_SWITCH_STATE_INIT;
 		break;
 	case MLO_LINK_SWITCH_STATE_INIT:
-		next_state = MLO_LINK_SWITCH_STATE_DISCONNECT_CURR_LINK;
+		if (smd_roam_in_progress(mlo_dev_ctx->link_recfg_ctx))
+			next_state = mlo_mgr_smd_roam_get_next_state(
+				mlo_dev_ctx, cur_state,
+				MLO_LINK_SWITCH_STATE_DISCONNECT_CURR_LINK);
+		else
+			next_state = MLO_LINK_SWITCH_STATE_DISCONNECT_CURR_LINK;
 		break;
 	case MLO_LINK_SWITCH_STATE_DISCONNECT_CURR_LINK:
-		next_state = MLO_LINK_SWITCH_STATE_SET_MAC_ADDR;
+		if (smd_roam_in_progress(mlo_dev_ctx->link_recfg_ctx))
+			next_state = mlo_mgr_smd_roam_get_next_state(
+				mlo_dev_ctx, cur_state,
+				MLO_LINK_SWITCH_STATE_SET_MAC_ADDR);
+		else
+			next_state = MLO_LINK_SWITCH_STATE_SET_MAC_ADDR;
 		break;
 	case MLO_LINK_SWITCH_STATE_SET_MAC_ADDR:
 		next_state = MLO_LINK_SWITCH_STATE_CONNECT_NEW_LINK;
@@ -1085,6 +1146,21 @@ mlo_mgr_link_switch_osif_notification(struct wlan_objmgr_vdev *vdev,
 			wlan_vdev_mlme_clear_mlo_link_vdev(vdev);
 			wlan_vdev_mlme_set_mlo_link_vdev(assoc_vdev);
 			lswitch_req->restore_vdev_flag = false;
+
+			/*
+			 * smd_handle_connect_success() moves this vdev's CM
+			 * into WLAN_CM_SS_SMD_ROAM_SYNC when it is the assoc
+			 * STA vdev and an SMD roam is in progress. During an
+			 * SMD add-link switch this vdev is flagged as a link
+			 * vdev for the switch's duration (see the pre-start
+			 * notify above), so its own connect-success fires
+			 * while it is still a link vdev and cannot be
+			 * redirected there. Now that the assoc/link flag has
+			 * just been restored to its correct value, invoke it
+			 * here instead so the redirect can still happen.
+			 */
+			if (wlan_cm_is_vdev_connected(vdev))
+				smd_handle_connect_success(vdev);
 		} else {
 			mlo_debug("OSIF deflink restore failed");
 		}
@@ -1129,20 +1205,34 @@ mlo_mgr_link_switch_notification(struct wlan_objmgr_vdev *vdev,
 				 enum wlan_mlo_link_switch_notify_reason notify_reason)
 {
 	QDF_STATUS status;
+	bool is_idle_vdev;
 
 	switch (notify_reason) {
 	case MLO_LINK_SWITCH_NOTIFY_REASON_PRE_START_PRE_SER:
 	case MLO_LINK_SWITCH_NOTIFY_REASON_PRE_START_POST_SER:
-		if (!mlo_check_if_all_vdev_up(vdev)) {
-			mlo_debug("Not all VDEVs up");
-			return QDF_STATUS_E_AGAIN;
+		/* For idle vdev, skip vdev up check (vdev is in INIT state) */
+		is_idle_vdev = (lswitch_req->reason ==
+				MLO_LINK_SWITCH_REASON_SMD_ROAM_ADD_LINK &&
+				lswitch_req->curr_ieee_link_id ==
+				WLAN_INVALID_LINK_ID);
+
+		if (!is_idle_vdev) {
+			if (!mlo_check_if_all_vdev_up(vdev)) {
+				mlo_debug("Not all VDEVs up");
+				return QDF_STATUS_E_AGAIN;
+			}
+		} else {
+			mlo_debug("Idle vdev - skipping vdev up check");
 		}
 
 		if (mlo_is_chan_switch_in_progress(vdev)) {
 			mlo_debug("CSA is in progress on one of ML vdevs, abort link switch");
 			return QDF_STATUS_E_AGAIN;
 		}
-
+		if (is_idle_vdev) {
+			mlo_debug("Idle vdev - skipping OSIF notification");
+			return QDF_STATUS_SUCCESS;
+		}
 		if (notify_reason ==
 		    MLO_LINK_SWITCH_NOTIFY_REASON_PRE_START_PRE_SER) {
 			return QDF_STATUS_SUCCESS;
@@ -1169,7 +1259,6 @@ QDF_STATUS mlo_mgr_link_switch_init(struct wlan_objmgr_psoc *psoc,
 		return QDF_STATUS_E_NOMEM;
 
 	mlo_mgr_link_switch_init_state(ml_dev);
-	mlo_mgr_alloc_link_info_wmi_chan(ml_dev);
 	mlo_mgr_update_link_info_reset(psoc, ml_dev);
 
 	return QDF_STATUS_SUCCESS;
@@ -1177,7 +1266,6 @@ QDF_STATUS mlo_mgr_link_switch_init(struct wlan_objmgr_psoc *psoc,
 
 QDF_STATUS mlo_mgr_link_switch_deinit(struct wlan_mlo_dev_context *ml_dev)
 {
-	mlo_mgr_free_link_info_wmi_chan(ml_dev);
 	qdf_mem_free(ml_dev->link_ctx);
 	ml_dev->link_ctx = NULL;
 	return QDF_STATUS_SUCCESS;
@@ -1201,7 +1289,8 @@ mlo_mgr_osif_update_connect_info(struct wlan_objmgr_vdev *vdev, int32_t link_id)
 		return;
 
 	mlo_debug("Vdev %d: link id %d freq %d self MAC " QDF_MAC_ADDR_FMT " BSSID " QDF_MAC_ADDR_FMT,
-		  link_info->vdev_id, link_id, link_info->chan_freq,
+		  link_info->vdev_id, link_id,
+		  link_info->link_chan_info->ch_freq,
 		  QDF_MAC_ADDR_REF(link_info->link_addr.bytes),
 		  QDF_MAC_ADDR_REF(link_info->ap_link_addr.bytes));
 	osif_bss_update_cb = g_mlo_ctx->osif_ops->mlo_mgr_osif_update_bss_info;
@@ -1210,7 +1299,7 @@ mlo_mgr_osif_update_connect_info(struct wlan_objmgr_vdev *vdev, int32_t link_id)
 			   link_id);
 }
 
-static QDF_STATUS
+QDF_STATUS
 mlo_mgr_link_switch_decide_mac_addr_change(
 			struct wlan_objmgr_vdev *vdev,
 			struct wlan_mlo_link_switch_req *req,
@@ -1296,9 +1385,13 @@ QDF_STATUS mlo_mgr_link_switch_disconnect_done(struct wlan_objmgr_vdev *vdev,
 	mlo_debug("VDEV %d link switch disconnect complete",
 		  wlan_vdev_get_id(vdev));
 
+	if (smd_is_roaming_in_progress(vdev))
+		return smd_roam_link_switch_disconnect_done(vdev, mlo_dev_ctx);
+
 	new_link_info =
 		mlo_mgr_get_ap_link_by_link_id(vdev->mlo_dev_ctx,
 					       req->new_ieee_link_id);
+
 	if (!new_link_info) {
 		mlo_err("New link not found in mlo dev ctx");
 		mlo_mgr_remove_link_switch_cmd(vdev);
@@ -1442,6 +1535,12 @@ QDF_STATUS mlo_mgr_link_switch_start_connect(struct wlan_objmgr_vdev *vdev)
 	if (!assoc_vdev) {
 		mlo_err("Assoc VDEV not found");
 		goto out;
+	}
+
+	if (smd_is_roaming_in_progress(vdev)) {
+		mlo_debug("SMD roam link sw connect start");
+		status = smd_roam_link_switch_start_connect(vdev);
+		return status;
 	}
 
 	mlo_link_info = mlo_mgr_get_ap_link_by_link_id(mlo_dev_ctx,
@@ -1607,6 +1706,14 @@ mlo_mgr_start_link_switch(struct wlan_objmgr_vdev *vdev,
 	new_link_id = req->new_ieee_link_id;
 
 	mlo_debug("VDEV %d start link switch", vdev_id);
+
+	if ((smd_is_roaming_in_progress(vdev) &&
+	     req->reason == MLO_LINK_SWITCH_REASON_HOST_ADD_LINK) ||
+	     req->reason == MLO_LINK_SWITCH_REASON_SMD_ROAM_REMOVE_LINK ||
+	     req->reason == MLO_LINK_SWITCH_REASON_SMD_ROAM_ADD_LINK) {
+		status = smd_roam_start_link_switch(vdev, cmd);
+		return status;
+	}
 	mlo_mgr_link_switch_trans_next_state(mlo_dev_ctx);
 
 	if (!wlan_cm_is_vdev_connected(vdev)) {
@@ -1784,8 +1891,10 @@ QDF_STATUS mlo_mgr_ser_link_switch_cmd(struct wlan_objmgr_vdev *vdev,
 	cmd.is_blocking = true;
 
 	is_link_recfg_in_prog = mlo_is_link_recfg_in_progress(vdev);
+	mlo_debug("DBG: is_link_recfg_in_prog %d", is_link_recfg_in_prog);
 	if (req->reason == MLO_LINK_SWITCH_REASON_HOST_FORCE ||
-	    is_link_recfg_in_prog) {
+	    is_link_recfg_in_prog ||
+	    smd_is_roaming_in_progress(vdev)) {
 		mlo_debug("Do not serialize link switch for reason %d link_recfg_in_prog %d",
 			  req->reason, is_link_recfg_in_prog);
 		status = mlo_mgr_start_link_switch(vdev, &cmd);
@@ -1913,7 +2022,14 @@ mlo_mgr_link_switch_validate_request(struct wlan_objmgr_vdev *vdev,
 	struct mlo_link_info *new_link_info;
 	bool notify_link_recfg = false;
 
-	if (req->reason == MLO_LINK_SWITCH_REASON_HOST_ADD_LINK) {
+	if (smd_is_roaming_in_progress(vdev)) {
+		status = smd_host_link_switch_validate_request(vdev, req);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			mlo_err("link switch status %d for add link", status);
+			return status;
+		}
+		return status;
+	} else if (req->reason == MLO_LINK_SWITCH_REASON_HOST_ADD_LINK) {
 		status = mlo_mgr_host_link_switch_validate_request(vdev, req);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			mlo_err("link switch status %d for add link", status);
@@ -1974,11 +2090,14 @@ validated:
 	/* If link recfg in progress, link switch is only allowed for host
 	 * force reason code.
 	 */
-	if (mlo_is_link_recfg_in_progress(vdev)) {
+	if (mlo_is_link_recfg_in_progress(vdev) ||
+	    smd_is_roaming_in_progress(vdev)) {
 		if (req->reason == MLO_LINK_SWITCH_REASON_HOST_FORCE ||
 		    req->reason ==
 		    MLO_LINK_SWITCH_REASON_HOST_FORCE_FOLLOWUP ||
-		    req->reason == MLO_LINK_SWITCH_REASON_HOST_ADD_LINK) {
+		    req->reason == MLO_LINK_SWITCH_REASON_HOST_ADD_LINK ||
+		    req->reason == MLO_LINK_SWITCH_REASON_SMD_ROAM_ADD_LINK ||
+		    req->reason == MLO_LINK_SWITCH_REASON_SMD_ROAM_REMOVE_LINK) {
 			/* notify link recfg link switch start */
 			notify_link_recfg = true;
 		} else {
@@ -2109,6 +2228,8 @@ static uint32_t mlo_mgr_get_link_state_change_reason(uint32_t reason_code)
 		return QCA_WLAN_VENDOR_STATE_CHANGE_REASON_BMISS;
 	case WMI_MLO_PS_LINK_STATE_SWITCH_REASON_BT_STATUS:
 		return QCA_WLAN_VENDOR_STATE_CHANGE_REASON_BT_STATUS;
+	case WMI_MLO_PS_LINK_STATE_SWITCH_REASON_AUX_MLO_QUICK_SWITCH:
+		return QCA_WLAN_VENDOR_STATE_CHANGE_REASON_USER_LINK_SWITCH;
 	case WMI_MLO_PS_LINK_STATE_SWITCH_REASON_MAX:
 	default:
 		return QCA_WLAN_VENDOR_STATE_CHANGE_REASON_UNKNOWN;
@@ -2148,7 +2269,7 @@ mlo_mgr_update_links_current_active_state(struct wlan_objmgr_psoc *psoc,
 
 	num_links = mlo_get_sta_num_links(mld_ctx);
 	for (i = 0; i < WLAN_MAX_ML_BSS_LINKS; i++) {
-		link_info = &mld_ctx->link_ctx->links_info[i];
+		link_info = &mld_ctx->sta_ctx->links_info[i];
 		if (qdf_is_macaddr_zero(&link_info->ap_link_addr) ||
 		    qdf_is_macaddr_zero(&link_info->link_addr))
 			continue;

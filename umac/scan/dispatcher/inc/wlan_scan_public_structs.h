@@ -123,11 +123,11 @@ typedef uint32_t wlan_scan_id;
 #define ELEM_ID_LIST_LEN_POS 3
 #define ELEM_ID_LIST_POS 4
 
-/* Active dwell time and repeat probe time for p2p scan with bssid
- * in msec
+/* Active dwell time and repeat probe time in msec for a single channel
+ * p2p scan with bssid or SSID
  */
-#define P2P_ACTIVE_DWELL_TIME_WITH_BSSID 100
-#define P2P_REPEAT_PROBE_TIME_WITH_BSSID 10
+#define P2P_ACTIVE_DWELL_TIME_SINGLE_CHAN 100
+#define P2P_REPEAT_PROBE_TIME_SINGLE_CHAN 10
 
 /* Active dwell time in low span scan mode(NL80211_SCAN_FLAG_LOW_SPAN)
  * in msec
@@ -231,6 +231,8 @@ struct channel_info {
  * @wifi7_rsno: pointer to Wifi-7 vendor RSNO IE
  * @uhrcap: pointer to UHR capability IE
  * @uhrop: pointer to UHR operation IE
+ * @smd_info: pointer to SMD information IE
+ * @security_profile: pointer to Security Profile IE
  */
 struct ie_list {
 	uint8_t *tim;
@@ -303,6 +305,12 @@ struct ie_list {
 	uint8_t *uhrcap;
 	uint8_t *uhrop;
 #endif
+#ifdef WLAN_FEATURE_11BN_SMD
+	uint8_t *smd_info;
+#endif
+#ifdef WLAN_FEATURE_SECURITY_PROFILE
+	uint8_t *security_profile;
+#endif
 
 /*
  * For any new IEs in this structure, add handling in
@@ -372,6 +380,8 @@ struct scan_cache_node {
  * @mgmtcipherset: mgmt cipher set
  * @rsn_caps: rsn caps of scan entry
  * @rsn_gen_selected: rsn gen for the security match
+ * @sec_profile_num: selected security profile number (-1 if not used)
+ * @sec_profile_valid: true if sec_profile_num holds a valid selected profile
  */
 struct security_info {
 	uint32_t authmodeset;
@@ -381,6 +391,8 @@ struct security_info {
 	uint32_t mgmtcipherset;
 	uint16_t rsn_caps;
 	uint8_t rsn_gen_selected;
+	int8_t sec_profile_num;
+	bool sec_profile_valid;
 };
 
 /**
@@ -503,6 +515,8 @@ struct neighbor_ap_info_field {
  * short ssid, bss params and 20MHz PSD
  * bssid, short ssid, bss params, 20MHz PSD and MLD param
  * @TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD_MLD_PARAM:
+ * @TBTT_NEIGHBOR_AP_WIFI7_MAX: Max bytes for WiFi7 generation TBTT info.
+ * @TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD_MLD_PARAM_ECU: ECU params
  * @TBTT_NEIGHBOR_AP_PARAM_AFTER_LAST: This is to calculate the max supported
  * param length and maintain it in TBTT_NEIGHBOR_AP_PARAM_MAX
  * @TBTT_NEIGHBOR_AP_PARAM_MAX: This is to track the max supported param length
@@ -519,6 +533,11 @@ enum tbtt_information_field {
 	TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM = 12,
 	TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD = 13,
 	TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD_MLD_PARAM = 16,
+	TBTT_NEIGHBOR_AP_WIFI7_MAX =
+		TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD_MLD_PARAM,
+#ifdef WLAN_FEATURE_11BN_ECU
+	TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD_MLD_PARAM_ECU = 17,
+#endif
 
 	/* keep last */
 	TBTT_NEIGHBOR_AP_PARAM_AFTER_LAST,
@@ -575,16 +594,12 @@ struct partner_link_info {
  * @num_links: Number of links supported by ML AP
  * @self_link_id: Link id of the scan entry
  * @link_info: Array containing partner links information
- * @ml_bss_score: Multi link BSS score
- * @link_score: MLO link score
  */
 struct ml_info {
 	struct qdf_mac_addr mld_mac_addr;
 	uint8_t num_links;
 	uint8_t self_link_id;
 	struct partner_link_info link_info[MLD_MAX_LINKS - 1];
-	uint16_t ml_bss_score;
-	uint16_t link_score;
 };
 
 /**
@@ -601,6 +616,32 @@ enum number_of_partner_link {
 	THREE_LINK,
 };
 #endif
+
+/**
+ * struct scan_bss_scores: scoring calculation results for a BSS
+ * @bss_score: BSS score calculated on basis of RSSI/caps etc.
+ * @ml_bss_score: Multi link BSS score
+ * @link_score: MLO link score
+ */
+struct scan_bss_scores {
+	uint32_t bss_score;
+#ifdef WLAN_FEATURE_11BE_MLO
+	uint16_t ml_bss_score;
+	uint16_t link_score;
+#endif
+};
+
+#define WLAN_BSS_SCORE_ARBITRATOR_NSS_BITPOS 0
+
+/**
+ * struct bss_score_arbitrators: arbitrator inputs used for scoring
+ * @valid_flag: bitmask to indicate which arbitrator values are valid
+ * @nss: supported NSS information
+ */
+struct bss_score_arbitrators {
+	uint32_t valid_flag;
+	uint8_t nss;
+};
 
 /**
  * struct scan_cache_entry: structure containing scan entry
@@ -632,6 +673,8 @@ enum number_of_partner_link {
  * @rssi_timestamp: boottime in microsec when RSSI was updated
  * @hidden_ssid_timestamp: boottime in microsec when hidden
  *                         ssid was received
+ * @uhr_cap_timestamp: boottime in ms when UHR CAP IE was last seen in a
+ *                     probe response; used to age out cached UHR CAP IE
  * @mbssid_info: Multi bssid information
  * @rnr: Reduced neighbor report information
  * @channel: channel info on which AP is present
@@ -639,7 +682,6 @@ enum number_of_partner_link {
  *                    doesn't match the one in beacon
  * @mlme_info: Mlme info, this will be updated by MLME for the scan entry
  * @tsf_delta: TSF delta
- * @bss_score: bss score calculated on basis of RSSI/caps etc.
  * @neg_sec_info: negotiated security info
  * @per_chain_rssi: per chain RSSI value received.
  * @boottime_ns: boottime in ns.
@@ -653,6 +695,8 @@ enum number_of_partner_link {
  * @non_intersected_phymode: Non intersected phy mode of the AP
  * @recv_freq: Frequency on which the frame is received
  * @ap_pwr_type_6g: 6GHz AP power type
+ * @entry_scores: scoring related calculation results
+ * @score_arbitrators: arbitrator inputs used for scoring
  */
 struct scan_cache_entry {
 	uint8_t frm_subtype;
@@ -685,13 +729,15 @@ struct scan_cache_entry {
 	qdf_time_t scan_entry_time;
 	qdf_time_t rssi_timestamp;
 	qdf_time_t hidden_ssid_timestamp;
+#ifdef WLAN_FEATURE_11BN
+	qdf_time_t uhr_cap_timestamp;
+#endif
 	struct scan_mbssid_info mbssid_info;
 	struct reduced_neighbor_report rnr;
 	struct channel_info channel;
 	bool channel_mismatch;
 	struct mlme_info mlme_info;
 	uint32_t tsf_delta;
-	uint32_t bss_score;
 	struct security_info neg_sec_info;
 	uint8_t per_chain_rssi[WLAN_MGMT_TXRX_HOST_MAX_ANTENNA];
 	uint64_t boottime_ns;
@@ -712,6 +758,8 @@ struct scan_cache_entry {
 	enum wlan_phymode non_intersected_phymode;
 	uint32_t recv_freq;
 	uint8_t ap_pwr_type_6g;
+	struct scan_bss_scores entry_scores;
+	struct bss_score_arbitrators score_arbitrators;
 };
 
 #define MAX_FAVORED_BSSID 16
@@ -804,6 +852,8 @@ enum dot11_mode_filter {
  * @link_id: IEEE link ID to match if @match_link_id is set to %true
  * @mld_addr: MLD addr to match if @match_mld_addr is set to true.
  * @mrsno_gen: MRSNO generation supported
+ * @security_profile: Security Profile element handling enabled
+ * @eppke_allowed: whether EPPKE is allowed or not
  */
 struct scan_filter {
 	uint16_t enable_adaptive_11r:1,
@@ -849,6 +899,8 @@ struct scan_filter {
 	struct qdf_mac_addr mld_addr;
 #endif
 	uint8_t mrsno_gen;
+	bool security_profile;
+	bool eppke_allowed;
 };
 
 /**
@@ -1345,6 +1397,9 @@ struct suppress_scan_param {
  * @vdev: vdev object
  * @wait_tgt_cancel: wait for target to cancel scan
  * @cancel_req: stop scan cmd parameter
+ * @max_wait_time_ms: max time to block in scan cancel sync waiting for the
+ *                    scan to be confirmed cancelled, 0 to use the default
+ * @wait_poll_interval_ms: poll interval used while waiting, 0 to use default
  */
 struct scan_cancel_request {
 	/* Extra parameters consumed by scan module or serialization */
@@ -1352,6 +1407,8 @@ struct scan_cancel_request {
 	bool wait_tgt_cancel;
 	/* Actual scan cancel request parameters */
 	struct scan_cancel_param cancel_req;
+	uint32_t max_wait_time_ms;
+	uint32_t wait_poll_interval_ms;
 };
 
 /**

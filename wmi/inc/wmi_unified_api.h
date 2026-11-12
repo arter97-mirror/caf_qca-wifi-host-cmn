@@ -308,7 +308,12 @@ wmi_buf_t wmi_buf_alloc_fl(wmi_unified_t wmi_handle, uint32_t len,
  *
  *  @net_buf : Pointer to net_buf to be freed
  */
-void wmi_buf_free(wmi_buf_t net_buf);
+#define wmi_buf_free(net_buf) \
+	wmi_buf_free_dbg(net_buf, __func__, __LINE__)
+
+void wmi_buf_free_dbg(wmi_buf_t net_buf, const char *func_name,
+		      uint32_t line_num);
+
 
 /**
  * wmi_unified_cmd_send() -  generic function to send unified WMI command
@@ -572,6 +577,22 @@ void wmi_set_target_suspend_acked(wmi_unified_t wmi_handle, bool val);
  * Return: true if target is suspended, else false.
  */
 bool wmi_is_target_suspended(struct wmi_unified *wmi_handle);
+
+/**
+ * wmi_set_init_cmd_sent() - mark WMI init command as sent
+ * @wmi_handle: handle to WMI.
+ *
+ * Set the init command sent flag on the WMI handle.
+ */
+void wmi_set_init_cmd_sent(struct wmi_unified *wmi_handle);
+
+/**
+ * wmi_is_init_cmd_sent() - check if WMI init command has been sent
+ * @wmi_handle: handle to WMI.
+ *
+ * Return: true if WMI init command was sent successfully, else false.
+ */
+bool wmi_is_init_cmd_sent(struct wmi_unified *wmi_handle);
 
 /**
  * wmi_is_target_suspend_acked() - WMI API to check target suspend command is
@@ -3204,9 +3225,28 @@ QDF_STATUS wmi_extract_sar_cap_service_ready_ext(
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
 QDF_STATUS wmi_extract_sar_cap_service_ready_ext2(
-			wmi_unified_t wmi_handle,
+wmi_unified_t wmi_handle,
 			uint8_t *evt_buf,
 			struct wlan_psoc_host_service_ext2_param *ext2_param);
+
+#if defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)
+/* Forward declaration: full definition in wifi_pos_utils_i.h */
+struct wifi_pos_pmsr_fw_caps;
+
+/**
+ * wmi_extract_rtt_peer_meas_caps_service_ready_ext2() - extract RTT/FTM
+ *   peer measurement capabilities from service_ready_ext2 event.
+ * @wmi_handle: wmi handle
+ * @evt_buf: event buffer
+ * @caps: destination structure to fill
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise
+ */
+QDF_STATUS wmi_extract_rtt_peer_meas_caps_service_ready_ext2(
+		wmi_unified_t wmi_handle,
+		uint8_t *evt_buf,
+		struct wifi_pos_pmsr_fw_caps *caps);
+#endif /* WLAN_FEATURE_RTT_11AZ_SUPPORT */
 
 /**
  * wmi_unified_fw_test_cmd() - send fw test command to fw.
@@ -4150,6 +4190,41 @@ wmi_send_rtt_pasn_auth_status_cmd(wmi_unified_t wmi,
  */
 QDF_STATUS
 wmi_send_rtt_pasn_deauth_cmd(wmi_unified_t wmi, struct qdf_mac_addr *peer_mac);
+#endif
+
+#if defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)
+/**
+ * wmi_send_rtt_peer_meas_cancel_cmd - Send RTT peer measurement cancel command
+ * @wmi: WMI handle
+ * @req_id: request identifier to cancel
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wmi_send_rtt_peer_meas_cancel_cmd(wmi_unified_t wmi, uint32_t req_id);
+
+/**
+ * wmi_send_rtt_peer_meas_req_cmd - Send RTT peer measurement request command
+ * @wmi: WMI handle
+ * @params: RTT peer measurement request parameters
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wmi_send_rtt_peer_meas_req_cmd(wmi_unified_t wmi,
+			       struct wmi_rtt_peer_meas_req_cmd_params *params);
+
+/**
+ * wmi_extract_rtt_peer_meas_report() - Extract RTT peer measurement report
+ * @wmi: WMI handle
+ * @evt_buf: Event buffer
+ * @dst: Destination buffer pointer
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wmi_extract_rtt_peer_meas_report(wmi_unified_t wmi, void *evt_buf,
+				 struct wifi_pos_peer_meas_report *dst);
 #endif
 
 /**
@@ -5380,10 +5455,51 @@ wmi_unified_power_datapath_stats_request_send(
 QDF_STATUS
 wmi_unified_send_vdev_ch_hop_sched_cmd(wmi_unified_t wmi_handle,
 				       struct vdev_ch_hop_sched_params *params);
+
+/**
+ * wmi_unified_vdev_get_chan_hop_status() - Send channel hop status request
+ * @wmi_handle: wmi handle
+ * @req: Request parameters containing vdev_id
+ *
+ * Send WMI command to request channel hopping status from firmware.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code on failure
+ */
+QDF_STATUS
+wmi_unified_vdev_get_chan_hop_status(struct wmi_unified *wmi_handle,
+				     struct vdev_chan_hop_status_req *req);
+
+/**
+ * wmi_extract_vdev_chan_hop_status() - extract vdev channel hop status
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @response: pointer to hold channel hop status response
+ *
+ * Return: QDF_STATUS_SUCCESS on success and QDF_STATUS_E_FAILURE for failure
+ */
+QDF_STATUS
+wmi_extract_vdev_chan_hop_status(struct wmi_unified *wmi_handle,
+				 void *evt_buf,
+				 struct vdev_chan_hop_status_response *response);
 #else
 static inline QDF_STATUS
 wmi_unified_send_vdev_ch_hop_sched_cmd(wmi_unified_t wmi_handle,
 				       struct vdev_ch_hop_sched_params *params)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+wmi_unified_vdev_get_chan_hop_status(struct wmi_unified *wmi_handle,
+				     struct vdev_chan_hop_status_req *req)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+wmi_extract_vdev_chan_hop_status(struct wmi_unified *wmi_handle,
+				 void *evt_buf,
+				 struct vdev_chan_hop_status_response *response)
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }
@@ -5400,4 +5516,40 @@ wmi_unified_send_vdev_ch_hop_sched_cmd(wmi_unified_t wmi_handle,
 QDF_STATUS wmi_unified_ocb_get_tsf_timer(struct wmi_unified *wmi_handle,
 					 struct ocb_get_tsf_timer_param *req);
 #endif
+
+#ifdef CONFIG_NO_QMI
+/**
+ * wmi_unified_athdiag_read_write_cmd() - Send athdiag read/write command
+ * @wmi_handle: WMI handle
+ * @param: athdiag read/write command parameters
+ *
+ * Sends WMI_ATHDIAG_READ_WRITE_CMDID to firmware to perform a diagnostic
+ * register read or write operation.
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+QDF_STATUS
+wmi_unified_athdiag_read_write_cmd(
+			wmi_unified_t wmi_handle,
+			struct wmi_athdiag_read_write_cmd_params *param);
+
+/**
+ * wmi_unified_extract_athdiag_read_write_event() - Extract athdiag event
+ * @wmi_handle: WMI handle
+ * @evt_buf: event buffer
+ * @param: pointer to store extracted event parameters
+ *
+ * Extracts the result of a WMI_ATHDIAG_READ_WRITE_EVENTID from firmware.
+ * For a read response (param->is_write == 0 and param->status == 0),
+ * param->data points into the event buffer and is valid only for the
+ * lifetime of evt_buf.
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+QDF_STATUS
+wmi_unified_extract_athdiag_read_write_event(
+			wmi_unified_t wmi_handle,
+			void *evt_buf,
+			struct wmi_athdiag_read_write_event_params *param);
+#endif /* CONFIG_NO_QMI */
 #endif /* _WMI_UNIFIED_API_H_ */

@@ -46,6 +46,35 @@
 #define MAX_PWR_FCC_CHAN_13 2
 #define CHAN_144_CENT_FREQ 5720
 
+/* Social channel frequencies for 2.4GHz band (channels 1, 6, 11) */
+#define REG_MAX_SOCIAL_CHANNELS 3
+static const uint32_t reg_social_channel_freqs[REG_MAX_SOCIAL_CHANNELS] = {
+	2412, 2437, 2462
+};
+
+/**
+ * reg_is_social_channel() - Check if the given channel frequency
+ * is a social channel.
+ *
+ * @chan_freq: Channel center frequency to check
+ *
+ * Social channels are 2.4GHz channels 1, 6, and 11
+ * (frequencies 2412, 2437, 2462 MHz) which are commonly used for P2P discovery
+ * and initial connection establishment.
+ *
+ * Return: true if channel is a social channel, false otherwise
+ */
+static bool reg_is_social_channel(uint32_t chan_freq)
+{
+	uint8_t i;
+
+	for (i = 0; i < REG_MAX_SOCIAL_CHANNELS; i++) {
+		if (chan_freq == reg_social_channel_freqs[i])
+			return true;
+	}
+	return false;
+}
+
 /**
  * reg_init_chan() - Initialize the channel list from the channel_map global
  *	list
@@ -145,7 +174,6 @@ static void reg_fill_channel_info(enum channel_enum chan_enum,
 
 	reg_fill_psd_info(chan_enum, reg_rule, master_list);
 	master_list[chan_enum].tx_power = reg_rule->reg_power;
-	master_list[chan_enum].ant_gain = reg_rule->ant_gain;
 	master_list[chan_enum].state = CHANNEL_STATE_ENABLE;
 
 	if (reg_rule->flags & REGULATORY_CHAN_NO_IR) {
@@ -517,9 +545,10 @@ reg_get_active_6ghz_freq_range_with_fcc_set(
 		struct bonded_channel_freq *bonded_chan)
 {
 	struct wlan_channel *conn_chan, *conn_chan_sta, *conn_chan_cli;
-	enum phy_ch_width max_width = CH_WIDTH_INVALID;
-	uint16_t start_freq_6g, end_freq_6g, conn_freq = 0;
+	uint16_t start_freq_6g, end_freq_6g;
 	const struct bonded_channel_freq *cur_bonded_chans;
+	qdf_freq_t cen_freq = 0;
+	struct wlan_channel *max_chan;
 
 	start_freq_6g = pdev_priv_obj->cur_chan_list[MIN_6GHZ_CHANNEL].center_freq;
 	end_freq_6g = pdev_priv_obj->cur_chan_list[MAX_6GHZ_CHANNEL].center_freq;
@@ -534,42 +563,48 @@ reg_get_active_6ghz_freq_range_with_fcc_set(
 							start_freq_6g,
 							end_freq_6g);
 
-	if (conn_chan_sta && conn_chan_cli)
-		max_width = QDF_MAX(conn_chan_sta->ch_width,
-				    conn_chan_cli->ch_width);
-	else if (conn_chan_sta)
-		max_width = conn_chan_sta->ch_width;
-	else if (conn_chan_cli)
-		max_width = conn_chan_cli->ch_width;
+	if (conn_chan_sta && conn_chan_cli) {
+		if (conn_chan_sta->ch_width >= conn_chan_cli->ch_width)
+			max_chan = conn_chan_sta;
+		else
+			max_chan = conn_chan_cli;
+	} else if (conn_chan_sta) {
+		max_chan = conn_chan_sta;
+	} else if (conn_chan_cli) {
+		max_chan = conn_chan_cli;
+	} else {
+		return;
+	}
 
-	if (max_width < CH_WIDTH_INVALID) {
+	if (max_chan->ch_width < CH_WIDTH_INVALID) {
 		conn_chan = reg_get_connected_chan_for_mode(pdev_priv_obj,
 							    QDF_SAP_MODE,
 							    start_freq_6g,
 							    end_freq_6g);
-		if (conn_chan && max_width < conn_chan->ch_width)
-			max_width = conn_chan->ch_width;
+		if (conn_chan && conn_chan->ch_width > max_chan->ch_width)
+			max_chan = conn_chan;
 
 		conn_chan = reg_get_connected_chan_for_mode(pdev_priv_obj,
 							    QDF_P2P_GO_MODE,
 							    start_freq_6g,
 							    end_freq_6g);
 
-		if (conn_chan && max_width < conn_chan->ch_width)
-			max_width = conn_chan->ch_width;
+		if (conn_chan && conn_chan->ch_width > max_chan->ch_width)
+			max_chan = conn_chan;
 
-		if (conn_chan_sta)
-			conn_freq = conn_chan_sta->ch_freq;
-		else if (conn_chan_cli)
-			conn_freq = conn_chan_cli->ch_freq;
+		if (max_chan->ch_width == CH_WIDTH_320MHZ)
+			cen_freq = max_chan->ch_cfreq2;
 
-		if (max_width == CH_WIDTH_20MHZ) {
-			bonded_chan->start_freq = conn_freq;
-			bonded_chan->end_freq = conn_freq;
+		if (!cen_freq)
+			cen_freq =  max_chan->ch_cfreq1;
+
+		if (max_chan->ch_width == CH_WIDTH_20MHZ) {
+			bonded_chan->start_freq = cen_freq;
+			bonded_chan->end_freq = cen_freq;
 		} else {
 			cur_bonded_chans =  reg_get_bonded_chan_entry(
-								conn_freq,
-								max_width, 0);
+							cen_freq,
+							max_chan->ch_width, 0);
 			if (cur_bonded_chans)
 				qdf_mem_copy(bonded_chan, cur_bonded_chans,
 					sizeof(struct bonded_channel_freq));
@@ -1008,6 +1043,38 @@ static inline void reg_modify_chan_list_for_band_6G(
 }
 #endif
 
+#ifdef WLAN_ENABLE_SOCIAL_CHANNELS_5G_ONLY
+/**
+ * reg_enable_social_channel() - Enable the social channel
+ * @chan_list: Pointer to regulatory channel list
+ * @chan_enum: Channel enum to enable
+ *
+ * This function enables the given social channel for P2P operation when
+ * the device operates in band configurations that exclude 2.4 GHz
+ * (e.g. 5G-only or 5G+6G).
+ *
+ * Return: true if channel was enabled, false otherwise
+ */
+static inline
+bool reg_enable_social_channel(struct regulatory_channel *chan_list,
+			       enum channel_enum chan_enum)
+{
+	/* Enable social channels (1, 6, 11) for P2P */
+	chan_list[chan_enum].state =
+			CHANNEL_STATE_ENABLE;
+	chan_list[chan_enum].chan_flags &=
+			~REGULATORY_CHAN_DISABLED;
+	return true;
+}
+#else
+static inline
+bool reg_enable_social_channel(struct regulatory_channel *chan_list,
+			       enum channel_enum chan_enum)
+{
+	return false;
+}
+#endif
+
 /**
  * reg_modify_chan_list_for_band() - Based on the input band bitmap, either
  * disable 2GHz, 5GHz, or 6GHz channels.
@@ -1021,6 +1088,7 @@ static void reg_modify_chan_list_for_band(
 	enum channel_enum chan_enum;
 	struct regulatory_channel *chan_list;
 	uint32_t band_bitmap;
+	bool enable_social_channels;
 
 	band_bitmap = pdev_priv_obj->band_capability;
 	if (!band_bitmap)
@@ -1039,9 +1107,19 @@ static void reg_modify_chan_list_for_band(
 	}
 
 	if (!(band_bitmap & BIT(REG_BAND_2G))) {
-		reg_debug("disabling 2G");
+		enable_social_channels =
+			pdev_priv_obj->enable_social_channels_on_2g_disable;
+
+		reg_debug("disabling 2G, social channels enabled: %d",
+			  enable_social_channels);
 		for (chan_enum = MIN_24GHZ_CHANNEL;
 		     chan_enum <= MAX_24GHZ_CHANNEL; chan_enum++) {
+			if (enable_social_channels &&
+			    reg_is_social_channel(
+				chan_list[chan_enum].center_freq) &&
+			    reg_enable_social_channel(chan_list, chan_enum))
+				continue;
+
 			chan_list[chan_enum].chan_flags |=
 				REGULATORY_CHAN_DISABLED;
 			chan_list[chan_enum].state = CHANNEL_STATE_DISABLE;
@@ -2683,7 +2761,7 @@ reg_modify_chan_list_for_avoid_chan_ext(struct wlan_regulatory_pdev_priv_obj
 	if (!psoc_priv_obj)
 		return;
 
-	if (!num_avoid_channels || !psoc_priv_obj->ch_avoid_ext_ind)
+	if (!num_avoid_channels)
 		return;
 
 	num_avoid_freq = psoc_priv_obj->avoid_freq_ext_list.ch_avoid_range_cnt;
@@ -3750,6 +3828,13 @@ static void reg_append_6g_reg_rules_in_pdev(
 	else
 		return;
 
+	if (num_reg_rules + num_6ghz_reg_rules[cur_pwr_type] > MAX_REG_RULES) {
+		reg_err("6G client reg rules overflow: %d + %d > %d",
+			num_reg_rules, num_6ghz_reg_rules[cur_pwr_type],
+			MAX_REG_RULES);
+		return;
+	}
+
 	pdev_reg_rules->num_of_reg_rules +=
 		pdev_reg_rules->num_of_6g_client_reg_rules[cur_pwr_type];
 
@@ -3784,6 +3869,17 @@ static void reg_append_6g_reg_rules_in_pdev(
 	pdev_reg_rules = &pdev_priv_obj->reg_rules;
 
 	num_reg_rules = pdev_reg_rules->num_of_reg_rules;
+
+	if (num_reg_rules +
+	    pdev_reg_rules->num_of_6g_ap_reg_rules[cur_pwr_type] >
+	    MAX_REG_RULES) {
+		reg_err("6G AP reg rules overflow: %d + %d > %d",
+			num_reg_rules,
+			pdev_reg_rules->num_of_6g_ap_reg_rules[cur_pwr_type],
+			MAX_REG_RULES);
+		return;
+	}
+
 	pdev_reg_rules->num_of_reg_rules +=
 		pdev_reg_rules->num_of_6g_ap_reg_rules[cur_pwr_type];
 

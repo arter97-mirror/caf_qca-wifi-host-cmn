@@ -139,6 +139,7 @@ enum mgmt_subtype {
  * @ACTION_CATEGORY_CMMG: CMMG Action frame
  * @ACTION_CATEGORY_GLK: GLK Action frame
  * @ACTION_CATEGORY_PROTECTED_EHT: Protected EHT Action frame
+ * @ACTION_CATEGORY_PROTECTED_UHR: Protected UHR Action Frame
  * @ACTION_CATEGORY_VENDOR_SPECIFIC_PROTECTED: vendor specific protected
  *                                             action category
  * @ACTION_CATEGORY_VENDOR_SPECIFIC: vendor specific action category
@@ -175,6 +176,7 @@ enum mgmt_action_category {
 	ACTION_CATEGORY_CMMG = 28,
 	ACTION_CATEGORY_GLK = 29,
 	ACTION_CATEGORY_PROTECTED_EHT = 37,
+	ACTION_CATEGORY_PROTECTED_UHR = 43,
 	ACTION_CATEGORY_VENDOR_SPECIFIC_PROTECTED = 126,
 	ACTION_CATEGORY_VENDOR_SPECIFIC = 127,
 };
@@ -567,6 +569,34 @@ enum eht_actioncode {
 	EHT_LINK_RECONFIG_RESPONSE = 12,
 };
 
+#ifdef WLAN_FEATURE_11BN_SMD
+/**
+ * enum uhr_actioncode - Protected UHR action frames
+ * @UHR_LINK_RECONFIG_REQUEST: Link Reconfiguration Request action Frame
+ * @UHR_LINK_RECONFIG_RESPONSE: Link Reconfiguration Response action Frame
+ * @UHR_LINK_RECONFIG_NOTIFY: Link Reconfiguration Notify action Frame
+ */
+enum uhr_actioncode {
+	UHR_LINK_RECONFIG_REQUEST = 0,
+	UHR_LINK_RECONFIG_RESPONSE = 1,
+	UHR_LINK_RECONFIG_NOTIFY = 2,
+};
+
+/**
+ * enum uhr_typecode - UHR type code values
+ * @UHR_TYPECODE_ST_PREPARATION: ST preparation (see 37.15.6)
+ * @UHR_TYPECODE_ST_EXECUTION: ST execution (see 37.15.7 and 37.15.8)
+ * @UHR_TYPECODE_RESERVED: Reserved
+ * @UHR_TYPECODE_OMP_REQUEST: UHR OMP request (see 37.29)
+ */
+enum uhr_typecode {
+	UHR_TYPECODE_ST_PREPARATION = 0,
+	UHR_TYPECODE_ST_EXECUTION   = 1,
+	UHR_TYPECODE_RESERVED       = 2,
+	UHR_TYPECODE_OMP_REQUEST    = 3,
+};
+#endif
+
 /**
  * struct action_frm_hdr - action frame header
  * @action_category: action category
@@ -720,6 +750,9 @@ struct action_frm_hdr {
  * @MGMT_ACTION_EHT_LINK_RECONFIG_NOTIFY: Link reconfig notify frame
  * @MGMT_ACTION_EHT_LINK_RECONFIG_REQUEST: Link reconfig request frame
  * @MGMT_ACTION_EHT_LINK_RECONFIG_RESPONSE: Link reconfig response frame
+ * @MGMT_ACTION_UHR_LINK_RECONFIG_REQUEST: UHR Link reconfig request frame
+ * @MGMT_ACTION_UHR_LINK_RECONFIG_RESPONSE: UHR Link reconfig response frame
+ * @MGMT_ACTION_UHR_LINK_RECONFIG_NOTIFY: UHR Link reconfig notify frame
  * @MGMT_MAX_FRAME_TYPE:         max. mgmt frame types
  */
 enum mgmt_frame_type {
@@ -863,6 +896,9 @@ enum mgmt_frame_type {
 	MGMT_ACTION_EHT_LINK_RECONFIG_NOTIFY,
 	MGMT_ACTION_EHT_LINK_RECONFIG_REQUEST,
 	MGMT_ACTION_EHT_LINK_RECONFIG_RESPONSE,
+	MGMT_ACTION_UHR_LINK_RECONFIG_REQUEST,
+	MGMT_ACTION_UHR_LINK_RECONFIG_RESPONSE,
+	MGMT_ACTION_UHR_LINK_RECONFIG_NOTIFY,
 	MGMT_MAX_FRAME_TYPE,
 };
 

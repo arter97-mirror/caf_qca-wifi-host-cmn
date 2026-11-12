@@ -1098,14 +1098,6 @@ void hal_set_low_threshold(hal_ring_handle_t hal_ring_hdl,
  */
 void hal_srng_dump(struct hal_srng *srng);
 
-/**
- * hal_srng_get_dir() - Returns the direction of the ring
- * @hal_soc: Opaque HAL SOC handle
- * @ring_type: one of the types from hal_ring_type
- *
- * Return: Ring direction
- */
-enum hal_srng_dir hal_srng_get_dir(void *hal_soc, int ring_type);
 
 /* HAL memory information */
 struct hal_mem_info {
@@ -1359,6 +1351,15 @@ void *hal_srng_setup_idx(void *hal_soc, int ring_type, int ring_num,
  * Macro to access HWIO_REO_R0_DESTINATION_RING_CTRL_IX_1
  * to map destination to rings
  */
+#define HAL_REO_REMAP_IX1(_VALUE, _OFFSET) \
+	((_VALUE) << \
+	 (HWIO_REO_R0_DESTINATION_RING_CTRL_IX_1_DEST_RING_MAPPING_ ## \
+	  _OFFSET ## _SHFT))
+
+/*
+ * Macro to access HWIO_REO_R0_DESTINATION_RING_CTRL_IX_1
+ * to map destination to rings
+ */
 #define HAL_REO_REMAP_IX2(_VALUE, _OFFSET) \
 	((_VALUE) << \
 	 (HWIO_REO_R0_DESTINATION_RING_CTRL_IX_2_DEST_RING_MAPPING_ ## \
@@ -1519,7 +1520,10 @@ void hal_srng_dst_reset_sw_hp_tp(hal_ring_handle_t hal_ring_hdl)
  *
  * Return: void
  */
-#if defined(__LINUX_MIPS32_ARCH__) || defined(__LINUX_MIPS64_ARCH__)
+#ifdef CONFIG_IO_COHERENCY
+static inline void hal_mem_dma_cache_sync(struct hal_soc *soc, uint32_t *desc,
+					  uint32_t entry_size) {}
+#elif defined(__LINUX_MIPS32_ARCH__) || defined(__LINUX_MIPS64_ARCH__)
 static inline void hal_mem_dma_cache_sync(struct hal_soc *soc, uint32_t *desc,
 					  uint32_t entry_size)
 {
@@ -1948,6 +1952,42 @@ uint32_t hal_srng_dst_num_valid(void *hal_soc,
 		return (hp - tp) / srng->entry_size;
 
 	return (srng->ring_size - tp + hp) / srng->entry_size;
+}
+
+/**
+ * hal_srng_dst_peek_n() - Peek at the Nth entry beyond the current tail
+ *                         pointer without advancing tp/hp (read-only)
+ * @hal_soc: Opaque HAL SOC handle
+ * @hal_ring_hdl: Destination ring pointer
+ * @offset: number of entries beyond the current tp to peek at (0 = entry
+ *          at tp itself)
+ * @num_valid: number of valid entries currently available from tp,
+ *             e.g. as returned by hal_srng_dst_num_valid(). Callers that
+ *             peek repeatedly with an unchanged tp/cached_hp (as in a
+ *             loop) should compute this once and pass it in, instead of
+ *             recomputing it on every call.
+ *
+ * Uses the cached head pointer already synced by the caller; does not
+ * touch any HW registers or advance tp/cached_hp. Caller takes
+ * responsibility for any locking needs.
+ *
+ * Return: Opaque pointer to the requested ring entry; NULL if @offset is
+ *         beyond @num_valid
+ */
+static inline
+void *hal_srng_dst_peek_n(void *hal_soc, hal_ring_handle_t hal_ring_hdl,
+			  uint32_t offset, uint32_t num_valid)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint32_t idx;
+
+	if (offset >= num_valid)
+		return NULL;
+
+	idx = (srng->u.dst_ring.tp + offset * srng->entry_size) %
+		srng->ring_size;
+
+	return (void *)(&srng->ring_base_vaddr[idx]);
 }
 
 /**
@@ -2984,6 +3024,22 @@ uint32_t hal_srng_get_num_entries(hal_soc_handle_t hal_soc_hdl,
 	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
 
 	return srng->num_entries;
+}
+
+/**
+ * hal_srng_get_ring_size() - Get ring size (in bytes) of the HAL Srng
+ * @hal_soc_hdl: Opaque HAL SOC handle
+ * @hal_ring_hdl: Ring pointer (Source or Destination ring)
+ *
+ * Return: ring size in bytes
+ */
+static inline
+uint32_t hal_srng_get_ring_size(hal_soc_handle_t hal_soc_hdl,
+				hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	return srng->ring_size;
 }
 
 /**

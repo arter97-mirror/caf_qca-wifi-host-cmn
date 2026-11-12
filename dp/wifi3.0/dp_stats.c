@@ -89,7 +89,7 @@
 #define DP_HTT_PDEV_TX_GI_LEN HTT_TX_PDEV_STATS_NUM_GI_COUNTERS
 
 #define DP_MAX_INT_CONTEXTS_STRING_LENGTH (6 * WLAN_CFG_INT_NUM_CONTEXTS)
-#define DP_NSS_LENGTH (6 * SS_COUNT)
+#define DP_NSS_LENGTH (12 * SS_COUNT)
 #define DP_MU_GROUP_LENGTH (6 * DP_MU_GROUP_SHOW)
 #define DP_MU_GROUP_SHOW 16
 #define DP_RXDMA_ERR_LENGTH (6 * HAL_RXDMA_ERR_MAX)
@@ -151,7 +151,72 @@ static const char fw_rel_status[HTT_TX_FW2WBM_TX_STATUS_MAX][MAX_FW_REL_STR] = {
 	"STATUS_VDEVID_MISMATCH"
 };
 
-#ifdef WLAN_FEATURE_11BE
+#if defined(WLAN_FEATURE_11BN)
+static const struct cdp_rate_debug dp_ppdu_rate_string[DOT11_MAX][MAX_MCS] = {
+	{
+		{"HE MCS 0 (BPSK 1/2)     ", MCS_VALID},
+		{"HE MCS 1 (QPSK 1/2)     ", MCS_VALID},
+		{"HE MCS 2 (QPSK 3/4)     ", MCS_VALID},
+		{"HE MCS 3 (16-QAM 1/2)   ", MCS_VALID},
+		{"HE MCS 4 (16-QAM 3/4)   ", MCS_VALID},
+		{"HE MCS 5 (64-QAM 2/3)   ", MCS_VALID},
+		{"HE MCS 6 (64-QAM 3/4)   ", MCS_VALID},
+		{"HE MCS 7 (64-QAM 5/6)   ", MCS_VALID},
+		{"HE MCS 8 (256-QAM 3/4)  ", MCS_VALID},
+		{"HE MCS 9 (256-QAM 5/6)  ", MCS_VALID},
+		{"HE MCS 10 (1024-QAM 3/4)", MCS_VALID},
+		{"HE MCS 11 (1024-QAM 5/6)", MCS_VALID},
+		{"HE MCS 12 (4096-QAM 3/4)", MCS_VALID},
+		{"HE MCS 13 (4096-QAM 5/6)", MCS_VALID},
+		{"INVALID ", MCS_INVALID},
+		{"INVALID ", MCS_INVALID},
+		{"INVALID ", MCS_INVALID},
+	},
+	{
+		{"EHT MCS 0 (BPSK 1/2)     ", MCS_VALID},
+		{"EHT MCS 1 (QPSK 1/2)     ", MCS_VALID},
+		{"EHT MCS 2 (QPSK 3/4)     ", MCS_VALID},
+		{"EHT MCS 3 (16-QAM 1/2)   ", MCS_VALID},
+		{"EHT MCS 4 (16-QAM 3/4)   ", MCS_VALID},
+		{"EHT MCS 5 (64-QAM 2/3)   ", MCS_VALID},
+		{"EHT MCS 6 (64-QAM 3/4)   ", MCS_VALID},
+		{"EHT MCS 7 (64-QAM 5/6)   ", MCS_VALID},
+		{"EHT MCS 8 (256-QAM 3/4)  ", MCS_VALID},
+		{"EHT MCS 9 (256-QAM 5/6)  ", MCS_VALID},
+		{"EHT MCS 10 (1024-QAM 3/4)", MCS_VALID},
+		{"EHT MCS 11 (1024-QAM 5/6)", MCS_VALID},
+		{"EHT MCS 12 (4096-QAM 3/4)", MCS_VALID},
+		{"EHT MCS 13 (4096-QAM 5/6)", MCS_VALID},
+		{"EHT MCS 14 (BPSK-DCM 1/2)", MCS_VALID},
+		{"EHT MCS 15 (BPSK-DCM 1/2)", MCS_VALID},
+		{"INVALID ", MCS_INVALID},
+	},
+	{
+		{"UHR MCS 0 (BPSK 1/2)     ", MCS_VALID},
+		{"UHR MCS 1 (QPSK 1/2)     ", MCS_VALID},
+		{"UHR MCS 2 (QPSK 3/4)     ", MCS_VALID},
+		{"UHR MCS 3 (16-QAM 1/2)   ", MCS_VALID},
+		{"UHR MCS 4 (16-QAM 3/4)   ", MCS_VALID},
+		{"UHR MCS 5 (64-QAM 2/3)   ", MCS_VALID},
+		{"UHR MCS 6 (64-QAM 3/4)   ", MCS_VALID},
+		{"UHR MCS 7 (64-QAM 5/6)   ", MCS_VALID},
+		{"UHR MCS 8 (256-QAM 3/4)  ", MCS_VALID},
+		{"UHR MCS 9 (256-QAM 5/6)  ", MCS_VALID},
+		{"UHR MCS 10 (1024-QAM 3/4)", MCS_VALID},
+		{"UHR MCS 11 (1024-QAM 5/6)", MCS_VALID},
+		{"UHR MCS 12 (4096-QAM 3/4)", MCS_VALID},
+		{"UHR MCS 13 (4096-QAM 5/6)", MCS_VALID},
+		{"UHR MCS 14 (BPSK-DCM 1/2)", MCS_VALID},
+		{"UHR MCS 15 (BPSK-DCM 1/2)", MCS_VALID},
+		{"UHR MCS 17 (Intermediate) ", MCS_VALID},
+		{"UHR MCS 19 (Intermediate) ", MCS_VALID},
+		{"UHR MCS 20 (Intermediate) ", MCS_VALID},
+		{"UHR MCS 23 (Intermediate) ", MCS_VALID},
+		{"INVALID ", MCS_INVALID},
+	}
+
+};
+#elif defined(WLAN_FEATURE_11BE)
 static const struct cdp_rate_debug dp_ppdu_rate_string[DOT11_MAX][MAX_MCS] = {
 	{
 		{"HE MCS 0 (BPSK 1/2)     ", MCS_VALID},
@@ -257,47 +322,6 @@ dp_mu_rate_string[TXRX_TYPE_MU_MAX][MAX_MCS] = {
 	}
 };
 
-static const struct cdp_rate_debug
-dp_mu_be_rate_string[TXRX_TYPE_MU_MAX][MAX_MCS] = {
-	{
-		{"EHT MU-MIMO MCS 0 (BPSK 1/2)     ", MCS_VALID},
-		{"EHT MU-MIMO MCS 1 (QPSK 1/2)     ", MCS_VALID},
-		{"EHT MU-MIMO MCS 2 (QPSK 3/4)     ", MCS_VALID},
-		{"EHT MU-MIMO MCS 3 (16-QAM 1/2)   ", MCS_VALID},
-		{"EHT MU-MIMO MCS 4 (16-QAM 3/4)   ", MCS_VALID},
-		{"EHT MU-MIMO MCS 5 (64-QAM 2/3)   ", MCS_VALID},
-		{"EHT MU-MIMO MCS 6 (64-QAM 3/4)   ", MCS_VALID},
-		{"EHT MU-MIMO MCS 7 (64-QAM 5/6)   ", MCS_VALID},
-		{"EHT MU-MIMO MCS 8 (256-QAM 3/4)  ", MCS_VALID},
-		{"EHT MU-MIMO MCS 9 (256-QAM 5/6)  ", MCS_VALID},
-		{"EHT MU-MIMO MCS 10 (1024-QAM 3/4)", MCS_VALID},
-		{"EHT MU-MIMO MCS 11 (1024-QAM 5/6)", MCS_VALID},
-		{"EHT MU-MIMO MCS 12 (4096-QAM 3/4)", MCS_VALID},
-		{"EHT MU-MIMO MCS 13 (4096-QAM 5/6)", MCS_VALID},
-		{"EHT MU-MIMO MCS 14 (BPSK-DCM 1/2)", MCS_VALID},
-		{"EHT MU-MIMO MCS 15 (BPSK-DCM 1/2)", MCS_VALID},
-		{"INVALID ", MCS_INVALID},
-	},
-	{
-		{"EHT OFDMA MCS 0 (BPSK 1/2)     ", MCS_VALID},
-		{"EHT OFDMA MCS 1 (QPSK 1/2)     ", MCS_VALID},
-		{"EHT OFDMA MCS 2 (QPSK 3/4)     ", MCS_VALID},
-		{"EHT OFDMA MCS 3 (16-QAM 1/2)   ", MCS_VALID},
-		{"EHT OFDMA MCS 4 (16-QAM 3/4)   ", MCS_VALID},
-		{"EHT OFDMA MCS 5 (64-QAM 2/3)   ", MCS_VALID},
-		{"EHT OFDMA MCS 6 (64-QAM 3/4)   ", MCS_VALID},
-		{"EHT OFDMA MCS 7 (64-QAM 5/6)   ", MCS_VALID},
-		{"EHT OFDMA MCS 8 (256-QAM 3/4)  ", MCS_VALID},
-		{"EHT OFDMA MCS 9 (256-QAM 5/6)  ", MCS_VALID},
-		{"EHT OFDMA MCS 10 (1024-QAM 3/4)", MCS_VALID},
-		{"EHT OFDMA MCS 11 (1024-QAM 5/6)", MCS_VALID},
-		{"EHT OFDMA MCS 12 (4096-QAM 3/4)", MCS_VALID},
-		{"EHT OFDMA MCS 13 (4096-QAM 5/6)", MCS_VALID},
-		{"EHT OFDMA MCS 14 (BPSK-DCM 1/2)", MCS_VALID},
-		{"EHT OFDMA MCS 15 (BPSK-DCM 1/2)", MCS_VALID},
-		{"INVALID ", MCS_INVALID},
-	}
-};
 #else
 static const struct cdp_rate_debug
 dp_mu_rate_string[TXRX_TYPE_MU_MAX][MAX_MCS] = {
@@ -3291,6 +3315,22 @@ static void dp_print_sring_cmn_tlv(uint32_t *tag_buf)
 }
 
 /**
+ * dp_print_tx_pdev_bn_rate_stats_tlv() - display htt_stats_tx_pdev_bn_rate_tlv
+ * @tag_buf: buffer containing the tlv htt_stats_tx_pdev_bn_rate_tlv
+ *
+ * Return: void
+ */
+static void dp_print_tx_pdev_bn_rate_stats_tlv(uint32_t *tag_buf)
+{
+	htt_stats_tx_pdev_bn_rate_tlv *dp_stats_buf =
+		(htt_stats_tx_pdev_bn_rate_tlv *)tag_buf;
+
+	DP_PRINT_STATS("HTT_TX_PDEV_BN_RATE_STATS_TLV:");
+	DP_PRINT_STATS("tx_11bn_su_elr = %u\n",
+		       dp_stats_buf->tx_11bn_su_elr);
+}
+
+/**
  * dp_print_tx_pdev_rate_stats_tlv() - display htt_tx_pdev_rate_stats_tlv
  * @tag_buf: buffer containing the tlv htt_tx_pdev_rate_stats_tlv
  *
@@ -4160,6 +4200,9 @@ static void dp_print_rx_pdev_rate_stats_tlv(struct dp_pdev *pdev,
 	}
 	DP_PRINT_STATS("rx_11ax_mu_txbf_mcs = %s", str_buf);
 
+	DP_PRINT_STATS("rx_11bn_su_elr = %u",
+		       dp_stats_buf->rx_11bn_su_elr);
+
 	for (i = 0; i < HTT_TX_PDEV_STATS_NUM_GI_COUNTERS; i++)
 		qdf_mem_free(ul_ofdma_rx_gi[i]);
 
@@ -4779,6 +4822,10 @@ void dp_htt_stats_print_tag(struct dp_pdev *pdev,
 		dp_print_tx_pdev_rate_stats_tlv(tag_buf);
 		break;
 
+	case HTT_STATS_TX_PDEV_BN_RATE_TAG:
+		dp_print_tx_pdev_bn_rate_stats_tlv(tag_buf);
+		break;
+
 	case HTT_STATS_RX_PDEV_RATE_STATS_TAG:
 		dp_print_rx_pdev_rate_stats_tlv(pdev, tag_buf);
 		break;
@@ -5186,19 +5233,18 @@ static inline const char *dp_pdev_vow_str_fw_to_hw_delay(uint8_t index)
 }
 #endif
 
-#if defined(HW_TX_DELAY_STATS_ENABLE)
-/**
- * dp_str_fw_to_hw_delay_bkt() - Return string for concise logging of delay
- * @index: Index of delay
- *
- * Return: char const pointer
- */
+#ifdef HW_TX_DELAY_STATS_ENABLE
 static inline const char *dp_str_fw_to_hw_delay_bkt(uint8_t index)
 {
 	if (index > CDP_DELAY_BUCKET_MAX)
 		return "Invalid";
 
 	return fw_to_hw_delay_bkt_str[index];
+}
+#else
+static inline const char *dp_str_fw_to_hw_delay_bkt(uint8_t index)
+{
+	return "";
 }
 #endif
 
@@ -6589,16 +6635,13 @@ dp_fill_tx_interrupt_ctx_stats(struct dp_intr *intr_ctx,
 	return pos;
 }
 
-static inline void dp_print_umac_ring_stats(struct dp_pdev *pdev)
+#ifdef CONFIG_BORON
+static inline void dp_print_non_bn_ring_stats(struct dp_pdev *pdev)
 {
-	uint8_t i;
-
-	dp_print_ring_stat_from_hal(pdev->soc,
-				    &pdev->soc->wbm_idle_link_ring,
-				    WBM_IDLE_LINK);
-	dp_print_ring_stat_from_hal(pdev->soc,
-				    &pdev->soc->reo_exception_ring,
-				    REO_EXCEPTION);
+}
+#else
+static inline void dp_print_non_bn_ring_stats(struct dp_pdev *pdev)
+{
 	dp_print_ring_stat_from_hal(pdev->soc,
 				    &pdev->soc->reo_reinject_ring,
 				    REO_REINJECT);
@@ -6611,6 +6654,20 @@ static inline void dp_print_umac_ring_stats(struct dp_pdev *pdev)
 	dp_print_ring_stat_from_hal(pdev->soc,
 				    &pdev->soc->rx_rel_ring,
 				    WBM2SW_RELEASE);
+}
+#endif /* CONFIG_BORON */
+
+static inline void dp_print_umac_ring_stats(struct dp_pdev *pdev)
+{
+	uint8_t i;
+
+	dp_print_ring_stat_from_hal(pdev->soc,
+				    &pdev->soc->wbm_idle_link_ring,
+				    WBM_IDLE_LINK);
+	dp_print_ring_stat_from_hal(pdev->soc,
+				    &pdev->soc->reo_exception_ring,
+				    REO_EXCEPTION);
+	dp_print_non_bn_ring_stats(pdev);
 	dp_print_ring_stat_from_hal(pdev->soc,
 				    &pdev->soc->tcl_cmd_credit_ring,
 				    TCL_CMD_CREDIT);
@@ -6694,6 +6751,8 @@ dp_print_rx_err_stats(struct dp_soc *soc, struct dp_pdev *pdev)
 		       soc->stats.rx.err.invalid_cookie);
 	DP_PRINT_STATS("RX stale cookie: %d",
 		       soc->stats.rx.err.stale_cookie);
+	DP_PRINT_STATS("RX stale reo desc: %d",
+		       soc->stats.rx.err.stale_rx_desc);
 	DP_PRINT_STATS("2k jump delba sent: %u",
 		       pdev->soc->stats.rx.err.rx_2k_jump_delba_sent);
 	DP_PRINT_STATS("2k jump msdu to stack: %u",
@@ -7142,8 +7201,8 @@ dp_print_common_rates_info(struct cdp_pkt_type *pkt_type_array)
  *
  * Return: void
  */
-#ifdef WLAN_FEATURE_11BE
-static inline void
+#if defined(WLAN_FEATURE_11BE) || defined(WLAN_FEATURE_11BN)
+void
 dp_print_common_ppdu_rates_info(struct cdp_pkt_type *pkt_type_array,
 				enum cdp_packet_type pkt_type)
 {
@@ -7171,7 +7230,7 @@ dp_print_common_ppdu_rates_info(struct cdp_pkt_type *pkt_type_array,
 	DP_PRINT_STATS("\n");
 }
 #else
-static inline void
+void
 dp_print_common_ppdu_rates_info(struct cdp_pkt_type *pkt_type_array,
 				enum cdp_packet_type pkt_type)
 {
@@ -7188,34 +7247,6 @@ dp_print_common_ppdu_rates_info(struct cdp_pkt_type *pkt_type_array,
 	}
 
 	DP_PRINT_STATS("\n");
-}
-#endif
-
-/**
- * dp_print_mu_be_ppdu_rates_info(): Print mu be rate for tx or rx
- * @pkt_type_array: rate type array contains rate info
- *
- * Return: void
- */
-#ifdef WLAN_FEATURE_11BE
-static inline void
-dp_print_mu_be_ppdu_rates_info(struct cdp_pkt_type *pkt_type_array)
-{
-	uint8_t mcs, pkt_type;
-
-	DP_PRINT_STATS("PPDU Count");
-	for (pkt_type = 0; pkt_type < TXRX_TYPE_MU_MAX; pkt_type++) {
-		for (mcs = 0; mcs < MAX_MCS; mcs++) {
-			if (!dp_mu_be_rate_string[pkt_type][mcs].valid)
-				continue;
-
-			DP_PRINT_STATS("	%s = %d",
-				       dp_mu_be_rate_string[pkt_type][mcs].mcs_type,
-				       pkt_type_array[pkt_type].mcs_count[mcs]);
-		}
-
-		DP_PRINT_STATS("\n");
-	}
 }
 #endif
 
@@ -7361,8 +7392,6 @@ void dp_print_tx_rates(struct dp_pdev *pdev)
 	DP_PRINT_STATS("LDPC = %d", pdev->stats.tx.ldpc);
 	DP_PRINT_STATS("Retries = %d", pdev->stats.tx.retries);
 	DP_PRINT_STATS("Last ack rssi = %d\n", pdev->stats.tx.last_ack_rssi);
-	DP_PRINT_STATS("Average ack rssi = %lu\n",
-		       CDP_SNR_OUT(pdev->stats.tx.avg_ack_rssi));
 	DP_PRINT_STATS("Number of PPDU's with Punctured Preamble = %d",
 			   pdev->stats.tx.pream_punct_cnt);
 
@@ -7743,159 +7772,6 @@ static inline void dp_peer_print_rx_delay_stats(struct dp_pdev *pdev,
 {
 }
 #endif
-
-#ifdef WLAN_FEATURE_11BE
-void dp_print_peer_txrx_stats_be(struct cdp_peer_stats *peer_stats,
-				 enum peer_stats_type stats_type)
-{
-	uint8_t i;
-
-	if (stats_type == PEER_TX_STATS) {
-		DP_PRINT_STATS("BW Counts = 20MHZ %d 40MHZ %d 80MHZ %d 160MHZ %d 320MHZ %d\n",
-			       peer_stats->tx.bw[CMN_BW_20MHZ],
-			       peer_stats->tx.bw[CMN_BW_40MHZ],
-			       peer_stats->tx.bw[CMN_BW_80MHZ],
-			       peer_stats->tx.bw[CMN_BW_160MHZ],
-			       peer_stats->tx.bw[CMN_BW_320MHZ]);
-		DP_PRINT_STATS("Punctured BW Counts = NO_PUNC %d 20MHz %d 40MHz %d 80MHz %d 120MHz %d\n",
-			       peer_stats->tx.punc_bw[NO_PUNCTURE],
-			       peer_stats->tx.punc_bw[PUNCTURED_20MHZ],
-			       peer_stats->tx.punc_bw[PUNCTURED_40MHZ],
-			       peer_stats->tx.punc_bw[PUNCTURED_80MHZ],
-			       peer_stats->tx.punc_bw[PUNCTURED_120MHZ]);
-		DP_PRINT_STATS("RU Locations");
-		for (i = 0; i < RU_INDEX_MAX; i++)
-			DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-				       cdp_ru_string[i].ru_type,
-				       peer_stats->tx.ru_loc[i].num_msdu,
-				       peer_stats->tx.ru_loc[i].num_mpdu,
-				       peer_stats->tx.ru_loc[i].mpdu_tried);
-		dp_print_common_ppdu_rates_info(&peer_stats->tx.su_be_ppdu_cnt,
-						DOT11_BE);
-		dp_print_mu_be_ppdu_rates_info(&peer_stats->tx.mu_be_ppdu_cnt[0]);
-
-	} else {
-		DP_PRINT_STATS("BW Counts = 20MHZ %d 40MHZ %d 80MHZ %d 160MHZ %d 320MHZ %d",
-			       peer_stats->rx.bw[CMN_BW_20MHZ],
-			       peer_stats->rx.bw[CMN_BW_40MHZ],
-			       peer_stats->rx.bw[CMN_BW_80MHZ],
-			       peer_stats->rx.bw[CMN_BW_160MHZ],
-			       peer_stats->rx.bw[CMN_BW_320MHZ]);
-		DP_PRINT_STATS("Punctured BW Counts = NO_PUNC %d 20MHz %d 40MHz %d 80MHz %d 120MHz %d\n",
-			       peer_stats->rx.punc_bw[NO_PUNCTURE],
-			       peer_stats->rx.punc_bw[PUNCTURED_20MHZ],
-			       peer_stats->rx.punc_bw[PUNCTURED_40MHZ],
-			       peer_stats->rx.punc_bw[PUNCTURED_80MHZ],
-			       peer_stats->rx.punc_bw[PUNCTURED_120MHZ]);
-		dp_print_common_ppdu_rates_info(&peer_stats->rx.su_be_ppdu_cnt,
-						DOT11_BE);
-		dp_print_mu_be_ppdu_rates_info(&peer_stats->rx.mu_be_ppdu_cnt[0]);
-	}
-}
-#else
-void dp_print_peer_txrx_stats_be(struct cdp_peer_stats *peer_stats,
-				 enum peer_stats_type stats_type)
-{
-}
-#endif
-
-void dp_print_peer_txrx_stats_li(struct cdp_peer_stats *peer_stats,
-				 enum peer_stats_type stats_type)
-{
-	if (stats_type == PEER_TX_STATS) {
-		DP_PRINT_STATS("BW Counts = 20MHZ %d 40MHZ %d 80MHZ %d 160MHZ %d\n",
-			       peer_stats->tx.bw[CMN_BW_20MHZ],
-			       peer_stats->tx.bw[CMN_BW_40MHZ],
-			       peer_stats->tx.bw[CMN_BW_80MHZ],
-			       peer_stats->tx.bw[CMN_BW_160MHZ]);
-		DP_PRINT_STATS("RU Locations");
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_26_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_26_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_26_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_26_INDEX].mpdu_tried);
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_52_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_52_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_52_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_52_INDEX].mpdu_tried);
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_106_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_106_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_106_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_106_INDEX].mpdu_tried);
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_242_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_242_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_242_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_242_INDEX].mpdu_tried);
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_484_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_484_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_484_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_484_INDEX].mpdu_tried);
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_996_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_996_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_996_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_996_INDEX].mpdu_tried);
-	} else {
-		DP_PRINT_STATS("BW Counts = 20MHZ %d 40MHZ %d 80MHZ %d 160MHZ %d",
-			       peer_stats->rx.bw[CMN_BW_20MHZ],
-			       peer_stats->rx.bw[CMN_BW_40MHZ],
-			       peer_stats->rx.bw[CMN_BW_80MHZ],
-			       peer_stats->rx.bw[CMN_BW_160MHZ]);
-	}
-}
-
-void dp_print_peer_txrx_stats_rh(struct cdp_peer_stats *peer_stats,
-				 enum peer_stats_type stats_type)
-{
-	if (stats_type == PEER_TX_STATS) {
-		DP_PRINT_STATS("BW Counts = 20MHZ %d 40MHZ %d 80MHZ %d 160MHZ %d\n",
-			       peer_stats->tx.bw[CMN_BW_20MHZ],
-			       peer_stats->tx.bw[CMN_BW_40MHZ],
-			       peer_stats->tx.bw[CMN_BW_80MHZ],
-			       peer_stats->tx.bw[CMN_BW_160MHZ]);
-		DP_PRINT_STATS("RU Locations");
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_26_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_26_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_26_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_26_INDEX].mpdu_tried);
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_52_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_52_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_52_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_52_INDEX].mpdu_tried);
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_106_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_106_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_106_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_106_INDEX].mpdu_tried);
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_242_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_242_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_242_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_242_INDEX].mpdu_tried);
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_484_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_484_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_484_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_484_INDEX].mpdu_tried);
-		DP_PRINT_STATS("%s: MSDUs Success = %d MPDUs Success = %d MPDUs Tried = %d",
-			       cdp_ru_string[RU_996_INDEX].ru_type,
-			       peer_stats->tx.ru_loc[RU_996_INDEX].num_msdu,
-			       peer_stats->tx.ru_loc[RU_996_INDEX].num_mpdu,
-			       peer_stats->tx.ru_loc[RU_996_INDEX].mpdu_tried);
-	} else {
-		DP_PRINT_STATS("BW Counts = 20MHZ %d 40MHZ %d 80MHZ %d 160MHZ %d",
-			       peer_stats->rx.bw[CMN_BW_20MHZ],
-			       peer_stats->rx.bw[CMN_BW_40MHZ],
-			       peer_stats->rx.bw[CMN_BW_80MHZ],
-			       peer_stats->rx.bw[CMN_BW_160MHZ]);
-	}
-}
 
 #ifdef REO_SHARED_QREF_TABLE_EN
 static void dp_peer_print_reo_qref_table(struct dp_peer *peer)
@@ -8793,6 +8669,8 @@ void dp_txrx_path_stats(struct dp_soc *soc)
 			       pdev->soc->stats.tx.tx_desc_pdev_down);
 		DP_PRINT_STATS("Tx desc force freed: %u",
 			       pdev->soc->stats.tx.tx_comp_force_freed);
+		DP_PRINT_STATS("Tx desc double free detected: %u",
+			       pdev->soc->stats.tx.tx_comp_desc_double_free);
 		DP_PRINT_STATS("SW tso pkt cnt: %u",
 			       pdev->soc->stats.tx.sw_tso_pkts);
 		DP_PRINT_STATS("SW tso fail cnt: %u",
@@ -8836,6 +8714,8 @@ void dp_txrx_path_stats(struct dp_soc *soc)
 				   pdev->stats.tx_comp_histogram.pkts_201_plus);
 		pos += qdf_scnprintf(buf + pos, buf_len - pos, "%s", "]");
 		DP_PRINT_STATS("%s", dp_stats_str);
+
+		dp_print_pdev_tx_stats(pdev);
 
 		DP_PRINT_STATS("Rx path statistics:");
 
@@ -8935,6 +8815,8 @@ void dp_txrx_path_stats(struct dp_soc *soc)
 			dp_vdev_unref_delete(soc, vdev,
 					     DP_MOD_ID_GENERIC_STATS);
 		}
+
+		dp_print_pdev_rx_stats(pdev);
 	}
 }
 
@@ -8975,6 +8857,8 @@ void dp_print_txrx_soc_stats(struct dp_soc *soc)
 			       pdev->soc->stats.tx.tx_desc_pdev_down);
 		DP_PRINT_STATS("Tx desc force freed: %u",
 			       pdev->soc->stats.tx.tx_comp_force_freed);
+		DP_PRINT_STATS("Tx desc double free detected: %u",
+			       pdev->soc->stats.tx.tx_comp_desc_double_free);
 		DP_PRINT_STATS("Rx path statistics:");
 		dp_print_rx_err_stats(soc, pdev);
 		for (error_code = 0; error_code < HAL_RXDMA_ERR_MAX;
@@ -9522,6 +9406,14 @@ dp_print_pdev_rx_stats(struct dp_pdev *pdev)
 	DP_PRINT_STATS("\tAllocations from the pool during replenish = %llu",
 		       pdev->stats.rx_buffer_pool.num_pool_bufs_replenish);
 
+	DP_PRINT_STATS("RX Refill Buffer Pool Stats:\n");
+	DP_PRINT_STATS("\tBuffers refilled = %llu",
+		       pdev->stats.rx_refill_buff_pool.num_bufs_refilled);
+	DP_PRINT_STATS("\tBuffers allocated from refill pool = %llu",
+		       pdev->stats.rx_refill_buff_pool.num_bufs_allocated);
+	DP_PRINT_STATS("\tRefill alloc failure (all attempts failed) = %llu",
+		       pdev->stats.rx_refill_buff_pool.num_batch_refill_fail);
+
 	DP_PRINT_STATS("Invalid MSDU count = %u",
 		       pdev->stats.invalid_msdu_cnt);
 
@@ -9768,6 +9660,8 @@ dp_print_soc_rx_stats(struct dp_soc *soc)
 
 	DP_PRINT_STATS("RX stale cookie: %d",
 		       soc->stats.rx.err.stale_cookie);
+	DP_PRINT_STATS("RX stale reo desc: %d",
+		       soc->stats.rx.err.stale_rx_desc);
 
 	DP_PRINT_STATS("RX wait completed msdu break: %d",
 		       soc->stats.rx.msdu_scatter_wait_break);
@@ -10326,7 +10220,8 @@ void dp_update_pdev_stats(struct dp_pdev *tgtobj,
 	tgtobj->stats.tx.tx_ratecode = srcobj->tx.tx_ratecode;
 	tgtobj->stats.tx.ru_start = srcobj->tx.ru_start;
 	tgtobj->stats.tx.ru_tones = srcobj->tx.ru_tones;
-	tgtobj->stats.tx.last_ack_rssi = srcobj->tx.last_ack_rssi;
+	if (srcobj->tx.avg_ack_rssi)
+		tgtobj->stats.tx.last_ack_rssi = srcobj->tx.last_ack_rssi;
 	tgtobj->stats.tx.avg_ack_rssi = srcobj->tx.avg_ack_rssi;
 	tgtobj->stats.tx.nss_info = srcobj->tx.nss_info;
 	tgtobj->stats.tx.mcs_info = srcobj->tx.mcs_info;
@@ -10481,9 +10376,8 @@ void dp_update_pdev_stats(struct dp_pdev *tgtobj,
 			srcobj->rx.intra_bss.fail.num;
 	tgtobj->stats.rx.intra_bss.fail.bytes +=
 			srcobj->rx.intra_bss.fail.bytes;
-
-	tgtobj->stats.tx.last_ack_rssi =
-		srcobj->tx.last_ack_rssi;
+	if (srcobj->tx.last_ack_rssi)
+		tgtobj->stats.tx.last_ack_rssi = srcobj->tx.last_ack_rssi;
 	tgtobj->stats.tx.avg_ack_rssi =
 		srcobj->tx.avg_ack_rssi;
 	tgtobj->stats.rx.mec_drop.num += srcobj->rx.mec_drop.num;

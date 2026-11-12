@@ -187,6 +187,14 @@ void dp_rx_refill_buff_pool_enqueue(struct dp_soc *soc)
 			buff_pool->head = head;
 			total_num_refill -= count;
 			total_count += count;
+		} else {
+			/* All allocation attempts failed; bail out to avoid
+			 * spinning forever when memory pressure is sustained.
+			 */
+			DP_STATS_INC(buff_pool->dp_pdev,
+				     rx_refill_buff_pool.num_batch_refill_fail,
+				     1);
+			break;
 		}
 	}
 
@@ -576,6 +584,11 @@ nbuf_alloc:
 	qdf_spin_unlock_bh(&rx_pp->pp_lock);
 
 	rx_pp->alloc_success++;
+	if (rx_pp->alloc_success == 1)
+		dp_info("pp pool_id=%u first buf alloc: pp=%pK iova=0x%llx buf_size=%zu",
+			mac_id, pp_params->pp,
+			(unsigned long long)nbuf_frag_info->paddr,
+			rx_pp->buf_size);
 
 	return QDF_STATUS_SUCCESS;
 
@@ -619,6 +632,16 @@ dp_rx_pp_prealloc_get(struct dp_soc *soc, size_t *pp_size,
 static void dp_rx_pp_destroy(struct dp_soc *soc,
 			     struct dp_rx_pp_params *pp_params)
 {
+	uint32_t inflight = 0;
+
+	if (pp_params->pp)
+		inflight = qdf_page_pool_get_inflight_cnt(pp_params->pp);
+
+	dp_info("pp destroy: pp=%pK track_id=%d pool_size=%zu pp_size=%zu inflight=%u prealloc=%u",
+		pp_params->pp, pp_params->pp_track_id,
+		pp_params->pool_size, pp_params->pp_size,
+		inflight, pp_params->prealloc);
+
 	if (pp_params->pp && pp_params->prealloc &&
 	    soc->cdp_soc.ol_ops->dp_put_page_pool) {
 		soc->cdp_soc.ol_ops->dp_put_page_pool(pp_params->pp,
@@ -661,6 +684,15 @@ static void dp_rx_page_pool_inactive_work(void *arg)
 				       DP_RX_PP_INACTIVE_WORK_DELAY_MS);
 
 	qdf_list_for_each_del(&destroy_list, curr, next, node) {
+		int bc = curr->pp ?
+			 qdf_page_pool_get_buf_count(curr->pp,
+						     curr->pp_track_id) : -1;
+		u32 ac = curr->pp ?
+			 qdf_page_pool_get_alloc_cache_count(curr->pp) : 0;
+
+		dp_info("pp inactive work destroy: pp=%pK track_id=%d pool_size=%zu buff_count=%d alloc_cache=%u",
+			curr->pp, curr->pp_track_id,
+			curr->pool_size, bc, ac);
 		dp_rx_pp_destroy(soc, curr);
 		qdf_list_remove_node(&destroy_list, &curr->node);
 		qdf_mem_free(curr);
@@ -677,6 +709,11 @@ void dp_rx_page_pool_deinit(struct dp_soc *soc, uint32_t pool_id)
 
 	if (!rx_pp->page_pool_init)
 		return;
+
+	dp_info("pp pool_id=%u deinit: alloc_success=%llu alloc_fail=%llu buf_size=%zu curr_pool_size=%zu curr_rsrc_level=%u",
+		pool_id, rx_pp->alloc_success, rx_pp->alloc_fail,
+		rx_pp->buf_size, rx_pp->curr_pool_size,
+		rx_pp->curr_rsrc_level);
 
 	rx_pp->active_pp_idx = 0;
 	rx_pp->page_pool_init = false;
@@ -698,10 +735,15 @@ void dp_rx_page_pool_deinit(struct dp_soc *soc, uint32_t pool_id)
 	rx_pp->aux_pool.pp_size = 0;
 	qdf_spin_unlock(&rx_pp->pp_lock);
 
+	qdf_spinlock_destroy(&rx_pp->pp_lock);
+
 	qdf_list_for_each_del(&rx_pp->inactive_list, curr, next, node) {
 		if (!curr->pp)
 			continue;
 
+		dp_info("pp pool_id=%u deinit inactive: pp=%pK track_id=%d inflight=%u",
+			pool_id, curr->pp, curr->pp_track_id,
+			qdf_page_pool_get_inflight_cnt(curr->pp));
 		dp_rx_pp_destroy(soc, curr);
 		qdf_list_remove_node(&rx_pp->inactive_list, &curr->node);
 		qdf_mem_free(curr);
@@ -728,7 +770,10 @@ QDF_STATUS dp_rx_page_pool_init(struct dp_soc *soc, uint32_t pool_id)
 
 	qdf_list_create(&rx_pp->inactive_list, 0);
 
+	qdf_spinlock_create(&rx_pp->pp_lock);
 	rx_pp->page_pool_init = true;
+
+	dp_info("pp pool_id=%u init done", pool_id);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -750,16 +795,29 @@ void dp_rx_page_pool_free(struct dp_soc *soc, uint32_t pool_id)
 		if (!pp_params->pp)
 			continue;
 
+		dp_info("pp free destroy: pp=%pK track_id=%d pool_size=%zu buff_count=%d alloc_cache=%u",
+			pp_params->pp, pp_params->pp_track_id,
+			pp_params->pool_size,
+			qdf_page_pool_get_buf_count(pp_params->pp,
+						    pp_params->pp_track_id),
+			qdf_page_pool_get_alloc_cache_count(pp_params->pp));
 		dp_rx_pp_destroy(soc, pp_params);
 		pp_params->pp = NULL;
 	}
 
 	if (rx_pp->aux_pool.pp) {
-		dp_rx_pp_destroy(soc, &rx_pp->aux_pool);
+		struct dp_rx_pp_params *ap = &rx_pp->aux_pool;
+		int bc = qdf_page_pool_get_buf_count(ap->pp, ap->pp_track_id);
+		uint32_t ac = qdf_page_pool_get_alloc_cache_count(ap->pp);
+
+		dp_info("pp free destroy aux: pp=%pK track_id=%d"
+			" pool_size=%zu buff_count=%d alloc_cache=%u",
+			ap->pp, ap->pp_track_id,
+			ap->pool_size, bc, ac);
+		dp_rx_pp_destroy(soc, ap);
 		rx_pp->aux_pool.pp = NULL;
 	}
 
-	qdf_spinlock_destroy(&rx_pp->pp_lock);
 }
 
 static qdf_page_pool_t
@@ -880,7 +938,6 @@ QDF_STATUS dp_rx_page_pool_alloc(struct dp_soc *soc, uint32_t pool_id,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	qdf_spinlock_create(&rx_pp->pp_lock);
 	rx_pp->page_pool_init = false;
 	rx_pp->soc = soc;
 	rx_pp->curr_rsrc_level = 0;
@@ -910,8 +967,8 @@ QDF_STATUS dp_rx_page_pool_alloc(struct dp_soc *soc, uint32_t pool_id,
 		rx_pp->curr_rsrc_size += pool_size;
 		rx_pp->curr_rsrc_level++;
 
-		dp_info("Page pool idx %d pool_size %d pp_size %zu", i,
-			pool_size, pp_size);
+		dp_info("Page pool idx %d pool_size %d pp_size %zu pp=%pK track_id=%d",
+			i, pool_size, pp_size, pp, pp_params->pp_track_id);
 	}
 
 	rx_pp->aux_pool.pool_size = DP_RX_PP_AUX_POOL_SIZE;
@@ -966,11 +1023,65 @@ dp_rx_page_pool_reattach(struct dp_rx_page_pool *rx_pp,
 	return attach;
 }
 
+/**
+ * dp_rx_pp_retire_locked() - Move a page pool slot to inactive_list or
+ *                            destroy_list based on in-flight buffer status.
+ *
+ * Must be called with rx_pp->pp_lock held.
+ * After return, pp_params->pp is NULL and its node is owned by one of the
+ * two lists; the caller drains destroy_list without the lock.
+ *
+ * @rx_pp:        RX page pool context
+ * @pp_params:    The main_pool slot to retire
+ * @destroy_list: Caller-provided list for pools with no in-flight buffers
+ */
+static void
+dp_rx_pp_retire_locked(struct dp_rx_page_pool *rx_pp,
+		       struct dp_rx_pp_params *pp_params,
+		       qdf_list_t *destroy_list)
+{
+	struct dp_rx_pp_params *inactive_pp;
+	bool has_inflight;
+	int buff_count;
+	u32 alloc_cache;
+
+	has_inflight = qdf_page_pool_check_inflight_buffers(
+					pp_params->pp,
+					pp_params->pp_track_id);
+	buff_count = qdf_page_pool_get_buf_count(pp_params->pp,
+						 pp_params->pp_track_id);
+	alloc_cache = qdf_page_pool_get_alloc_cache_count(pp_params->pp);
+
+	dp_info("pp retire: pp=%pK track_id=%d pool_size=%zu buff_count=%d alloc_cache=%u inflight=%u -> %s",
+		pp_params->pp, pp_params->pp_track_id,
+		pp_params->pool_size, buff_count, alloc_cache,
+		qdf_page_pool_get_inflight_cnt(pp_params->pp),
+		has_inflight ? "inactive_list" : "destroy_list");
+
+	if (!has_inflight) {
+		qdf_list_insert_back(destroy_list, &pp_params->node);
+		return;
+	}
+
+	inactive_pp = qdf_mem_malloc(sizeof(*inactive_pp));
+	if (!inactive_pp) {
+		dp_info("Failed to alloc inactive pp node for %pK", pp_params);
+		qdf_list_insert_back(destroy_list, &pp_params->node);
+		return;
+	}
+
+	qdf_mem_copy(inactive_pp, pp_params, sizeof(*pp_params));
+	qdf_mem_set(pp_params, sizeof(*pp_params), 0);
+	qdf_list_insert_back(&rx_pp->inactive_list, &inactive_pp->node);
+}
+
 static QDF_STATUS
 dp_rx_page_pool_upsize(struct dp_soc *soc, struct dp_rx_page_pool *rx_pp,
 		       size_t new_size)
 {
 	struct dp_rx_pp_params *pp_params;
+	struct dp_rx_pp_params *curr, *next;
+	qdf_list_t destroy_list;
 	qdf_page_pool_t pp;
 	size_t buf_size;
 	size_t pp_size;
@@ -979,7 +1090,9 @@ dp_rx_page_pool_upsize(struct dp_soc *soc, struct dp_rx_page_pool *rx_pp,
 	uint64_t total_pool_size;
 	uint8_t prealloc = 0;
 	uint8_t prev_level;
+	uint16_t prev_rsrc_size;
 	size_t page_size;
+	int j = -1;
 	int i = 1;
 
 	buf_size = wlan_cfg_rx_buffer_size(soc->wlan_cfg_ctx);
@@ -989,6 +1102,7 @@ dp_rx_page_pool_upsize(struct dp_soc *soc, struct dp_rx_page_pool *rx_pp,
 	buf_size += QDF_SHINFO_SIZE;
 	buf_size = QDF_NBUF_ALIGN(buf_size);
 	prev_level = rx_pp->curr_rsrc_level;
+	prev_rsrc_size = rx_pp->curr_rsrc_size;
 
 	/* Base page pool at 0th index is always present,
 	 * so allocate page pools from 1st index.
@@ -1005,11 +1119,13 @@ dp_rx_page_pool_upsize(struct dp_soc *soc, struct dp_rx_page_pool *rx_pp,
 			if (pool_size > MAX_PAGE_POOL_UPSCALE_SIZE)
 				pool_size = MAX_PAGE_POOL_UPSCALE_SIZE;
 
-			/* Try to rettach pools which are inactive first
+			/* Try to reattach pools which are inactive first
 			 * before allocating new pools.
 			 */
 			if (dp_rx_page_pool_reattach(rx_pp, pp_params,
 						     pool_size)) {
+				if (j < 0)
+					j = i;
 				upscale_cnt++;
 				pool_size = total_pool_size - pool_size;
 				total_pool_size -= pp_params->pool_size;
@@ -1027,9 +1143,12 @@ dp_rx_page_pool_upsize(struct dp_soc *soc, struct dp_rx_page_pool *rx_pp,
 			pp_params->pool_size = pool_size;
 			pp_params->pp_size = pp_size;
 			pp_params->prealloc = prealloc;
+			if (j < 0)
+				j = i;
 			upscale_cnt++;
-			dp_info("Page pool idx %d pool_size %d pp_size %zu", i,
-				pool_size, pp_size);
+			dp_info("Page pool idx %d pool_size %d pp_size %zu pp=%pK track_id=%d",
+				i, pool_size, pp_size, pp,
+				pp_params->pp_track_id);
 			pool_size = total_pool_size - pool_size;
 			total_pool_size -= pp_params->pool_size;
 		}
@@ -1049,18 +1168,36 @@ dp_rx_page_pool_upsize(struct dp_soc *soc, struct dp_rx_page_pool *rx_pp,
 	return QDF_STATUS_SUCCESS;
 
 out_pp_fail:
-	while (i > 1) {
-		pp_params = &rx_pp->main_pool[--i];
+	rx_pp->curr_rsrc_level = prev_level;
+	rx_pp->curr_rsrc_size = prev_rsrc_size;
+
+	if (!upscale_cnt)
+		return QDF_STATUS_E_FAILURE;
+
+	/* Clean up every slot touched during this upsize attempt (index >= j).
+	 * Slots with in-flight buffers go to inactive_list; others are
+	 * destroyed immediately.
+	 */
+	qdf_list_create(&destroy_list, 0);
+
+	qdf_spin_lock_bh(&rx_pp->pp_lock);
+	for (i = j; i < DP_PAGE_POOL_MAX; i++) {
+		pp_params = &rx_pp->main_pool[i];
 		if (!pp_params->pp)
 			continue;
+		dp_rx_pp_retire_locked(rx_pp, pp_params, &destroy_list);
+	}
+	if (!qdf_list_empty(&rx_pp->inactive_list))
+		qdf_delayed_work_start(&rx_pp->pool_inactivity_work,
+				       DP_RX_PP_INACTIVE_WORK_DELAY_MS);
+	qdf_spin_unlock_bh(&rx_pp->pp_lock);
 
-		dp_rx_pp_destroy(soc, pp_params);
-		pp_params->pp = NULL;
+	qdf_list_for_each_del(&destroy_list, curr, next, node) {
+		dp_rx_pp_destroy(soc, curr);
+		qdf_list_remove_node(&destroy_list, &curr->node);
+		qdf_mem_set(curr, sizeof(*curr), 0);
 	}
 
-	rx_pp->curr_rsrc_level = i;
-	rx_pp->curr_rsrc_size =
-		soc->cdp_soc.ol_ops->dp_get_dynamic_pool_size(--i);
 	return QDF_STATUS_E_FAILURE;
 }
 
@@ -1069,7 +1206,6 @@ QDF_STATUS dp_rx_page_pool_resize(struct dp_soc *soc, uint32_t pool_id,
 {
 	struct dp_rx_page_pool *rx_pp = &soc->rx_pp[pool_id];
 	struct dp_rx_pp_params *pp_params;
-	struct dp_rx_pp_params *inactive_pp;
 	struct dp_rx_pp_params *curr, *next;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	qdf_list_t destroy_list;
@@ -1096,46 +1232,27 @@ QDF_STATUS dp_rx_page_pool_resize(struct dp_soc *soc, uint32_t pool_id,
 
 	qdf_list_create(&destroy_list, 0);
 
+	dp_info("pp pool_id=%u resize downsize: curr=%zu new=%zu curr_rsrc_level=%u",
+		pool_id, rx_pp->curr_pool_size, new_size,
+		rx_pp->curr_rsrc_level);
+
 	qdf_spin_lock_bh(&rx_pp->pp_lock);
 	/* Base page pool at 0th index is always present,
 	 * so destroy page pools from 1st index.
 	 */
+	i = DP_PAGE_POOL_MAX - 1;
 	while (rx_pp->curr_rsrc_size > new_size) {
 		total_pool_size =
 			soc->cdp_soc.ol_ops->dp_get_dynamic_pool_size(
 					rx_pp->curr_rsrc_level - 1);
 		pool_size = total_pool_size;
-		for (i = DP_PAGE_POOL_MAX - 1; i > 0 && pool_size > 0; i--) {
+		for (; i > 0 && pool_size > 0; i--) {
 			pp_params = &rx_pp->main_pool[i];
 			if (!pp_params->pp)
 				continue;
 
 			pool_size -= pp_params->pool_size;
-
-			/* Immediately destroy the page pool if there
-			 * are no inflight buffers.
-			 */
-			if (!qdf_page_pool_check_inflight_buffers(pp_params->pp,
-								  pp_params->pp_track_id)) {
-				qdf_list_insert_back(&destroy_list,
-						     &pp_params->node);
-				continue;
-			}
-
-			inactive_pp = qdf_mem_malloc(sizeof(*inactive_pp));
-			if (!inactive_pp) {
-				dp_info("Failed to alloc inactive pp node for %pK",
-					pp_params);
-				qdf_list_insert_back(&destroy_list,
-						     &pp_params->node);
-				continue;
-			}
-
-			qdf_mem_copy(inactive_pp, pp_params,
-				     sizeof(*pp_params));
-			qdf_mem_set(pp_params, sizeof(*pp_params), 0);
-			qdf_list_insert_back(&rx_pp->inactive_list,
-					     &inactive_pp->node);
+			dp_rx_pp_retire_locked(rx_pp, pp_params, &destroy_list);
 		}
 
 		rx_pp->curr_rsrc_size -= total_pool_size;
@@ -1152,7 +1269,7 @@ QDF_STATUS dp_rx_page_pool_resize(struct dp_soc *soc, uint32_t pool_id,
 	qdf_list_for_each_del(&destroy_list, curr, next, node) {
 		dp_rx_pp_destroy(soc, curr);
 		qdf_list_remove_node(&destroy_list, &curr->node);
-		qdf_mem_set(pp_params, sizeof(*pp_params), 0);
+		qdf_mem_set(curr, sizeof(*curr), 0);
 	}
 
 resize_done:

@@ -85,6 +85,12 @@ struct wlan_mlo_link_switch_cnf {
  * @MLO_LINK_SWITCH_REASON_WLM: Link switch reason is because of WLM
  * @MLO_LINK_SWITCH_REASON_HOST_FORCE_FOLLOWUP: follow up link switch after
  * host force active/inactive
+ * @MLO_LINK_SWITCH_REASON_AUX_MLO_QUICK_SWITCH: Link switch reason is because
+ * of MLOPS link assessment using AUX for QUICK_SWITCH
+ * @MLO_LINK_SWITCH_REASON_SMD_ROAM_ADD_LINK: SMD roaming link addition
+ * (skip disconnect, connect only)
+ * @MLO_LINK_SWITCH_REASON_SMD_ROAM_REMOVE_LINK: SMD roaming link removal
+ * (disconnect only, skip connect)
  * @MLO_LINK_SWITCH_REASON_HOST_ADD_LINK: only be used by host to trigger
  * link switch logic for link addition.
  * @MLO_LINK_SWITCH_REASON_MAX: Link switch reason max
@@ -97,6 +103,9 @@ enum wlan_mlo_link_switch_reason {
 	MLO_LINK_SWITCH_REASON_T2LM        = 5,
 	MLO_LINK_SWITCH_REASON_WLM         = 6,
 	MLO_LINK_SWITCH_REASON_HOST_FORCE_FOLLOWUP = 7,
+	MLO_LINK_SWITCH_REASON_AUX_MLO_QUICK_SWITCH = 8,
+	MLO_LINK_SWITCH_REASON_SMD_ROAM_ADD_LINK = 100,
+	MLO_LINK_SWITCH_REASON_SMD_ROAM_REMOVE_LINK = 101,
 	MLO_LINK_SWITCH_REASON_HOST_ADD_LINK = 65534,
 	MLO_LINK_SWITCH_REASON_MAX,
 };
@@ -140,6 +149,8 @@ enum mlo_link_switch_req_state {
  * @reason: Link switch reason
  * @restore_vdev_flag: VDEV Flag to be restored post link switch.
  * @link_switch_ts: Link switch timestamp
+ * @smd_lnk_sw_trigger: SMD link switch trigger
+ * @tgt_ap_link_addr: SMD roaming Target AP link address
  */
 struct wlan_mlo_link_switch_req {
 	uint8_t vdev_id;
@@ -152,6 +163,10 @@ struct wlan_mlo_link_switch_req {
 	enum wlan_mlo_link_switch_reason reason;
 	bool restore_vdev_flag;
 	qdf_time_t link_switch_ts;
+#ifdef WLAN_FEATURE_11BN_SMD
+	bool smd_lnk_sw_trigger;
+	struct qdf_mac_addr tgt_ap_link_addr;
+#endif
 };
 
 /**
@@ -190,7 +205,7 @@ struct mlo_vdev_connect_params_cache {
 };
 
 /**
- * struct mlo_link_switch_disconnect_params - Disconnect params for link switch
+ * struct unified_disconnect_params - Disconnect params for link switch
  * @vdev_id: VDEV ID
  * @peer_macaddr: Peer MAC address
  */
@@ -201,7 +216,6 @@ struct unified_disconnect_params {
 
 /**
  * struct mlo_link_switch_context - Link switch data structure.
- * @links_info: Hold information regarding all the links of ml connection
  * @last_req: Last link switch request received from FW
  * @lswitch_stats: History of the link switch stats
  *                 Includes both fail and success stats.
@@ -210,7 +224,6 @@ struct unified_disconnect_params {
  * @connect_params: Cache for connection parameters during link switch
  */
 struct mlo_link_switch_context {
-	struct mlo_link_info links_info[WLAN_MAX_ML_BSS_LINKS];
 	struct wlan_mlo_link_switch_req last_req;
 	struct mlo_link_switch_stats lswitch_stats[MLO_LINK_SWITCH_CNF_STATUS_MAX];
 	struct unified_disconnect_params disconnect_params;
@@ -247,12 +260,14 @@ void mlo_mgr_update_link_info_reset(struct wlan_objmgr_psoc *psoc,
  * mlo_mgr_update_ap_link_info() - Update AP links information
  * @vdev: Object Manager vdev
  * @data: Container of data to save
+ * @cb_mode: callback mode based on freq
  *
  * Update AP link information for each link of AP MLD
  * Return: void
  */
 void mlo_mgr_update_ap_link_info(struct wlan_objmgr_vdev *vdev,
-				 struct mlo_link_info *data);
+				 struct mlo_link_info *data,
+				 uint8_t cb_mode);
 
 /**
  * mlo_mgr_get_ap_link_info() - Get the pointer of link info matching
@@ -420,6 +435,10 @@ QDF_STATUS mlo_mgr_link_reject_set_mac_addr_resp(struct wlan_objmgr_vdev *vdev,
 struct mlo_link_info*
 mlo_mgr_get_ap_link_by_link_id(struct wlan_mlo_dev_context *mlo_dev_ctx,
 			       int link_id);
+
+struct mlo_link_info*
+mlo_mgr_get_ap_link_by_vdev_id(struct wlan_mlo_dev_context *mlo_dev_ctx,
+			       int vdev_id);
 
 /**
  * mlo_mgr_if_freq_n_inactive_links_freq_same() - API to check if the given
@@ -816,6 +835,25 @@ mlo_mgr_link_switch_connect_done_notify(struct wlan_objmgr_vdev *vdev,
 					struct wlan_cm_connect_resp *resp);
 
 /**
+ * mlo_mgr_link_switch_decide_mac_addr_change() - Decide MAC address change
+ *                                                 after link switch disconnect
+ * @vdev: vdev object
+ * @req: link switch request
+ * @new_link_info: link info for the target new link
+ *
+ * After disconnect completes during a link switch, determines whether a MAC
+ * address change is needed before connecting to the new link and proceeds
+ * accordingly.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+mlo_mgr_link_switch_decide_mac_addr_change(
+				struct wlan_objmgr_vdev *vdev,
+				struct wlan_mlo_link_switch_req *req,
+				struct mlo_link_info *new_link_info);
+
+/**
  * mlo_mgr_link_switch_init() - API to initialize link switch
  * @psoc: PSOC object manager
  * @ml_dev: MLO dev context
@@ -1031,7 +1069,7 @@ bool mlo_mgr_is_unified_connect_in_progress(struct wlan_objmgr_vdev *vdev);
  * mlo_mgr_copy_peer_delete_param_for_link_switch() - Copy peer delete
  * params when link switch is in progress
  * @vdev: VDEV object manager
- * @peer: peer mac address
+ * @peer_mac: peer mac address
  *
  * This API copies peer delete parameters to MLO link context when link switch
  * is in progress. The parameters will be used later during link switch
@@ -1246,6 +1284,15 @@ static inline void
 mlo_mgr_link_switch_connect_done_notify(struct wlan_objmgr_vdev *vdev,
 					struct wlan_cm_connect_resp *resp)
 {
+}
+
+static inline QDF_STATUS
+mlo_mgr_link_switch_decide_mac_addr_change(
+				struct wlan_objmgr_vdev *vdev,
+				struct wlan_mlo_link_switch_req *req,
+				struct mlo_link_info *new_link_info)
+{
+	return QDF_STATUS_E_NOSUPPORT;
 }
 
 static inline QDF_STATUS

@@ -102,7 +102,12 @@ static void
 vdev_start_add_link_id_params(wmi_vdev_start_mlo_params *mlo_params,
 			      struct vdev_start_params *req)
 {
-	mlo_params->ieee_link_id = WLAN_LINK_ID_INVALID;
+	if (mlo_params->mlo_flags.mlo_ieee_link_id_valid) {
+		mlo_params->ieee_link_id = req->link_id;
+		wmi_err("SMD: IEEE link id %d", req->link_id);
+	} else {
+		mlo_params->ieee_link_id = WLAN_LINK_ID_INVALID;
+	}
 }
 #endif
 
@@ -1818,6 +1823,8 @@ wmi_convert_fw_link_switch_reason_to_cm_reason(uint32_t reason)
 		return MLO_LINK_SWITCH_REASON_WLM;
 	case WMI_MLO_LINK_SWITCH_REASON_HOST_FORCE_FOLLOWUP:
 		return MLO_LINK_SWITCH_REASON_HOST_FORCE_FOLLOWUP;
+	case WMI_MLO_LINK_SWITCH_REASON_AUX_MLO_QUICK_SWITCH:
+		return MLO_LINK_SWITCH_REASON_AUX_MLO_QUICK_SWITCH;
 	default:
 		return MLO_LINK_SWITCH_REASON_MAX;
 	}
@@ -3321,8 +3328,10 @@ extract_peer_entry_ptqm_migrate_evt_param_tlv(
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	if (index > param_buf->num_primary_link_peer_migration_status) {
-		wmi_err_rl("Index greater than total peer entries");
+	if (index >= param_buf->num_primary_link_peer_migration_status) {
+		wmi_err_rl("Index %u >= total peer entries %u",
+			   index,
+			   param_buf->num_primary_link_peer_migration_status);
 		return QDF_STATUS_E_FAILURE;
 	}
 

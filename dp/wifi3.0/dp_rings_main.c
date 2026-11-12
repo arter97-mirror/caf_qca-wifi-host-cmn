@@ -608,181 +608,6 @@ uint32_t dp_service_near_full_srngs(void *dp_ctx, uint32_t dp_budget, int cpu)
 }
 #endif
 
-#ifndef QCA_HOST_MODE_WIFI_DISABLED
-uint32_t dp_service_srngs(void *dp_ctx, uint32_t dp_budget, int cpu)
-{
-	struct dp_intr *int_ctx = (struct dp_intr *)dp_ctx;
-	struct dp_intr_stats *intr_stats = &int_ctx->intr_stats;
-	struct dp_soc *soc = int_ctx->soc;
-	int ring = 0;
-	int index;
-	uint32_t work_done  = 0;
-	int budget = dp_budget;
-	uint32_t remaining_quota = dp_budget;
-	uint8_t tx_mask = 0;
-	uint8_t rx_mask = 0;
-	uint8_t rx_err_mask = 0;
-	uint8_t rx_wbm_rel_mask = 0;
-	uint8_t reo_status_mask = 0;
-
-	qdf_atomic_set_bit(cpu, &soc->service_rings_running);
-
-	tx_mask = int_ctx->tx_ring_mask;
-	rx_mask = int_ctx->rx_ring_mask;
-	rx_err_mask = int_ctx->rx_err_ring_mask;
-	rx_wbm_rel_mask = int_ctx->rx_wbm_rel_ring_mask;
-	reo_status_mask = int_ctx->reo_status_ring_mask;
-
-	dp_verbose_debug("tx %x rx %x rx_err %x rx_wbm_rel %x reo_status %x rx_mon_ring %x host2rxdma %x rxdma2host %x",
-			 tx_mask, rx_mask, rx_err_mask, rx_wbm_rel_mask,
-			 reo_status_mask,
-			 int_ctx->rx_mon_ring_mask,
-			 int_ctx->host2rxdma_ring_mask,
-			 int_ctx->rxdma2host_ring_mask);
-
-	/* Process Tx completion interrupts first to return back buffers */
-	for (index = 0; index < soc->num_tx_comp_rings; index++) {
-		if (!(1 << wlan_cfg_get_wbm_ring_num_for_index(soc->wlan_cfg_ctx, index) & tx_mask))
-			continue;
-		work_done = dp_tx_comp_handler(int_ctx,
-					       soc,
-					       soc->tx_comp_ring[index].hal_srng,
-					       index, remaining_quota);
-		if (work_done) {
-			intr_stats->num_tx_ring_masks[index]++;
-			dp_verbose_debug("tx mask 0x%x index %d, budget %d, work_done %d",
-					 tx_mask, index, budget,
-					 work_done);
-		}
-		budget -= work_done;
-		if (budget <= 0)
-			goto budget_done;
-
-		remaining_quota = budget;
-	}
-
-	/* Process REO Exception ring interrupt */
-	if (rx_err_mask) {
-		work_done = dp_rx_err_process(int_ctx, soc,
-					      soc->reo_exception_ring.hal_srng,
-					      remaining_quota);
-
-		if (work_done) {
-			intr_stats->num_rx_err_ring_masks++;
-			dp_verbose_debug("REO Exception Ring: work_done %d budget %d",
-					 work_done, budget);
-		}
-
-		budget -=  work_done;
-		if (budget <= 0) {
-			goto budget_done;
-		}
-		remaining_quota = budget;
-	}
-
-	/* Process Rx WBM release ring interrupt */
-	if (rx_wbm_rel_mask) {
-		work_done = dp_rx_wbm_err_process(int_ctx, soc,
-						  soc->rx_rel_ring.hal_srng,
-						  remaining_quota);
-
-		if (work_done) {
-			intr_stats->num_rx_wbm_rel_ring_masks++;
-			dp_verbose_debug("WBM Release Ring: work_done %d budget %d",
-					 work_done, budget);
-		}
-
-		budget -=  work_done;
-		if (budget <= 0) {
-			goto budget_done;
-		}
-		remaining_quota = budget;
-	}
-
-	/* Process Rx interrupts */
-	if (rx_mask) {
-		for (ring = 0; ring < soc->num_reo_dest_rings; ring++) {
-			if (!(rx_mask & (1 << ring)))
-				continue;
-			work_done = soc->arch_ops.dp_rx_process(int_ctx,
-						  soc->reo_dest_ring[ring].hal_srng,
-						  ring,
-						  remaining_quota);
-			if (work_done) {
-				intr_stats->num_rx_ring_masks[ring]++;
-				dp_verbose_debug("rx mask 0x%x ring %d, work_done %d budget %d",
-						 rx_mask, ring,
-						 work_done, budget);
-				budget -=  work_done;
-				if (budget <= 0)
-					goto budget_done;
-				remaining_quota = budget;
-			}
-		}
-	}
-
-	if (reo_status_mask) {
-		if (dp_reo_status_ring_handler(int_ctx, soc))
-			int_ctx->intr_stats.num_reo_status_ring_masks++;
-	}
-
-	if (qdf_unlikely(!dp_monitor_is_vdev_timer_running(soc))) {
-		work_done = dp_process_lmac_rings(int_ctx, remaining_quota);
-		if (work_done) {
-			budget -=  work_done;
-			if (budget <= 0)
-				goto budget_done;
-			remaining_quota = budget;
-		}
-	}
-
-	qdf_lro_flush(int_ctx->lro_ctx);
-	intr_stats->num_masks++;
-
-budget_done:
-	qdf_atomic_clear_bit(cpu, &soc->service_rings_running);
-
-	dp_umac_reset_trigger_pre_reset_notify_cb(soc);
-
-	return dp_budget - budget;
-}
-
-#else /* QCA_HOST_MODE_WIFI_DISABLED */
-
-uint32_t dp_service_srngs(void *dp_ctx, uint32_t dp_budget, int cpu)
-{
-	struct dp_intr *int_ctx = (struct dp_intr *)dp_ctx;
-	struct dp_intr_stats *intr_stats = &int_ctx->intr_stats;
-	struct dp_soc *soc = int_ctx->soc;
-	uint32_t remaining_quota = dp_budget;
-	uint32_t work_done  = 0;
-	int budget = dp_budget;
-	uint8_t reo_status_mask = int_ctx->reo_status_ring_mask;
-
-	if (reo_status_mask) {
-		if (dp_reo_status_ring_handler(int_ctx, soc))
-			int_ctx->intr_stats.num_reo_status_ring_masks++;
-	}
-
-	if (qdf_unlikely(!dp_monitor_is_vdev_timer_running(soc))) {
-		work_done = dp_process_lmac_rings(int_ctx, remaining_quota);
-		if (work_done) {
-			budget -=  work_done;
-			if (budget <= 0)
-				goto budget_done;
-			remaining_quota = budget;
-		}
-	}
-
-	qdf_lro_flush(int_ctx->lro_ctx);
-	intr_stats->num_masks++;
-
-budget_done:
-	return dp_budget - budget;
-}
-
-#endif /* QCA_HOST_MODE_WIFI_DISABLED */
-
 QDF_STATUS dp_soc_attach_poll(struct cdp_soc_t *txrx_soc)
 {
 	struct dp_soc *soc = (struct dp_soc *)txrx_soc;
@@ -1361,13 +1186,6 @@ void dp_hw_link_desc_ring_deinit(struct dp_soc *soc)
 #define USE_1_IPA_RX_REO_RING 1
 #define USE_2_IPA_RX_REO_RINGS 2
 #define REO_DST_RING_SIZE_QCA6290 1023
-#ifndef CONFIG_WIFI_EMULATION_WIFI_3_0
-#define REO_DST_RING_SIZE_QCA8074 1023
-#define REO_DST_RING_SIZE_QCN9000 2048
-#else
-#define REO_DST_RING_SIZE_QCA8074 8
-#define REO_DST_RING_SIZE_QCN9000 8
-#endif /* CONFIG_WIFI_EMULATION_WIFI_3_0 */
 
 #ifdef IPA_WDI3_TX_TWO_PIPES
 #ifdef DP_MEMORY_OPT
@@ -2680,6 +2498,15 @@ void dp_vdev_get_default_reo_hash(struct dp_vdev *vdev,
 
 	pdev = vdev->pdev;
 	soc = pdev->soc;
+
+	if (vdev->opmode == wlan_op_mode_passthru &&
+	    dp_get_passthru_ampdu_support(soc)) {
+		*hash_based = false;
+		/* Route the PASSTHRU frames to REO2SW1 */
+		*reo_dest = cdp_host_reo_dest_ring_1;
+		return;
+	}
+
 	/*
 	 * hash based steering is disabled for Radios which are offloaded
 	 * to NSS
@@ -2744,6 +2571,14 @@ static void dp_peer_setup_get_reo_hash(struct dp_vdev *vdev,
 	 */
 	if (dp_is_vdev_subtype_p2p(vdev))
 		return;
+
+	if (vdev->opmode == wlan_op_mode_passthru &&
+	    dp_get_passthru_ampdu_support(soc)) {
+		*hash_based = false;
+		/* Route the PASSTHRU frames to REO2SW1 */
+		*reo_dest = cdp_host_reo_dest_ring_1;
+		return;
+	}
 
 	/*
 	 * If IPA is enabled, disable hash-based flow steering and set
@@ -2901,6 +2736,12 @@ void dp_peer_set_classify_idx(struct dp_soc *soc, struct dp_peer *peer,
 		qdf_atomic_set(&peer->txpt_info_setup_done, 1);
 		return;
 	}
+
+	if (vdev->opmode == wlan_op_mode_passthru &&
+	    qdf_mem_cmp(peer->mac_addr.raw,
+			vdev->mac_addr.raw,
+			QDF_MAC_ADDR_SIZE))
+		return;
 
 	dp_vdev_set_tx_classify_idx(soc, vdev->vdev_id,
 				    peer->txpt_classify_idx);
@@ -3863,79 +3704,6 @@ static void dp_soc_cfg_init(struct dp_soc *soc)
 		soc->repurpose_to_rxdma2sw_supported =
 					REPURPOSE_TO_RXDMA2SW_SUPPORTED;
 		break;
-	case TARGET_TYPE_QCA8074:
-		wlan_cfg_set_raw_mode_war(soc->wlan_cfg_ctx, true);
-		soc->da_war_enabled = true;
-		soc->is_rx_fse_full_cache_invalidate_war_enabled = true;
-		break;
-	case TARGET_TYPE_QCA8074V2:
-	case TARGET_TYPE_QCA6018:
-	case TARGET_TYPE_QCA9574:
-		wlan_cfg_set_raw_mode_war(soc->wlan_cfg_ctx, false);
-		soc->ast_override_support = 1;
-		soc->per_tid_basize_max_tid = 8;
-		soc->num_hw_dscp_tid_map = HAL_MAX_HW_DSCP_TID_V2_MAPS;
-		soc->da_war_enabled = false;
-		soc->is_rx_fse_full_cache_invalidate_war_enabled = true;
-		break;
-	case TARGET_TYPE_QCN9000:
-		soc->ast_override_support = 1;
-		soc->da_war_enabled = false;
-		wlan_cfg_set_raw_mode_war(soc->wlan_cfg_ctx, false);
-		soc->per_tid_basize_max_tid = 8;
-		soc->num_hw_dscp_tid_map = HAL_MAX_HW_DSCP_TID_V2_MAPS;
-		soc->lmac_polled_mode = 0;
-		soc->wbm_release_desc_rx_sg_support = 1;
-		soc->is_rx_fse_full_cache_invalidate_war_enabled = true;
-		break;
-	case TARGET_TYPE_QCA5018:
-	case TARGET_TYPE_QCN6122:
-	case TARGET_TYPE_QCN9160:
-		soc->ast_override_support = 1;
-		soc->da_war_enabled = false;
-		wlan_cfg_set_raw_mode_war(soc->wlan_cfg_ctx, false);
-		soc->per_tid_basize_max_tid = 8;
-		soc->num_hw_dscp_tid_map = HAL_MAX_HW_DSCP_TID_MAPS_11AX;
-		soc->disable_mac1_intr = 1;
-		soc->disable_mac2_intr = 1;
-		soc->wbm_release_desc_rx_sg_support = 1;
-		break;
-	case TARGET_TYPE_QCN9224:
-		soc->umac_reset_supported = true;
-		soc->ast_override_support = 1;
-		soc->da_war_enabled = false;
-		wlan_cfg_set_raw_mode_war(soc->wlan_cfg_ctx, false);
-		soc->per_tid_basize_max_tid = 8;
-		soc->wbm_release_desc_rx_sg_support = 1;
-		soc->rxdma2sw_rings_not_supported = 1;
-		soc->wbm_sg_last_msdu_war = 1;
-		soc->ast_offload_support = AST_OFFLOAD_ENABLE_STATUS;
-		soc->mec_fw_offload = FW_MEC_FW_OFFLOAD_ENABLED;
-		soc->num_hw_dscp_tid_map = HAL_MAX_HW_DSCP_TID_V2_MAPS;
-		wlan_cfg_set_txmon_hw_support(soc->wlan_cfg_ctx, true);
-		soc->host_ast_db_enable = cfg_get(soc->ctrl_psoc,
-						  CFG_DP_HOST_AST_DB_ENABLE);
-		soc->features.wds_ext_ast_override_enable = true;
-		break;
-	case TARGET_TYPE_QCA5332:
-	case TARGET_TYPE_QCA5424:
-	case TARGET_TYPE_QCN6432:
-		soc->umac_reset_supported = true;
-		soc->ast_override_support = 1;
-		soc->da_war_enabled = false;
-		wlan_cfg_set_raw_mode_war(soc->wlan_cfg_ctx, false);
-		soc->per_tid_basize_max_tid = 8;
-		soc->wbm_release_desc_rx_sg_support = 1;
-		soc->rxdma2sw_rings_not_supported = 1;
-		soc->wbm_sg_last_msdu_war = 1;
-		soc->ast_offload_support = AST_OFFLOAD_ENABLE_STATUS;
-		soc->mec_fw_offload = FW_MEC_FW_OFFLOAD_ENABLED;
-		soc->num_hw_dscp_tid_map = HAL_MAX_HW_DSCP_TID_V2_MAPS_5332;
-		wlan_cfg_set_txmon_hw_support(soc->wlan_cfg_ctx, true);
-		soc->host_ast_db_enable = cfg_get(soc->ctrl_psoc,
-						  CFG_DP_HOST_AST_DB_ENABLE);
-		soc->features.wds_ext_ast_override_enable = true;
-		break;
 	default:
 		qdf_print("%s: Unknown tgt type %d\n", __func__, target_type);
 		qdf_assert_always(0);
@@ -4047,7 +3815,6 @@ void *dp_soc_init(struct dp_soc *soc, HTC_HANDLE htc_handle,
 
 	dp_soc_cfg_init(soc);
 
-	dp_monitor_soc_cfg_init(soc);
 	/* Reset/Initialize wbm sg list and flags */
 	dp_rx_wbm_sg_list_reset(soc);
 
@@ -4131,7 +3898,7 @@ void *dp_soc_init(struct dp_soc *soc, HTC_HANDLE htc_handle,
 	dp_soc_set_proto_stats_enable(soc);
 	wlan_cfg_set_rx_hash(soc->wlan_cfg_ctx,
 			     cfg_get(soc->ctrl_psoc, CFG_DP_RX_HASH));
-#ifdef WLAN_SUPPORT_RX_FLOW_TAG
+#ifdef WLAN_SUPPORT_RX_FISA
 	wlan_cfg_set_rx_rr(soc->wlan_cfg_ctx,
 			   cfg_get(soc->ctrl_psoc, CFG_DP_RX_RR));
 #endif
@@ -4161,14 +3928,6 @@ void *dp_soc_init(struct dp_soc *soc, HTC_HANDLE htc_handle,
 		if (ret == 1)
 			soc->cce_disable = true;
 	}
-
-	/*
-	 * Skip registering hw ring interrupts for WMAC2 on IPQ6018
-	 * and IPQ5018 WMAC2 is not there in these platforms.
-	 */
-	if (hal_get_target_type(soc->hal_soc) == TARGET_TYPE_QCA6018 ||
-	    soc->disable_mac2_intr)
-		dp_soc_disable_unused_mac_intr_mask(soc, 0x2);
 
 	/*
 	 * Skip registering hw ring interrupts for WMAC1 on IPQ5018
@@ -4224,7 +3983,7 @@ void *dp_soc_init(struct dp_soc *soc, HTC_HANDLE htc_handle,
 		qdf_skb_total_mem_stats_read());
 
 	soc->vdev_stats_id_map = 0;
-
+	soc->stale_link_desc = 0;
 	dp_soc_hw_txrx_stats_init(soc);
 
 	dp_soc_get_ap_mld_mode(soc);
@@ -4818,6 +4577,26 @@ QDF_STATUS dp_srng_alloc_non_bn_rings(struct dp_soc *soc)
 #endif
 
 /**
+ * dp_srng_rx_ring_desc_mark_invalid() - Poison all REO dest ring descriptors
+ *  via the arch-specific callback
+ * @soc: DP SoC handle
+ * @srng: pointer to the REO destination srng
+ *
+ * Wrapper that dispatches to the arch-ops implementation.
+ * Called once per REO destination ring during ring allocation so that
+ * any descriptor not yet written by hardware is recognizable as stale
+ * when first reaped.
+ *
+ * Return: None
+ */
+static inline void
+dp_srng_rx_ring_desc_mark_invalid(struct dp_soc *soc, struct dp_srng *srng)
+{
+	if (soc->arch_ops.dp_srng_rx_ring_desc_mark_invalid)
+		soc->arch_ops.dp_srng_rx_ring_desc_mark_invalid(soc, srng);
+}
+
+/**
  * dp_soc_srng_alloc() - Allocate memory for soc level srng rings
  * @soc: Datapath soc handle
  *
@@ -4892,6 +4671,7 @@ QDF_STATUS dp_soc_srng_alloc(struct dp_soc *soc)
 			goto fail1;
 		}
 
+		dp_srng_rx_ring_desc_mark_invalid(soc, &soc->reo_dest_ring[i]);
 		dp_srng_mark_dal_owned_ring(soc, &soc->reo_dest_ring[i],
 					    i, REO_DST);
 	}
@@ -4941,28 +4721,6 @@ void dp_soc_cfg_attach(struct dp_soc *soc)
 	case TARGET_TYPE_QCC2072:
 	case TARGET_TYPE_FIG:
 		break;
-	case TARGET_TYPE_QCA8074:
-		wlan_cfg_set_tso_desc_attach_defer(soc->wlan_cfg_ctx, 1);
-		break;
-	case TARGET_TYPE_QCA8074V2:
-	case TARGET_TYPE_QCA6018:
-	case TARGET_TYPE_QCA9574:
-	case TARGET_TYPE_QCN6122:
-	case TARGET_TYPE_QCA5018:
-		wlan_cfg_set_tso_desc_attach_defer(soc->wlan_cfg_ctx, 1);
-		break;
-	case TARGET_TYPE_QCN9160:
-		wlan_cfg_set_tso_desc_attach_defer(soc->wlan_cfg_ctx, 1);
-		break;
-	case TARGET_TYPE_QCN9000:
-		wlan_cfg_set_tso_desc_attach_defer(soc->wlan_cfg_ctx, 1);
-		break;
-	case TARGET_TYPE_QCN9224:
-	case TARGET_TYPE_QCA5332:
-	case TARGET_TYPE_QCN6432:
-	case TARGET_TYPE_QCA5424:
-		wlan_cfg_set_tso_desc_attach_defer(soc->wlan_cfg_ctx, 1);
-		break;
 	default:
 		qdf_print("%s: Unknown tgt type %d\n", __func__, target_type);
 		qdf_assert_always(0);
@@ -4992,6 +4750,8 @@ void dp_soc_cfg_attach(struct dp_soc *soc)
 			wlan_cfg_num_tx_comp_rings(soc->wlan_cfg_ctx);
 		soc->num_tcl_data_rings =
 			wlan_cfg_num_tcl_data_rings(soc->wlan_cfg_ctx);
+		soc->num_embedded_tx_paths =
+			soc->wlan_cfg_ctx->num_embedded_tx_paths;
 		soc->num_reo_dest_rings =
 			wlan_cfg_num_reo_dest_rings(soc->wlan_cfg_ctx);
 	}

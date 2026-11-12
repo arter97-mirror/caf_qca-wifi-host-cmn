@@ -504,6 +504,7 @@ static int htt_h2t_ver_req_msg(struct htt_soc *soc)
 	return status;
 }
 
+#ifdef FEATURE_DAL_DP_SUPPORT
 QDF_STATUS dp_h2t_dal_mode_info_send(struct dp_soc *dp_soc,
 				     struct htt_h2t_msg_dal_suspend_info *info)
 {
@@ -589,6 +590,7 @@ QDF_STATUS dp_h2t_dal_mode_info_send(struct dp_soc *dp_soc,
 }
 
 qdf_export_symbol(dp_h2t_dal_mode_info_send);
+#endif /* FEATURE_DAL_DP_SUPPORT */
 
 #ifdef IPA_OPT_WIFI_DP
 QDF_STATUS htt_h2t_rx_cce_super_rule_setup(struct htt_soc *soc, void *param)
@@ -1499,51 +1501,6 @@ int htt_h2t_rx_ring_cfg(struct htt_soc *htt_soc, int pdev_id,
 			FILTER_MGMT_ATIM) ? 1 : 0);
 	}
 
-	if (htt_tlv_filter->enable_md) {
-			/* TYPE: MGMT */
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0,
-			MD, MGMT, 0000,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_ASSOC_REQ) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0,
-			MD, MGMT, 0001,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_ASSOC_RES) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0,
-			MD, MGMT, 0010,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_REASSOC_REQ) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0,
-			MD, MGMT, 0011,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_REASSOC_RES) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0,
-			MD, MGMT, 0100,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_PROBE_REQ) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0,
-			MD, MGMT, 0101,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_PROBE_RES) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0,
-			MD, MGMT, 0110,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_TIM_ADVT) ? 1 : 0);
-		/* reserved */
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0, MD,
-			MGMT, 0111,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_RESERVED_7) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0,
-			MD, MGMT, 1000,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_BEACON) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0,
-			MD, MGMT, 1001,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_ATIM) ? 1 : 0);
-	}
-
 	if (htt_tlv_filter->enable_mo) {
 		/* TYPE: MGMT */
 		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG0,
@@ -1620,30 +1577,6 @@ int htt_h2t_rx_ring_cfg(struct htt_soc *htt_soc, int pdev_id,
 			MGMT, 1111,
 			(htt_tlv_filter->fp_mgmt_filter &
 			FILTER_MGMT_RESERVED_15) ? 1 : 0);
-	}
-
-	if (htt_tlv_filter->enable_md) {
-			/* TYPE: MGMT */
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG1,
-			MD, MGMT, 1010,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_DISASSOC) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG1,
-			MD, MGMT, 1011,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_AUTH) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG1,
-			MD, MGMT, 1100,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_DEAUTH) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG1,
-			MD, MGMT, 1101,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_ACTION) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG1,
-			MD, MGMT, 1110,
-			(htt_tlv_filter->md_mgmt_filter &
-			FILTER_MGMT_ACT_NO_ACK) ? 1 : 0);
 	}
 
 	if (htt_tlv_filter->enable_mo) {
@@ -1723,53 +1656,6 @@ int htt_h2t_rx_ring_cfg(struct htt_soc *htt_soc, int pdev_id,
 		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, FP,
 			CTRL, 1001,
 			(htt_tlv_filter->fp_ctrl_filter &
-			FILTER_CTRL_BA) ? 1 : 0);
-	}
-
-	if (htt_tlv_filter->enable_md) {
-		/* TYPE: CTRL */
-		/* reserved */
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, MD,
-			CTRL, 0000,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_RESERVED_1) ? 1 : 0);
-		/* reserved */
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, MD,
-			CTRL, 0001,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_RESERVED_2) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, MD,
-			CTRL, 0010,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_TRIGGER) ? 1 : 0);
-		/* reserved */
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, MD,
-			CTRL, 0011,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_RESERVED_4) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, MD,
-			CTRL, 0100,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_BF_REP_POLL) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, MD,
-			CTRL, 0101,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_VHT_NDP) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, MD,
-			CTRL, 0110,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_FRAME_EXT) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, MD,
-			CTRL, 0111,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_CTRLWRAP) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, MD,
-			CTRL, 1000,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_BA_REQ) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG2, MD,
-			CTRL, 1001,
-			(htt_tlv_filter->md_ctrl_filter &
 			FILTER_CTRL_BA) ? 1 : 0);
 	}
 
@@ -1861,47 +1747,6 @@ int htt_h2t_rx_ring_cfg(struct htt_soc *htt_soc, int pdev_id,
 		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG3, FP,
 			DATA, NULL,
 			(htt_tlv_filter->fp_data_filter &
-			FILTER_DATA_NULL) ? 1 : 0);
-	}
-
-	if (htt_tlv_filter->enable_md) {
-		/* TYPE: CTRL */
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG3, MD,
-			CTRL, 1010,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_PSPOLL) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG3, MD,
-			CTRL, 1011,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_RTS) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG3, MD,
-			CTRL, 1100,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_CTS) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG3, MD,
-			CTRL, 1101,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_ACK) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG3, MD,
-			CTRL, 1110,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_CFEND) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG3, MD,
-			CTRL, 1111,
-			(htt_tlv_filter->md_ctrl_filter &
-			FILTER_CTRL_CFEND_CFACK) ? 1 : 0);
-		/* TYPE: DATA */
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG3, MD,
-			DATA, MCAST,
-			(htt_tlv_filter->md_data_filter &
-			FILTER_DATA_MCAST) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG3, MD,
-			DATA, UCAST,
-			(htt_tlv_filter->md_data_filter &
-			FILTER_DATA_UCAST) ? 1 : 0);
-		htt_rx_ring_pkt_enable_subtype_set(*msg_word, FLAG3, MD,
-			DATA, NULL,
-			(htt_tlv_filter->md_data_filter &
 			FILTER_DATA_NULL) ? 1 : 0);
 	}
 
@@ -2492,7 +2337,19 @@ static inline void dp_process_htt_stat_msg(struct htt_stats_context *htt_stats,
 
 		cookie_msb = *(msg_word + 2);
 		pdev_id = *(msg_word + 2) & HTT_PID_BIT_MASK;
+		if (pdev_id >= MAX_PDEV_CNT) {
+			dp_htt_err("Invalid pdev_id %d in HTT stats msg",
+				   pdev_id);
+			qdf_nbuf_free(htt_msg);
+			continue;
+		}
+
 		pdev = soc->pdev_list[pdev_id];
+		if (!pdev) {
+			dp_htt_err("pdev is NULL for pdev_id %d", pdev_id);
+			qdf_nbuf_free(htt_msg);
+			continue;
+		}
 
 		if (!cookie_val && (cookie_msb & DBG_STATS_COOKIE_HTT_DBGFS)) {
 			dp_htt_stats_dbgfs_send_msg(pdev, msg_word,
@@ -2994,17 +2851,20 @@ dp_h2t_ptqm_migration_msg_send(struct dp_soc *dp_soc, uint16_t vdev_id,
  * dp_vdev_txrx_hw_stats_handler - Handle vdev stats received from FW
  * @soc: htt soc handle
  * @msg_word: buffer containing stats
+ * @htt_t2h_msg: HTT message nbuf
  *
  * Return: void
  */
 static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
-					  uint32_t *msg_word)
+					  uint32_t *msg_word,
+					  qdf_nbuf_t htt_t2h_msg)
 {
 	struct dp_soc *dpsoc = (struct dp_soc *)soc->dp_soc;
 	uint8_t pdev_id;
 	uint8_t vdev_id;
 	uint8_t target_pdev_id;
 	uint16_t payload_size;
+	uint32_t msg_len;
 	struct dp_pdev *pdev;
 	struct dp_vdev *vdev;
 	uint8_t *tlv_buf;
@@ -3017,6 +2877,12 @@ static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
 	uint64_t soc_drop_cnt = 0;
 	struct cdp_pkt_info tx_comp = { 0 };
 	struct cdp_pkt_info tx_failed =  { 0 };
+
+	msg_len = qdf_nbuf_len(htt_t2h_msg);
+	if (msg_len < HTT_VDEV_TXRX_STATS_COMMON_HDR_SIZE) {
+		dp_htt_err("nbuf len %u less than fixed header size", msg_len);
+		return;
+	}
 
 	target_pdev_id =
 		HTT_T2H_VDEVS_TXRX_STATS_PERIODIC_IND_PDEV_ID_GET(*msg_word);
@@ -3035,8 +2901,14 @@ static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
 	payload_size =
 	HTT_T2H_VDEVS_TXRX_STATS_PERIODIC_IND_PAYLOAD_SIZE_GET(*msg_word);
 
+	if (payload_size > msg_len - HTT_VDEV_TXRX_STATS_COMMON_HDR_SIZE) {
+		dp_htt_err("payload_size %u exceeds nbuf len %u",
+			   payload_size, msg_len);
+		payload_size = msg_len - HTT_VDEV_TXRX_STATS_COMMON_HDR_SIZE;
+	}
+
 	qdf_trace_hex_dump(QDF_MODULE_ID_DP_HTT, QDF_TRACE_LEVEL_INFO,
-			   (void *)msg_word, payload_size + 16);
+			   (void *)msg_word, msg_len);
 
 	/* Adjust msg_word to point to the first TLV in buffer */
 	msg_word = msg_word + 4;
@@ -3051,9 +2923,23 @@ static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
 		/* Add header size to tlv length*/
 		tlv_length += 4;
 
+		if (tlv_length > payload_size) {
+			dp_htt_err("Invalid tlv_length %u exceeds payload_size %u",
+				   tlv_length, payload_size);
+			break;
+		}
+
 		switch (tlv_type) {
 		case HTT_STATS_SOC_TXRX_STATS_COMMON_TAG:
 		{
+			if (tlv_length < HTT_VDEV_TXRX_STATS_SOC_TLV_MIN_SIZE) {
+				dp_htt_err("SOC_COMMON tlv_length %u too short",
+					   tlv_length);
+				/* break skips processing and advances to
+				 * next TLV
+				 */
+				break;
+			}
 			tag_buf = tlv_buf_temp +
 					HTT_VDEV_STATS_GET_INDEX(SOC_DROP_CNT);
 			soc_drop_cnt = HTT_VDEV_GET_STATS_U64(tag_buf);
@@ -3062,6 +2948,14 @@ static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
 		}
 		case HTT_STATS_VDEV_TXRX_STATS_HW_STATS_TAG:
 		{
+			if (tlv_length < HTT_VDEV_TXRX_STATS_HW_TLV_MIN_SIZE) {
+				dp_htt_err("HW_STATS tlv_length %u too short",
+					   tlv_length);
+				/* break skips processing and advances to
+				 * next TLV
+				 */
+				break;
+			}
 			tag_buf = tlv_buf_temp +
 					HTT_VDEV_STATS_GET_INDEX(VDEV_ID);
 			vdev_id = (uint8_t)(*tag_buf);
@@ -3167,7 +3061,8 @@ invalid_vdev:
 }
 #else
 static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
-					  uint32_t *msg_word)
+					  uint32_t *msg_word,
+					  qdf_nbuf_t htt_t2h_msg)
 {}
 #endif
 
@@ -4373,7 +4268,7 @@ dp_htt_peer_ext_evt(struct htt_soc *soc, uint32_t *msg_word)
 #ifdef WLAN_FEATURE_CE_RX_BUFFER_REUSE
 static void dp_htt_rx_nbuf_free(qdf_nbuf_t nbuf)
 {
-	nbuf = wbuff_buff_put(nbuf);
+	nbuf = wbuff_buff_put(nbuf, __func__, __LINE__);
 	if (nbuf)
 		qdf_nbuf_free(nbuf);
 }
@@ -5171,7 +5066,7 @@ void dp_htt_t2h_msg_handler(void *context, HTC_PACKET *pkt)
 	}
 	case HTT_T2H_MSG_TYPE_VDEVS_TXRX_STATS_PERIODIC_IND:
 	{
-		dp_vdev_txrx_hw_stats_handler(soc, msg_word);
+		dp_vdev_txrx_hw_stats_handler(soc, msg_word, htt_t2h_msg);
 		break;
 	}
 	case HTT_T2H_SAWF_DEF_QUEUES_MAP_REPORT_CONF:
@@ -5664,6 +5559,7 @@ QDF_STATUS dp_h2t_3tuple_config_send(struct dp_pdev *pdev,
 	uint8_t *htt_logger_bufp;
 	int mac_for_pdev;
 	int target_pdev_id;
+	QDF_STATUS status;
 
 	msg = dp_htt_htc_msg_alloc(
 			soc->osdev,
@@ -5724,8 +5620,12 @@ QDF_STATUS dp_h2t_3tuple_config_send(struct dp_pdev *pdev,
 			HTC_TX_PACKET_TAG_RUNTIME_PUT);
 
 	SET_HTC_PACKET_NET_BUF_CONTEXT(&pkt->htc_pkt, msg);
-	DP_HTT_SEND_HTC_PKT(soc, pkt, HTT_H2T_MSG_TYPE_3_TUPLE_HASH_CFG,
-			    htt_logger_bufp);
+	status = DP_HTT_SEND_HTC_PKT(soc, pkt,
+				     HTT_H2T_MSG_TYPE_3_TUPLE_HASH_CFG,
+				     htt_logger_bufp);
+
+	if (status != QDF_STATUS_SUCCESS)
+		return status;
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -5734,7 +5634,10 @@ QDF_STATUS dp_h2t_3tuple_config_send(struct dp_pdev *pdev,
 /* This macro will revert once proper HTT header will define for
  * HTT_H2T_MSG_TYPE_PPDU_STATS_CFG in htt.h file
  * */
-#if defined(WDI_EVENT_ENABLE)
+#if (defined(WDI_EVENT_ENABLE) && !defined(REMOVE_PKT_LOG)) || \
+	defined(QCA_ENHANCED_STATS_SUPPORT) || \
+	defined(QCA_TX_CAPTURE_SUPPORT) || \
+	defined(QCA_SUPPORT_BPR)
 QDF_STATUS dp_h2t_cfg_stats_msg_send(struct dp_pdev *pdev,
 		uint32_t stats_type_upload_mask, uint8_t mac_id)
 {
