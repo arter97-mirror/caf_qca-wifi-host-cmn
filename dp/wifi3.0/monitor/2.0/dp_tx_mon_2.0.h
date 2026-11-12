@@ -766,6 +766,14 @@ QDF_STATUS
 dp_tx_mon_buffers_alloc(struct dp_soc *soc, uint32_t size);
 void
 dp_tx_mon_buffers_free(struct dp_soc *soc);
+
+/**
+ * dp_tx_mon_buffers_reclaim() - free all tx_mon_buf_ring buffers and return
+ *	the ring and descriptor pool to their post-init (empty) state
+ * @soc: DP SOC handle
+ */
+void
+dp_tx_mon_buffers_reclaim(struct dp_soc *soc);
 QDF_STATUS
 dp_tx_mon_buf_desc_pool_alloc(struct dp_soc *soc);
 void dp_tx_ppdu_stats_attach_2_0(struct dp_pdev *pdev);
@@ -840,6 +848,11 @@ dp_tx_mon_buffers_alloc(struct dp_soc *soc, uint32_t size)
 
 static inline void
 dp_tx_mon_buffers_free(struct dp_soc *soc)
+{
+}
+
+static inline void
+dp_tx_mon_buffers_reclaim(struct dp_soc *soc)
 {
 }
 

@@ -525,6 +525,76 @@ dp_tx_mon_buffers_free(struct dp_soc *soc)
 	dp_mon_pool_frag_unmap_and_free(soc, tx_mon_desc_pool);
 }
 
+/**
+ * dp_tx_mon_buffers_reclaim() - Free all buffers of tx_mon_buf_ring
+ * @soc: DP SOC handle
+ *
+ * Empty the ring first (HP = TP, published to HW), so HW cannot be handed
+ * the addresses of the buffers freed afterwards. Then unmap and free the
+ * buffer of every descriptor in use and return the descriptors to the free
+ * list. The ring and the descriptor pool are left as right after init, so
+ * dp_tx_mon_buffers_alloc() can attach new buffers later.
+ *
+ * The caller must have disabled the TX monitor HW filter long enough ago for
+ * the TX monitor destination ring to be drained. A destination ring entry
+ * that still points at a reclaimed descriptor would be processed as if it
+ * owned a live buffer.
+ */
+void
+dp_tx_mon_buffers_reclaim(struct dp_soc *soc)
+{
+	struct dp_mon_desc_pool *tx_mon_desc_pool;
+	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+	struct dp_mon_soc_be *mon_soc_be =
+		dp_get_be_mon_soc_from_dp_mon_soc(mon_soc);
+	union dp_mon_desc_list_elem_t *desc_list = NULL;
+	union dp_mon_desc_list_elem_t *tail = NULL;
+	void *srng = mon_soc_be->tx_mon_buf_ring.hal_srng;
+	uint32_t desc_id;
+
+	tx_mon_desc_pool = &mon_soc_be->tx_desc_mon;
+
+	if (!srng || !hal_srng_initialized(srng))
+		return;
+
+	if (hal_srng_access_start(soc->hal_soc, srng)) {
+		dp_mon_err("tx mon buf ring access failed, no reclaim");
+		return;
+	}
+	hal_srng_src_set_hp_to_tp(soc->hal_soc, srng);
+	hal_srng_access_end(soc->hal_soc, srng);
+
+	qdf_spin_lock_bh(&tx_mon_desc_pool->lock);
+	for (desc_id = 0; desc_id < tx_mon_desc_pool->pool_size; desc_id++) {
+		union dp_mon_desc_list_elem_t *elem =
+					&tx_mon_desc_pool->array[desc_id];
+
+		if (!elem->mon_desc.in_use)
+			continue;
+
+		if (!elem->mon_desc.unmapped)
+			qdf_mem_unmap_page(soc->osdev, elem->mon_desc.paddr,
+					   tx_mon_desc_pool->buf_size,
+					   QDF_DMA_FROM_DEVICE);
+		if (elem->mon_desc.buf_addr)
+			qdf_frag_free(elem->mon_desc.buf_addr);
+
+		elem->mon_desc.in_use = 0;
+		elem->mon_desc.unmapped = 1;
+
+		/* next aliases buf_addr, as for any freelist descriptor */
+		elem->next = desc_list;
+		desc_list = elem;
+		if (!tail)
+			tail = elem;
+	}
+	qdf_spin_unlock_bh(&tx_mon_desc_pool->lock);
+
+	if (desc_list)
+		dp_mon_add_desc_list_to_free_list(soc, &desc_list, &tail,
+						  tx_mon_desc_pool);
+}
+
 QDF_STATUS
 dp_tx_mon_buffers_alloc(struct dp_soc *soc, uint32_t size)
 {
