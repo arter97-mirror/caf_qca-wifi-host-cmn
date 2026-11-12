@@ -7036,6 +7036,7 @@ qdf_nbuf_t __dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	uint16_t peer_id = HTT_INVALID_PEER;
 	bool is_tso;
 	bool is_uso;
+	bool is_cloned;
 
 	/*
 	 * doing a memzero is causing additional function call overhead
@@ -7138,10 +7139,17 @@ qdf_nbuf_t __dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 				 qdf_nbuf_len(nbuf));
 
 		if (dp_tx_is_sw_tso_enable(soc)) {
+			/*
+			 * Sample the clone state before the handler runs: for a
+			 * non-cloned nbuf the handler hands ownership to the
+			 * last segment's tx descriptor, which can free the nbuf
+			 * on tx completion before the handler returns.
+			 */
+			is_cloned = qdf_nbuf_is_cloned(nbuf);
 			status = dp_tx_sw_tso_handler(vdev, nbuf,
 						      &msdu_info, is_tso);
 			if (status == QDF_STATUS_SUCCESS) {
-				if (qdf_nbuf_is_cloned(nbuf))
+				if (is_cloned)
 					qdf_nbuf_free(nbuf);
 
 				return NULL;
