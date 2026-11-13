@@ -2916,6 +2916,37 @@ cm_sp_ie_implies_eppke(struct scan_cache_entry *entry,
 	sp_ie = util_scan_entry_security_profile(entry);
 	return sp_ie && sp_ie[1] >= 4 && (sp_ie[5] & (BIT(1) | BIT(2)));
 }
+
+/**
+ * cm_ap_eppke_sp_caps_valid() - Run the EPPKE RSNXE capability check against
+ * the AP's Security Profile IE.
+ * @entry: scan cache entry for the selected AP candidate
+ * @caps_valid: set to the verdict of the capability check, only valid when
+ * this function returns true
+ *
+ * Owns the scratch buffer that cm_get_sp_ie_rsnxe() uses to build the
+ * synthetic RSNXE IE from the SP IE Extended RSN Capabilities field. The
+ * parsed capability pointer aliases that buffer, so the check has to run
+ * here rather than in the caller.
+ *
+ * Return: true if the SP IE was present and supplied the capabilities, i.e.
+ * @caps_valid holds the answer and the RSNXE IE must not be consulted.
+ */
+static bool
+cm_ap_eppke_sp_caps_valid(struct scan_cache_entry *entry, bool *caps_valid)
+{
+	uint8_t sp_rsnxe_buf[2 + WLAN_SP_IE_EPPKE_MIN_EXT_RSN_LEN];
+	const uint8_t *rsnxe_cap = NULL;
+	uint8_t cap_len = 0;
+
+	if (!cm_get_sp_ie_rsnxe(entry, sp_rsnxe_buf, sizeof(sp_rsnxe_buf),
+				&rsnxe_cap, &cap_len))
+		return false;
+
+	*caps_valid = wlan_crypto_eppke_rsnxe_caps_valid(rsnxe_cap, cap_len,
+							 true);
+	return true;
+}
 #else
 static inline bool
 cm_sp_ie_implies_eppke(struct scan_cache_entry *entry,
@@ -2923,7 +2954,37 @@ cm_sp_ie_implies_eppke(struct scan_cache_entry *entry,
 {
 	return false;
 }
+
+static inline bool
+cm_ap_eppke_sp_caps_valid(struct scan_cache_entry *entry, bool *caps_valid)
+{
+	return false;
+}
 #endif /* WLAN_FEATURE_SECURITY_PROFILE */
+
+static bool
+cm_ap_eppke_rsnxe_caps_valid(struct scan_cache_entry *entry, bool *via_sp_ie)
+{
+	const uint8_t *rsnxe_ie;
+	const uint8_t *rsnxe_cap;
+	uint8_t cap_len = 0;
+	bool caps_valid = false;
+
+	if (via_sp_ie)
+		*via_sp_ie = false;
+
+	if (cm_ap_eppke_sp_caps_valid(entry, &caps_valid)) {
+		if (via_sp_ie)
+			*via_sp_ie = true;
+		return caps_valid;
+	}
+
+	rsnxe_ie = util_scan_entry_rsnxe_by_gen(
+			entry, entry->neg_sec_info.rsn_gen_selected);
+	rsnxe_cap = wlan_crypto_parse_rsnxe_ie(rsnxe_ie, &cap_len);
+
+	return wlan_crypto_eppke_rsnxe_caps_valid(rsnxe_cap, cap_len, false);
+}
 
 /**
  * cm_strip_injected_eppke() - Remove EPPKE bits injected for candidate
@@ -2950,13 +3011,8 @@ static void cm_strip_injected_eppke(struct wlan_cm_connect_req *req,
 				    uint32_t ap_key_mgmt,
 				    struct scan_cache_entry *entry)
 {
-	/* synthetic RSNXE IE buf: EID(1) + Len(1) + 4 cap bytes (through byte 3) */
-	uint8_t sp_rsnxe_buf[2 + WLAN_SP_IE_EPPKE_MIN_EXT_RSN_LEN];
-	const uint8_t *rsnxe_ie = NULL;
-	const uint8_t *rsnxe_cap = NULL;
-	uint8_t cap_len = 0;
-	bool eppke_caps_ok = false;
-	bool via_sp = false;
+	bool eppke_caps_ok;
+	bool via_sp_ie;
 
 	if (!req->eppke_allowed)
 		return;
@@ -2969,24 +3025,15 @@ static void cm_strip_injected_eppke(struct wlan_cm_connect_req *req,
 	}
 
 	/*
-	 * AP has EPPKE in its RSN IE.  Use the Security Profile IE's Extended
-	 * RSN Capabilities if present and matched (overrides RSNXE per
-	 * IEEE P802.11bn §37.32), otherwise fall back to the RSNXE IE for
-	 * the negotiated RSN generation.
+	 * Prefer the matched Security Profile IE's Extended RSN Capabilities,
+	 * which override the RSNXE IE per IEEE P802.11bn §37.32. Otherwise,
+	 * check the RSNXE selected for the negotiated RSN generation. Keep this
+	 * source-selection detail near the result log to aid debugging.
 	 */
-	via_sp = cm_get_sp_ie_rsnxe(entry, sp_rsnxe_buf,
-				    sizeof(sp_rsnxe_buf),
-				    &rsnxe_cap, &cap_len);
-	if (!via_sp) {
-		rsnxe_ie = util_scan_entry_rsnxe_by_gen(
-				entry, entry->neg_sec_info.rsn_gen_selected);
-		rsnxe_cap = wlan_crypto_parse_rsnxe_ie(rsnxe_ie, &cap_len);
-	}
-	eppke_caps_ok = wlan_crypto_eppke_rsnxe_caps_valid(rsnxe_cap,
-							   cap_len, via_sp);
+	eppke_caps_ok = cm_ap_eppke_rsnxe_caps_valid(entry, &via_sp_ie);
 	mlme_debug("vdev:%d EPPKE RSNXE check via %s: caps_ok=%d",
-		   req->vdev_id, via_sp ? "SP IE" : "RSNXE IE", eppke_caps_ok);
-
+		   req->vdev_id, via_sp_ie ? "SP IE" : "RSNXE IE",
+		   eppke_caps_ok);
 	if (!eppke_caps_ok)
 		goto strip;
 
@@ -3049,7 +3096,8 @@ bool cm_is_connect_ap_eppke_capable(struct wlan_objmgr_vdev *vdev)
 
 	ap_akm = cm_ap_entry_eppke_akm(vdev, req.bss->entry);
 
-	return QDF_HAS_PARAM(ap_akm, WLAN_CRYPTO_KEY_MGMT_EPPKE);
+	return QDF_HAS_PARAM(ap_akm, WLAN_CRYPTO_KEY_MGMT_EPPKE) &&
+	       cm_ap_eppke_rsnxe_caps_valid(req.bss->entry, NULL);
 }
 
 /**
