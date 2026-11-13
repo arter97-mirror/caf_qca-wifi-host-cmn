@@ -317,6 +317,8 @@ qdf_dma_addr_t dp_tx_nbuf_map_be(struct dp_vdev *vdev,
 	qdf_nbuf_dma_clean_range_no_dsb((void *)nbuf->data,
 					(void *)(nbuf->data + 256));
 
+	tx_desc->flags |= DP_TX_DESC_FLAG_NO_UNMAP;
+
 	return (qdf_dma_addr_t)qdf_mem_virt_to_phys(nbuf->data);
 }
 
@@ -328,7 +330,37 @@ void dp_tx_nbuf_unmap_be(struct dp_soc *soc,
 }
 #endif
 
-#if defined(QCA_DP_TX_NBUF_LIST_FREE) && !defined(CONFIG_BORON)
+#ifdef QCA_DP_TX_NBUF_LIST_FREE
+static inline void
+dp_tx_fast_set_recycler_flags(struct dp_tx_desc_s *tx_desc, qdf_nbuf_t nbuf)
+{
+	/* DP_TX_DESC_FLAG_FAST only for recycler frames (fast TX comp path) */
+	if (qdf_likely(nbuf->is_from_recycler && nbuf->fast_xmit)) {
+		tx_desc->flags |= DP_TX_DESC_FLAG_FAST;
+		nbuf->fast_recycled = 1;
+	}
+}
+
+static inline void dp_tx_fast_clear_recycled(qdf_nbuf_t nbuf)
+{
+	/* Clear fast_recycled so dp_rx_nbuf_nosync doesn't skip
+	 * DMA cache-invalidation when this SKB is next used for RX.
+	 */
+	nbuf->fast_recycled = 0;
+}
+#else
+static inline void
+dp_tx_fast_set_recycler_flags(struct dp_tx_desc_s *tx_desc, qdf_nbuf_t nbuf)
+{
+}
+
+static inline void dp_tx_fast_clear_recycled(qdf_nbuf_t nbuf)
+{
+}
+#endif
+
+#if (defined(QCA_DP_TX_NBUF_LIST_FREE) || defined(WLAN_L2L_FAST_TX)) && \
+	!defined(CONFIG_BORON)
 /**
  * dp_tx_fast_send_be() - Transmit a frame on a given VAP
  * @soc_hdl: DP soc handle

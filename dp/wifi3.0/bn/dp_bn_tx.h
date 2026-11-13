@@ -61,7 +61,8 @@ QDF_STATUS dp_tx_gen_hw_desc_bn(struct dp_soc *soc,
 				struct dp_tx_msdu_info_s *msdu_info,
 				void *tcl_desc);
 
-#if defined(CONFIG_BORON) && defined(QCA_DP_TX_NBUF_LIST_FREE)
+#if defined(CONFIG_BORON) && \
+	(defined(QCA_DP_TX_NBUF_LIST_FREE) || defined(WLAN_L2L_FAST_TX))
 /**
  * dp_tx_fast_send_bn() - BN/FIG-specific fast TX for fast_xmit=1 L2L frames
  * @soc_hdl: DP soc handle

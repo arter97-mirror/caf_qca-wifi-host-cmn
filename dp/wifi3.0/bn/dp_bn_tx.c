@@ -467,7 +467,7 @@ void dp_tx_desc_update_buffer_info_bn(struct dp_soc *soc,
 }
 #endif
 
-#ifdef QCA_DP_TX_NBUF_LIST_FREE
+#if defined(QCA_DP_TX_NBUF_LIST_FREE) || defined(WLAN_L2L_FAST_TX)
 #ifdef CONFIG_IO_COHERENCY
 static inline void
 dp_tx_populate_bn_hal_desc(struct dp_soc *soc, struct dp_vdev *vdev,
@@ -612,11 +612,7 @@ qdf_nbuf_t dp_tx_fast_send_bn(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	tx_desc->flags |= pdev->tx_fast_flag;
 	tx_desc->tx_info = QDF_TRACE_DEFAULT_TX_INFO;
 
-	/* DP_TX_DESC_FLAG_FAST only for recycler frames (fast TX comp path) */
-	if (qdf_likely(nbuf->is_from_recycler && nbuf->fast_xmit)) {
-		tx_desc->flags |= DP_TX_DESC_FLAG_FAST;
-		tx_desc->nbuf->fast_recycled = 1;
-	}
+	dp_tx_fast_set_recycler_flags(tx_desc, nbuf);
 
 	paddr = dp_tx_nbuf_map_be(vdev, tx_desc, nbuf);
 	if (qdf_unlikely(!paddr)) {
@@ -731,12 +727,9 @@ ring_access_fail2:
 	return NULL;
 
 release_desc:
-	/* Clear fast_recycled so dp_rx_nbuf_nosync doesn't skip
-	 * DMA cache-invalidation when this SKB is next used for RX.
-	 */
-	nbuf->fast_recycled = 0;
+	dp_tx_fast_clear_recycled(nbuf);
 	dp_tx_desc_release(soc, tx_desc, desc_pool_id);
 
 	return nbuf;
 }
-#endif /* QCA_DP_TX_NBUF_LIST_FREE */
+#endif /* QCA_DP_TX_NBUF_LIST_FREE || WLAN_L2L_FAST_TX */

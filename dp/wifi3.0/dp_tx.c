@@ -4420,13 +4420,16 @@ void dp_tx_nbuf_unmap(struct dp_soc *soc,
 {
 	/*
 	 * Skip DMA unmap only when dp_tx_nbuf_map() used virt_to_phys
-	 * (DP_TX_DESC_FLAG_FAST, set for recycler pages) or the buffer
-	 * is RMNET-managed.  DP_TX_DESC_FLAG_SIMPLE is a fast-completion
-	 * hint set for all normal packets via pdev->tx_fast_flag, so it
-	 * cannot be used to infer that no real DMA mapping was done.
+	 * (DP_TX_DESC_FLAG_FAST, set for recycler pages), the buffer
+	 * is RMNET-managed, or dp_tx_nbuf_map_be() was used for the
+	 * fast TX path (DP_TX_DESC_FLAG_NO_UNMAP).  DP_TX_DESC_FLAG_SIMPLE
+	 * is a fast-completion hint set for all normal packets via
+	 * pdev->tx_fast_flag, so it cannot be used to infer that no real
+	 * DMA mapping was done.
 	 */
 	if (qdf_unlikely(!(desc->flags &
-			   (DP_TX_DESC_FLAG_FAST | DP_TX_DESC_FLAG_RMNET))))
+			   (DP_TX_DESC_FLAG_FAST | DP_TX_DESC_FLAG_RMNET |
+			    DP_TX_DESC_FLAG_NO_UNMAP))))
 		return dp_tx_nbuf_unmap_regular(soc, desc);
 }
 #else
@@ -4442,7 +4445,8 @@ static inline
 void dp_tx_nbuf_unmap(struct dp_soc *soc,
 		      struct dp_tx_desc_s *desc)
 {
-	return dp_tx_nbuf_unmap_regular(soc, desc);
+	if (qdf_likely(!(desc->flags & DP_TX_DESC_FLAG_NO_UNMAP)))
+		dp_tx_nbuf_unmap_regular(soc, desc);
 }
 #endif
 

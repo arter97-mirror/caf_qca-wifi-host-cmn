@@ -1531,6 +1531,20 @@ static inline void dp_tx_desc_update_fast_comp_flag(struct dp_soc *soc,
 		desc->flags |= DP_TX_DESC_FLAG_SIMPLE;
 }
 
+#ifdef QCA_DP_TX_NBUF_LIST_FREE
+static inline void dp_tx_desc_update_recycled_flag(struct dp_tx_desc_s *desc)
+{
+	if (qdf_likely(desc->nbuf) &&
+	    qdf_likely(desc->nbuf->is_from_recycler) &&
+	    qdf_likely(desc->nbuf->fast_xmit))
+		desc->nbuf->fast_recycled = 1;
+}
+#else
+static inline void dp_tx_desc_update_recycled_flag(struct dp_tx_desc_s *desc)
+{
+}
+#endif
+
 static inline void dp_tx_desc_update_fast_flag(struct dp_soc *soc,
 					       struct dp_tx_desc_s *desc,
 					       uint8_t allow_fast_comp)
@@ -1541,10 +1555,7 @@ static inline void dp_tx_desc_update_fast_flag(struct dp_soc *soc,
 	if (qdf_likely(allow_fast_comp))
 		desc->flags |= DP_TX_DESC_FLAG_SIMPLE;
 
-	if (qdf_likely(desc->nbuf) &&
-	    qdf_likely(desc->nbuf->is_from_recycler) &&
-	    qdf_likely(desc->nbuf->fast_xmit))
-		desc->nbuf->fast_recycled = 1;
+	dp_tx_desc_update_recycled_flag(desc);
 }
 #else
 static inline void dp_tx_desc_update_fast_comp_flag(struct dp_soc *soc,
