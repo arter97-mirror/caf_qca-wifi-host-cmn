@@ -1619,16 +1619,22 @@ bool wlan_cm_is_eht_allowed_for_current_security(struct wlan_objmgr_psoc *psoc,
 		return true;
 	}
 
-	if (!entry->ie_list.rsn) {
-		mlme_debug(QDF_MAC_ADDR_FMT ": RSN IE not present",
-			   QDF_MAC_ADDR_REF(entry->bssid.bytes));
-		return false;
-	}
-
 	/* Get the OEM EHT configuration. */
 	status = wlan_mlme_get_oem_eht_mlo_config(psoc, &oem_eht_cfg);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		mlme_rl_nofl_err("OEM EHT cfg get failed");
+		return false;
+	}
+
+	if (!entry->ie_list.rsn) {
+		if (!is_mlo_connect &&
+		    (oem_eht_cfg & WLAN_HOST_CRYPTO_NO_RSN_ALLOW_NON_MLO_EHT)) {
+			mlme_debug(QDF_MAC_ADDR_FMT ": no RSN IE, allow non-MLO EHT",
+				   QDF_MAC_ADDR_REF(entry->bssid.bytes));
+			return true;
+		}
+		mlme_debug(QDF_MAC_ADDR_FMT ": RSN IE not present",
+			   QDF_MAC_ADDR_REF(entry->bssid.bytes));
 		return false;
 	}
 
