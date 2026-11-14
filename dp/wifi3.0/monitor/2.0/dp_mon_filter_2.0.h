@@ -323,4 +323,31 @@ void dp_mon_filter_setup_local_pkt_capture_tx(struct dp_pdev *pdev);
  */
 void dp_mon_filter_reset_local_pkt_capture_tx(struct dp_pdev *pdev);
 #endif
+
+/**
+ * dp_tx_mon_buf_ring_uc_handle() - Manage tx_mon_buf_ring use case bitmap
+ *                                  transitions
+ * @soc: DP SOC handle
+ * @mon_soc_be: BE monitor soc handle
+ * @uc_id: use case bit number (enum dp_tx_mon_uc)
+ * @is_enable: true to set uc_id, false to clear it
+ */
+void dp_tx_mon_buf_ring_uc_handle(struct dp_soc *soc,
+				  struct dp_mon_soc_be *mon_soc_be,
+				  enum dp_tx_mon_uc uc_id, bool is_enable);
+
+/**
+ * dp_tx_mon_buf_ring_timer_init_2_0() - Create the tx_mon_buf_ring
+ *                                       deferred-free timer
+ * @soc: DP SOC handle
+ */
+void dp_tx_mon_buf_ring_timer_init_2_0(struct dp_soc *soc);
+
+/**
+ * dp_tx_mon_buf_ring_timer_deinit_2_0() - Destroy the tx_mon_buf_ring
+ *                                         deferred-free timer
+ * @soc: DP SOC handle
+ */
+void dp_tx_mon_buf_ring_timer_deinit_2_0(struct dp_soc *soc);
+
 #endif /* _DP_MON_FILTER_2_0_H_ */

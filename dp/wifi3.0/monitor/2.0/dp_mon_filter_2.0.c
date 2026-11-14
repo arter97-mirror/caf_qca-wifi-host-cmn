@@ -3848,6 +3848,113 @@ dp_tx_mon_ht2_ring_cfg(struct dp_soc *soc,
 	return status;
 }
 
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+/**
+ * dp_tx_mon_buf_ring_free_deferred() - Deferred-free timer callback for
+ *                                      tx_mon_buf_ring
+ * @arg: struct dp_soc pointer
+ *
+ * Fires TX_MON_BUF_RING_FREE_DELAY_MS after the last use case disabled
+ * (and was not re-enabled before the timer fired). Empties the ring and
+ * frees all remaining buffers, so a later re-enable can attach new buffers.
+ */
+static void dp_tx_mon_buf_ring_free_deferred(void *arg)
+{
+	struct dp_soc *soc = (struct dp_soc *)arg;
+
+	dp_tx_mon_buffers_reclaim(soc);
+}
+
+/**
+ * dp_tx_mon_buf_ring_timer_init_2_0() - Create the tx_mon_buf_ring
+ *                                       deferred-free timer
+ * @soc: DP SOC handle
+ *
+ * Called from the TX monitor soc init, so the timer lives as long as the
+ * tx_mon_buf_ring.
+ */
+void dp_tx_mon_buf_ring_timer_init_2_0(struct dp_soc *soc)
+{
+	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+	struct dp_mon_soc_be *mon_soc_be =
+		dp_get_be_mon_soc_from_dp_mon_soc(mon_soc);
+
+	qdf_timer_init(soc->osdev, &mon_soc_be->tx_mon_buf_free_timer,
+		       dp_tx_mon_buf_ring_free_deferred, (void *)soc,
+		       QDF_TIMER_TYPE_WAKE_APPS);
+}
+
+void dp_tx_mon_buf_ring_timer_deinit_2_0(struct dp_soc *soc)
+{
+	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+	struct dp_mon_soc_be *mon_soc_be =
+		dp_get_be_mon_soc_from_dp_mon_soc(mon_soc);
+
+	qdf_timer_sync_cancel(&mon_soc_be->tx_mon_buf_free_timer);
+	qdf_timer_free(&mon_soc_be->tx_mon_buf_free_timer);
+}
+
+/**
+ * dp_tx_mon_buf_ring_uc_handle() - Manage tx_mon_buf_ring use case bitmap
+ *                                  transitions
+ * @soc: DP SOC handle
+ * @mon_soc_be: BE monitor soc handle
+ * @uc_id: use case bit number (enum dp_tx_mon_uc)
+ * @is_enable: true to set uc_id, false to clear it
+ *
+ * Sets or clears bit uc_id in tx_mon_uc_bmap. For the first use case, cancels
+ * any pending deferred-free timer and attaches buffers before the bit is
+ * set; if the attach fails the bit is not set, so that the next enable tries
+ * again. On the non-zero->0 transition (last use case), arms the deferred
+ * free timer instead of freeing immediately. Setting an already-set bit or
+ * clearing an already-clear bit is a safe no-op by construction.
+ */
+void dp_tx_mon_buf_ring_uc_handle(struct dp_soc *soc,
+				  struct dp_mon_soc_be *mon_soc_be,
+				  enum dp_tx_mon_uc uc_id, bool is_enable)
+{
+	if (!mon_soc_be)
+		return;
+
+	if (is_enable) {
+		if (!mon_soc_be->tx_mon_uc_bmap) {
+			qdf_timer_sync_cancel(
+				&mon_soc_be->tx_mon_buf_free_timer);
+			if (dp_tx_mon_buffers_alloc(
+				soc, wlan_cfg_get_dp_soc_tx_mon_buf_ring_size(
+					soc->wlan_cfg_ctx))) {
+				dp_mon_err("soc %pK: tx mon bufs alloc failed",
+					   soc);
+				return;
+			}
+		}
+
+		qdf_atomic_set_bit(uc_id, &mon_soc_be->tx_mon_uc_bmap);
+	} else {
+		bool was_nonzero = (mon_soc_be->tx_mon_uc_bmap != 0);
+
+		qdf_atomic_clear_bit(uc_id, &mon_soc_be->tx_mon_uc_bmap);
+		if (was_nonzero && mon_soc_be->tx_mon_uc_bmap == 0)
+			qdf_timer_mod(&mon_soc_be->tx_mon_buf_free_timer,
+				      TX_MON_BUF_RING_FREE_DELAY_MS);
+	}
+}
+#else
+void dp_tx_mon_buf_ring_timer_init_2_0(struct dp_soc *soc)
+{
+}
+
+void dp_tx_mon_buf_ring_timer_deinit_2_0(struct dp_soc *soc)
+{
+}
+
+void dp_tx_mon_buf_ring_uc_handle(struct dp_soc *soc,
+				  struct dp_mon_soc_be *mon_soc_be,
+				  enum dp_tx_mon_uc uc_id, bool is_enable)
+{
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
 QDF_STATUS dp_tx_mon_filter_update_2_0(struct dp_pdev *pdev)
 {
 	struct dp_soc *soc;

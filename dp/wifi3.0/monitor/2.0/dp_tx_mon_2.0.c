@@ -474,6 +474,8 @@ QDF_STATUS dp_tx_mon_soc_init_2_0(struct dp_soc *soc)
 		goto fail;
 	}
 
+	dp_tx_mon_buf_ring_timer_init_2_0(soc);
+
 	return QDF_STATUS_SUCCESS;
 fail:
 	return QDF_STATUS_E_FAILURE;
@@ -485,6 +487,7 @@ void dp_tx_mon_soc_deinit_2_0(struct dp_soc *soc, uint32_t lmac_id)
 	struct dp_mon_soc_be *mon_soc_be =
 		dp_get_be_mon_soc_from_dp_mon_soc(mon_soc);
 
+	dp_tx_mon_buf_ring_timer_deinit_2_0(soc);
 	dp_tx_mon_buffers_free(soc);
 	dp_tx_mon_buf_desc_pool_deinit(soc);
 	dp_srng_deinit(soc, &mon_soc_be->tx_mon_buf_ring, TX_MONITOR_BUF, 0);
