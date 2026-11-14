@@ -1046,6 +1046,48 @@ QDF_STATUS dp_mon_desc_pool_alloc(struct dp_soc *soc,
 	return QDF_STATUS_SUCCESS;
 }
 
+/**
+ * dp_tx_mon_buf_ring_attach_at_setup() - Attach tx_mon_buf_ring buffers at
+ *                                        ring setup
+ * @soc: DP SOC handle
+ * @mon_soc_be: BE monitor soc handle
+ * @num_of_buffers: number of buffers requested by the caller
+ *
+ * Where the attach is deferred, nothing is done here and the use case handler
+ * attaches the buffers when the first use case is enabled. Otherwise the
+ * buffers are attached now.
+ *
+ * Return: QDF_STATUS
+ */
+#ifdef WLAN_FEATURE_DP_MEM_OPT
+static QDF_STATUS
+dp_tx_mon_buf_ring_attach_at_setup(struct dp_soc *soc,
+				   struct dp_mon_soc_be *mon_soc_be,
+				   uint16_t num_of_buffers)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS
+dp_tx_mon_buf_ring_attach_at_setup(struct dp_soc *soc,
+				   struct dp_mon_soc_be *mon_soc_be,
+				   uint16_t num_of_buffers)
+{
+	uint16_t fill_level = mon_soc_be->tx_mon_ring_fill_level;
+
+	if (fill_level < num_of_buffers) {
+		if (dp_tx_mon_buffers_alloc(soc,
+					    num_of_buffers - fill_level)) {
+			dp_mon_err("%pK: Tx mon buffers allocation failed",
+				   soc);
+			return QDF_STATUS_E_FAILURE;
+		}
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_FEATURE_DP_MEM_OPT */
+
 QDF_STATUS dp_vdev_set_monitor_mode_buf_rings_tx_2_0(struct dp_pdev *pdev,
 						     uint16_t num_of_buffers)
 {
@@ -1077,15 +1119,10 @@ QDF_STATUS dp_vdev_set_monitor_mode_buf_rings_tx_2_0(struct dp_pdev *pdev,
 		return status;
 	}
 
-	if (mon_soc_be->tx_mon_ring_fill_level < num_of_buffers) {
-		if (dp_tx_mon_buffers_alloc(soc,
-					    (num_of_buffers -
-					     mon_soc_be->tx_mon_ring_fill_level))) {
-			dp_mon_err("%pK: Tx mon buffers allocation failed",
-				   soc);
-			return QDF_STATUS_E_FAILURE;
-		}
-	}
+	status = dp_tx_mon_buf_ring_attach_at_setup(soc, mon_soc_be,
+						    num_of_buffers);
+	if (QDF_IS_STATUS_ERROR(status))
+		return status;
 
 	return QDF_STATUS_SUCCESS;
 }
