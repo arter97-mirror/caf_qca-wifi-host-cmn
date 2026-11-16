@@ -1,7 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
- *
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -1074,7 +1073,7 @@ void utils_dfs_init_nol(struct wlan_objmgr_pdev *pdev)
 	}
 
 	qdf_dev = psoc->soc_objmgr.qdf_dev;
-	if (!qdf_dev->dev) {
+	if (!qdf_dev || !qdf_dev->dev) {
 		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "null device");
 		return;
 	}
@@ -1095,8 +1094,12 @@ void utils_dfs_init_nol(struct wlan_objmgr_pdev *pdev)
 	}
 	qdf_mem_free(dfs_nolinfo);
 }
-qdf_export_symbol(utils_dfs_init_nol);
+#else
+void utils_dfs_init_nol(struct wlan_objmgr_pdev *pdev)
+{
+}
 #endif
+qdf_export_symbol(utils_dfs_init_nol);
 
 void utils_dfs_retrieve_nol(struct wlan_objmgr_pdev *pdev)
 {

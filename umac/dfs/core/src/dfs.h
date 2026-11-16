@@ -1399,6 +1399,10 @@ struct wlan_dfs {
 	struct dfs_channel dfs_cac_started_chan;
 	struct wlan_objmgr_pdev *dfs_pdev_obj;
 	struct dfs_soc_priv_obj *dfs_soc_obj;
+	/* Protect DFS resource lifetime across SAP/GO VDEV notifications. */
+	qdf_mutex_t     dfs_vdev_ref_lock;
+	uint16_t        dfs_sap_go_refcnt;
+	bool            dfs_vdev_resources_attached;
 #if defined(QCA_SUPPORT_AGILE_DFS) || defined(ATH_SUPPORT_ZERO_CAC_DFS)
 	uint8_t dfs_psoc_idx;
 	struct adfs_completion_params adfs_completion_status;

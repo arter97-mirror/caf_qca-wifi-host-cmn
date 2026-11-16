@@ -2,6 +2,7 @@
  * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
  * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2002-2006, Atheros Communications Inc.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -31,7 +32,6 @@
 #include "../dfs_filter_init.h"
 #include "../dfs_partial_offload_radar.h"
 
-#ifndef WLAN_DFS_STATIC_MEM_ALLOC
 /*
  * dfs_alloc_dfs_events() - allocate dfs events buffer
  *
@@ -39,7 +39,7 @@
  */
 static inline struct dfs_event *dfs_alloc_dfs_events(void)
 {
-	return qdf_mem_malloc(sizeof(struct dfs_event) * DFS_MAX_EVENTS);
+	return qdf_mem_valloc(sizeof(struct dfs_event) * DFS_MAX_EVENTS);
 }
 
 /*
@@ -50,7 +50,7 @@ static inline struct dfs_event *dfs_alloc_dfs_events(void)
  */
 static inline void dfs_free_dfs_events(struct dfs_event *events)
 {
-	qdf_mem_free(events);
+	qdf_mem_vfree(events);
 }
 
 /*
@@ -60,7 +60,7 @@ static inline void dfs_free_dfs_events(struct dfs_event *events)
  */
 static inline struct dfs_pulseline *dfs_alloc_dfs_pulseline(void)
 {
-	return qdf_mem_malloc(sizeof(struct dfs_pulseline));
+	return qdf_mem_valloc(sizeof(struct dfs_pulseline));
 }
 
 /*
@@ -71,31 +71,8 @@ static inline struct dfs_pulseline *dfs_alloc_dfs_pulseline(void)
  */
 static inline void dfs_free_dfs_pulseline(struct dfs_pulseline *pulses)
 {
-	qdf_mem_free(pulses);
+	qdf_mem_vfree(pulses);
 }
-#else
-/* Static buffers for DFS objects */
-static struct dfs_event global_dfs_event[DFS_MAX_EVENTS];
-static struct dfs_pulseline global_dfs_pulseline;
-
-static inline struct dfs_event *dfs_alloc_dfs_events(void)
-{
-	return global_dfs_event;
-}
-
-static inline void dfs_free_dfs_events(struct dfs_event *events)
-{
-}
-
-static inline struct dfs_pulseline *dfs_alloc_dfs_pulseline(void)
-{
-	return &global_dfs_pulseline;
-}
-
-static inline void dfs_free_dfs_pulseline(struct dfs_pulseline *pulses)
-{
-}
-#endif
 
 /*
  * Channel switch announcement (CSA)
@@ -229,18 +206,15 @@ int dfs_main_attach(struct wlan_dfs *dfs)
 
 	dfs->events = dfs_alloc_dfs_events();
 	if (!(dfs->events))
-		return 1;
+		goto bad1;
 
 	for (i = 0; i < DFS_MAX_EVENTS; i++)
 		STAILQ_INSERT_TAIL(&(dfs->dfs_eventq), &dfs->events[i],
 				re_list);
 
 	dfs->pulses = dfs_alloc_dfs_pulseline();
-	if (!(dfs->pulses)) {
-		dfs_free_dfs_events(dfs->events);
-		dfs->events = NULL;
-		return 1;
-	}
+	if (!(dfs->pulses))
+		goto bad1;
 
 	dfs->pulses->pl_lastelem = DFS_MAX_PULSE_BUFFER_MASK;
 
@@ -291,7 +265,7 @@ int dfs_main_attach(struct wlan_dfs *dfs)
 	 */
 	if (dfs_init_radar_filters(dfs, &radar_info)) {
 		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "Radar Filter Initialization Failed");
-		return 1;
+		goto bad1;
 	}
 
 	dfs->wlan_dfs_false_rssi_thres = RSSI_POSSIBLY_FALSE;
@@ -306,6 +280,12 @@ int dfs_main_attach(struct wlan_dfs *dfs)
 	return 0;
 
 bad2:
+	for (i = 0; i < DFS_NUM_FT_IDX_TBL_ROWS; i++) {
+		if (dfs->dfs_ftindextable[i]) {
+			qdf_mem_free(dfs->dfs_ftindextable[i]);
+			dfs->dfs_ftindextable[i] = NULL;
+		}
+	}
 	qdf_mem_free(dfs->dfs_ftindextable);
 	dfs->dfs_ftindextable = NULL;
 bad1:
@@ -324,6 +304,17 @@ bad1:
 		dfs_free_dfs_events(dfs->events);
 		dfs->events = NULL;
 	}
+	if (dfs->dfs_b5radars) {
+		qdf_mem_free(dfs->dfs_b5radars);
+		dfs->dfs_b5radars = NULL;
+	}
+	dfs_main_timer_detach(dfs);
+	dfs_host_wait_timer_detach(dfs);
+	dfs->dfs_enable = 0;
+	WLAN_DFS_DATA_STRUCT_LOCK_DESTROY(dfs);
+	WLAN_DFSQ_LOCK_DESTROY(dfs);
+	WLAN_ARQ_LOCK_DESTROY(dfs);
+	WLAN_DFSEVENTQ_LOCK_DESTROY(dfs);
 
 	return 1;
 }
