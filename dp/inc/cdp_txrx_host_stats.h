@@ -377,24 +377,6 @@ static inline QDF_STATUS cdp_get_dp_fw_peer_stats(ol_txrx_soc_handle soc,
 			(soc, pdev_id, mac, caps, copy_stats);
 }
 
-static inline QDF_STATUS cdp_get_dp_htt_stats(ol_txrx_soc_handle soc,
-					      uint8_t pdev_id,
-					      void *data, uint32_t data_len)
-{
-	if (!soc || !soc->ops) {
-		dp_cdp_debug("Invalid Instance");
-		QDF_BUG(0);
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	if (!soc->ops->host_stats_ops ||
-	    !soc->ops->host_stats_ops->get_htt_stats)
-		return QDF_STATUS_E_FAILURE;
-
-	return soc->ops->host_stats_ops->get_htt_stats(soc, pdev_id, data,
-						       data_len);
-}
-
 /**
  * cdp_update_pdev_host_stats() - Update pdev host stats received from firmware
  * (wmi_host_pdev_stats and wmi_host_pdev_ext_stats) into dp
