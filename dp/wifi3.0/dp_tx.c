@@ -4399,7 +4399,7 @@ void dp_tx_nbuf_unmap(struct dp_soc *soc,
 	/* IO coherency: no DMA unmap needed */
 }
 #elif defined(QCA_DP_TX_NBUF_NO_MAP_UNMAP) && !defined(BUILD_X86)
-static inline
+inline
 qdf_dma_addr_t dp_tx_nbuf_map(struct dp_vdev *vdev,
 			      struct dp_tx_desc_s *tx_desc,
 			      qdf_nbuf_t nbuf)
@@ -4414,7 +4414,7 @@ qdf_dma_addr_t dp_tx_nbuf_map(struct dp_vdev *vdev,
 	}
 }
 
-static inline
+inline
 void dp_tx_nbuf_unmap(struct dp_soc *soc,
 		      struct dp_tx_desc_s *desc)
 {
@@ -10778,6 +10778,7 @@ add_to_pool2:
 			    tx_desc->flags & DP_TX_DESC_FLAG_PPEDS) {
 				vdev_id = tx_desc->vdev_id;
 				pp_buf = qdf_is_pp_nbuf(tx_desc->nbuf);
+				dp_tx_nbuf_unmap(soc, tx_desc);
 				dp_tx_nbuf_dev_queue_free(&h, tx_desc);
 				fast_desc_count++;
 				if (!fast_head_desc) {

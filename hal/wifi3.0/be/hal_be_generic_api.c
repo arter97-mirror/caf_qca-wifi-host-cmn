@@ -663,6 +663,8 @@ static QDF_STATUS hal_reo_status_update_be(hal_soc_handle_t hal_soc_hdl,
 					hal_soc_hdl);
 		*num_ref = reo_status_ref->rx_queue_status.header.cmd_num;
 		break;
+	case 422: //WR WIFIREO_GET_QUEUE_1K_STATS_STATUS_E：disable log hal_soc 00000000020699e6: no handler for TLV:422
+		return QDF_STATUS_E_FAILURE;
 	default:
 		QDF_TRACE(QDF_MODULE_ID_DP_REO, QDF_TRACE_LEVEL_WARN,
 			  "hal_soc %pK: no handler for TLV:%d",

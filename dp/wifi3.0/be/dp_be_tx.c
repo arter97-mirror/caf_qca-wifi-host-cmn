@@ -2335,6 +2335,61 @@ QDF_STATUS dp_tx_compute_tx_delay_be(struct dp_soc *soc,
 
 #if (defined(QCA_DP_TX_NBUF_LIST_FREE) || defined(WLAN_L2L_FAST_TX)) && \
 	!defined(CONFIG_BORON)
+
+static inline void
+dp_tx_populate_be_hal_desc(struct dp_soc *soc, struct dp_vdev *vdev,
+			   struct dp_tx_desc_s *tx_desc, qdf_nbuf_t nbuf,
+			   uint32_t *hal_tx_desc, uint8_t tid,
+			   uint8_t desc_pool_id)
+{
+	uint8_t cached_desc[HAL_TX_DESC_LEN_BYTES] = { 0 };
+	uint32_t *hal_tx_desc_cached = (uint32_t *)cached_desc;
+	uint8_t bm_id = dp_tx_get_rbm_id_be(soc, desc_pool_id);
+
+	hal_tx_desc_set_buf_addr_be(soc->hal_soc, hal_tx_desc_cached,
+				    tx_desc->dma_addr, bm_id, tx_desc->id, 0);
+	hal_tx_desc_set_lmac_id_be(soc->hal_soc, hal_tx_desc_cached,
+				    vdev->lmac_id);
+	/*
+	 * PEER_SEARCH_IDX or ast_idx will be valid only for packets on
+	 * PASSTHRU interface
+	 */
+	hal_tx_desc_set_search_index_be(soc->hal_soc,
+					hal_tx_desc_cached, vdev->bss_ast_idx);
+	/*
+	 * Bank_ID is used as DSCP_TABLE number in beryllium
+	 * So there is no explicit field used for DSCP_TID_TABLE_NUM.
+	 */
+
+	hal_tx_desc_set_cache_set_num(soc->hal_soc, hal_tx_desc_cached,
+				      (vdev->bss_ast_hash & 0xF));
+
+	hal_tx_desc_set_fw_metadata(hal_tx_desc_cached, vdev->htt_tcl_metadata);
+	hal_tx_desc_set_buf_length(hal_tx_desc_cached, tx_desc->length);
+
+	if (qdf_unlikely(nbuf->ip_summed == CHECKSUM_PARTIAL)) {
+		hal_tx_desc_set_l3_checksum_en(hal_tx_desc_cached, 1);
+		hal_tx_desc_set_l4_checksum_en(hal_tx_desc_cached, 1);
+	}
+	hal_tx_desc_set_bank_id(hal_tx_desc_cached, vdev->bank_id);
+	hal_tx_desc_set_vdev_id(hal_tx_desc_cached, vdev->vdev_id);
+
+
+	if (qdf_unlikely(tid != HTT_TX_EXT_TID_INVALID))
+		hal_tx_desc_set_hlos_tid(hal_tx_desc_cached, tid);
+
+	hal_tx_desc_sync(hal_tx_desc_cached, hal_tx_desc,
+			 HAL_TX_DESC_LEN_BYTES);
+	qdf_dsb();
+}
+
+extern inline qdf_dma_addr_t dp_tx_nbuf_map(struct dp_vdev *vdev,
+			      struct dp_tx_desc_s *tx_desc,
+			      qdf_nbuf_t nbuf);
+extern inline
+void dp_tx_nbuf_unmap(struct dp_soc *soc,
+		      struct dp_tx_desc_s *desc);
+
 qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 			      qdf_nbuf_t nbuf)
 {
@@ -2342,17 +2397,14 @@ qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	struct dp_vdev *vdev = NULL;
 	struct dp_pdev *pdev = NULL;
 	struct dp_tx_desc_s *tx_desc;
-	uint16_t desc_pool_id;
-	uint16_t pkt_len;
+	uint8_t desc_pool_id;
+	uint32_t pkt_len;
 	qdf_dma_addr_t paddr;
 	QDF_STATUS status = QDF_STATUS_E_RESOURCES;
-	uint8_t cached_desc[HAL_TX_DESC_LEN_BYTES] = { 0 };
-	hal_ring_handle_t hal_ring_hdl = NULL;
-	uint32_t *hal_tx_desc_cached;
+	hal_ring_handle_t hal_ring_hdl;
 	void *hal_tx_desc;
 	uint8_t tid = HTT_TX_EXT_TID_INVALID;
-	uint8_t xmit_type __maybe_unused = qdf_nbuf_get_vdev_xmit_type(nbuf);
-	uint8_t sawf_tid = HTT_TX_EXT_TID_INVALID;
+	uint8_t xmit_type __maybe_unused = 0;
 
 	if (qdf_unlikely(vdev_id >= MAX_VDEV_CNT))
 		return nbuf;
@@ -2361,7 +2413,7 @@ qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	if (qdf_unlikely(!vdev))
 		return nbuf;
 
-	desc_pool_id = qdf_nbuf_get_queue_mapping(nbuf) & DP_TX_QUEUE_MASK;
+	desc_pool_id = qdf_get_cpu() % soc->num_tcl_data_rings;
 
 	pkt_len = qdf_nbuf_headlen(nbuf);
 	dp_tx_update_proto_stats(vdev, nbuf, desc_pool_id,
@@ -2371,21 +2423,16 @@ qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	DP_STATS_INC(vdev, tx_i[xmit_type].rcvd_in_fast_xmit_flow, 1);
 	DP_STATS_INC(vdev, tx_i[xmit_type].rcvd_per_core[desc_pool_id], 1);
 
+	tid = qdf_nbuf_get_priority(nbuf);
+	if (tid >= DP_TX_INVALID_QOS_TAG)
+		tid = HTT_TX_EXT_TID_INVALID;
+
 	pdev = vdev->pdev;
-	if (dp_tx_limit_check(vdev, nbuf))
-		return nbuf;
-
-	if (qdf_unlikely(vdev->skip_sw_tid_classification
-				& DP_TXRX_HLOS_TID_OVERRIDE_ENABLED)) {
-		tid = qdf_nbuf_get_priority(nbuf);
-
-		if (tid >= DP_TX_INVALID_QOS_TAG)
-			tid = HTT_TX_EXT_TID_INVALID;
-	}
 
 	tx_desc = dp_tx_desc_alloc(soc, desc_pool_id, nbuf);
 
 	if (qdf_unlikely(!tx_desc)) {
+		dp_err_rl("dp_tx_desc_alloc failed");
 		DP_STATS_INC(vdev, tx_i[xmit_type].dropped.desc_na.num, 1);
 		DP_STATS_INC(vdev,
 			     tx_i[xmit_type].dropped.desc_na_exc_alloc_fail.num,
@@ -2404,55 +2451,18 @@ qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	tx_desc->pkt_offset = 0;
 	tx_desc->length = pkt_len;
 	tx_desc->flags |= pdev->tx_fast_flag;
+	tx_desc->tx_info = QDF_TRACE_DEFAULT_TX_INFO;
 
 	dp_tx_fast_set_recycler_flags(tx_desc, nbuf);
 
-	paddr =  dp_tx_nbuf_map_be(vdev, tx_desc, nbuf);
-	if (!paddr) {
-		/* Handle failure */
-		dp_err("qdf_nbuf_map failed");
+	paddr =  dp_tx_nbuf_map(vdev, tx_desc, nbuf);
+	if (qdf_unlikely(!paddr)) {
+		dp_err("dp_tx_nbuf_map failed");
 		DP_STATS_INC(vdev, tx_i[xmit_type].dropped.dma_error, 1);
 		goto release_desc;
 	}
 
 	tx_desc->dma_addr = paddr;
-
-	hal_tx_desc_cached = (void *)cached_desc;
-	hal_tx_desc_set_buf_addr_be(soc->hal_soc, hal_tx_desc_cached,
-				    tx_desc->dma_addr,
-				    dp_tx_get_rbm_id_be(soc, desc_pool_id),
-				    tx_desc->id, 0);
-
-	/* bank_id */
-	hal_tx_desc_cached[2] = vdev->bank_id << TCL_DATA_CMD_BANK_ID_LSB;
-	hal_tx_desc_cached[3] = vdev->htt_tcl_metadata <<
-		TCL_DATA_CMD_TCL_CMD_NUMBER_LSB;
-
-	hal_tx_desc_cached[4] = tx_desc->length;
-	/* l3 and l4 checksum enable */
-	if (nbuf->ip_summed == CHECKSUM_PARTIAL)
-		hal_tx_desc_cached[4] |= DP_TX_L3_L4_CSUM_ENABLE <<
-			TCL_DATA_CMD_IPV4_CHECKSUM_EN_LSB;
-
-	hal_tx_desc_cached[5] = vdev->lmac_id << TCL_DATA_CMD_PMAC_ID_LSB;
-	hal_tx_desc_cached[5] |= vdev->vdev_id << TCL_DATA_CMD_VDEV_ID_LSB;
-
-	if (qdf_unlikely(dp_sawf_tag_valid_get(nbuf))) {
-		sawf_tid = dp_sawf_config_fast_send_be(soc, hal_tx_desc_cached,
-						       tx_desc);
-		if (sawf_tid != HTT_TX_EXT_TID_INVALID)
-			tid = sawf_tid;
-	}
-
-	if (tid != HTT_TX_EXT_TID_INVALID) {
-		hal_tx_desc_cached[5] |= tid << TCL_DATA_CMD_HLOS_TID_LSB;
-		hal_tx_desc_cached[5] |= 1 << TCL_DATA_CMD_HLOS_TID_OVERWRITE_LSB;
-	}
-
-	if (vdev->opmode == wlan_op_mode_sta)
-		hal_tx_desc_cached[6] = vdev->bss_ast_idx |
-			((vdev->bss_ast_hash & 0xF) <<
-			 TCL_DATA_CMD_CACHE_SET_NUM_LSB);
 
 	hal_ring_hdl = dp_tx_get_hal_ring_hdl(soc, desc_pool_id);
 
@@ -2465,7 +2475,7 @@ qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 
 	hal_tx_desc = hal_srng_src_get_next(soc->hal_soc, hal_ring_hdl);
 	if (qdf_unlikely(!hal_tx_desc)) {
-		dp_verbose_debug("TCL ring full ring_id:%d", desc_pool_id);
+		dp_err("TCL ring full ring_id:%d", desc_pool_id);
 		DP_STATS_INC(soc, tx.tcl_ring_full[desc_pool_id], 1);
 		DP_STATS_INC(vdev, tx_i[xmit_type].dropped.enqueue_fail, 1);
 		goto ring_access_fail;
@@ -2473,9 +2483,8 @@ qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 
 	tx_desc->flags |= DP_TX_DESC_FLAG_QUEUED_TX;
 
-	/* Sync cached descriptor with HW */
-	qdf_mem_copy(hal_tx_desc, hal_tx_desc_cached, HAL_TX_DESC_LEN_BYTES);
-	qdf_dsb();
+	dp_tx_populate_be_hal_desc(soc, vdev, tx_desc, nbuf,
+				   (uint32_t *)hal_tx_desc, tid, desc_pool_id);
 
 	dp_tx_update_proto_stats(vdev, tx_desc->nbuf, desc_pool_id,
 				 TX_ENQUEUE_HW_FP);
@@ -2488,18 +2497,15 @@ ring_access_fail:
 	dp_tx_ring_access_end_wrapper(soc, hal_ring_hdl, 0);
 
 ring_access_fail2:
-	if (status != QDF_STATUS_SUCCESS) {
-		dp_tx_nbuf_unmap_be(soc, tx_desc);
+	if (qdf_unlikely(status != QDF_STATUS_SUCCESS)) {
+		dp_tx_nbuf_unmap(soc, tx_desc);
 		goto release_desc;
 	}
 
 	return NULL;
 
 release_desc:
-	/* Not sent: clear fast_recycled so the skb does not skip the RX cache
-	 * invalidate when the caller frees it back to the recycler.
-	 */
-	nbuf->fast_recycled = 0;
+	dp_tx_fast_clear_recycled(nbuf);
 	dp_tx_desc_release(soc, tx_desc, desc_pool_id);
 
 	return nbuf;

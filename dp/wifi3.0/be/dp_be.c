@@ -4371,7 +4371,8 @@ void dp_initialize_arch_ops_be(struct dp_arch_ops *arch_ops)
 #if defined(CONFIG_BORON) && \
 	(defined(QCA_DP_TX_NBUF_LIST_FREE) || defined(WLAN_L2L_FAST_TX))
 	arch_ops->dp_tx_send_fast = dp_tx_fast_send_bn;
-#elif !defined(CONFIG_BORON) && defined(WLAN_L2L_FAST_TX)
+#elif !defined(CONFIG_BORON) && \
+	(defined(QCA_DP_TX_NBUF_LIST_FREE) || defined(WLAN_L2L_FAST_TX))
 	arch_ops->dp_tx_send_fast = dp_tx_fast_send_be;
 #else
 	arch_ops->dp_tx_send_fast = dp_tx_send;
