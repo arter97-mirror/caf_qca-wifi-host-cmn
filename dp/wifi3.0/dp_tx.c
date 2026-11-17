@@ -7365,6 +7365,7 @@ dp_ipa_tx_opt_dp_ctrl_reinject(struct dp_soc *soc, struct dp_vdev *vdev,
 	if (tx_desc->msdu_ext_desc) {
 		dp_ipa_err("extension descriptor should not be required for opt_dp_ctrl");
 		qdf_assert_always(0);
+		return true;
 	}
 	if (reinject_reason == HTT_TX_FW2WBM_REINJECT_REASON_OPT_DP_CTRL) {
 		ctrl_pkt_reinject += 1;

@@ -4481,6 +4481,7 @@ dp_ipa_rx_buf_alloc_opt_dp_ctrl(struct dp_soc *soc, qdf_nbuf_t nbuf,
 	struct dp_rx_nbuf_frag_info nbuf_frag_info = {0};
 	QDF_STATUS ret, status = QDF_STATUS_SUCCESS;
 	uint8_t *dst_addr;
+	uint32_t max_len, copy_len;
 
 	/*
 	 * Normal allocation path - bypass page pool (rx_page_pool) path.
@@ -4545,8 +4546,16 @@ dp_ipa_rx_buf_alloc_opt_dp_ctrl(struct dp_soc *soc, qdf_nbuf_t nbuf,
 
 	dst_addr = qdf_nbuf_data(rx_desc->nbuf) + soc->curr_rx_pkt_tlv_size +
 						soc->l3_header_padding_len;
-	qdf_mem_copy(dst_addr, qdf_nbuf_data(nbuf), qdf_nbuf_len(nbuf));
-	qdf_nbuf_set_pktlen(rx_desc->nbuf, qdf_nbuf_len(nbuf));
+	max_len = rx_desc_pool->buf_size -
+		  soc->curr_rx_pkt_tlv_size -
+		  soc->l3_header_padding_len;
+	copy_len = QDF_MIN((uint32_t)qdf_nbuf_len(nbuf), max_len);
+
+	if (qdf_unlikely((uint32_t)qdf_nbuf_len(nbuf) > max_len))
+		dp_ipa_err("opt_dp_ctrl: pkt len %u > buf %u, clamping",
+			   (uint32_t)qdf_nbuf_len(nbuf), max_len);
+	qdf_mem_copy(dst_addr, qdf_nbuf_data(nbuf), copy_len);
+	qdf_nbuf_set_pktlen(rx_desc->nbuf, copy_len);
 	rx_desc->in_use = 1;
 	rx_desc->is_ctrl_pkt = 1;
 	return QDF_STATUS_SUCCESS;
