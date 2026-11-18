@@ -33,7 +33,6 @@ static inline uint8_t dp_tx_get_rbm_id_bn(struct dp_soc *soc,
 	uint8_t rbm;
 
 	rbm = wlan_cfg_get_rbm_id_for_index(soc->wlan_cfg_ctx, ring_id);
-	dp_verbose_debug("tcl_id %u rbm %u", ring_id, rbm);
 	return rbm;
 }
 
