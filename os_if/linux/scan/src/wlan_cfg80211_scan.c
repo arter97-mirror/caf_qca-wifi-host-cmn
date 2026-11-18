@@ -2640,11 +2640,6 @@ void wlan_cfg80211_inform_bss_frame(struct wlan_objmgr_pdev *pdev,
 		 util_scan_entry_frame_ptr(scan_params),
 		 util_scan_entry_frame_len(scan_params));
 	/*
-	 * Android does not want the timestamp from the frame.
-	 * Instead it wants a monotonic increasing value
-	 */
-	bss_data.mgmt->u.probe_resp.timestamp = qdf_get_monotonic_boottime();
-	/*
 	 * Based on .ini configuration, raw rssi can be reported for bss.
 	 * Raw rssi is typically used for estimating power.
 	 */
