@@ -9224,36 +9224,6 @@ struct httstats_cmd_req {
 };
 
 /**
- * dp_get_htt_stats: function to process the httstas request
- * @soc: DP soc handle
- * @pdev_id: id of pdev handle
- * @data: pointer to request data
- * @data_len: length for request data
- *
- * Return: QDF_STATUS
- */
-static QDF_STATUS
-dp_get_htt_stats(struct cdp_soc_t *soc, uint8_t pdev_id, void *data,
-		 uint32_t data_len)
-{
-	struct httstats_cmd_req *req = (struct httstats_cmd_req *)data;
-	struct dp_pdev *pdev =
-		dp_get_pdev_from_soc_pdev_id_wifi3((struct dp_soc *)soc,
-						   pdev_id);
-
-	if (!pdev)
-		return QDF_STATUS_E_FAILURE;
-
-	QDF_ASSERT(data_len == sizeof(struct httstats_cmd_req));
-	dp_h2t_ext_stats_msg_send(pdev, req->stats_id,
-				req->config_param0, req->config_param1,
-				req->config_param2, req->config_param3,
-				req->cookie, DBG_STATS_COOKIE_DEFAULT, 0);
-
-	return QDF_STATUS_SUCCESS;
-}
-
-/**
  * dp_set_pdev_tidmap_prty_wifi3() - update tidmap priority in pdev
  * @pdev: DP_PDEV handle
  * @prio: tidmap priority value passed by the user
@@ -14229,7 +14199,6 @@ static struct cdp_me_ops dp_ops_me = {
 static struct cdp_host_stats_ops dp_ops_host_stats = {
 	.txrx_per_peer_stats = dp_get_host_peer_stats,
 	.get_fw_peer_stats = dp_get_fw_peer_stats,
-	.get_htt_stats = dp_get_htt_stats,
 	.txrx_stats_publish = dp_txrx_stats_publish,
 	.txrx_get_vdev_stats  = dp_txrx_get_vdev_stats,
 	.txrx_get_peer_stats = dp_txrx_get_peer_stats,
