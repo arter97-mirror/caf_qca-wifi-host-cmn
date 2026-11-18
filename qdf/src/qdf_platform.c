@@ -20,10 +20,11 @@
 #include "qdf_module.h"
 #include "qdf_trace.h"
 #include "qdf_platform.h"
-#include <linux/version.h>
-
-#if KERNEL_VERSION(5, 4, 0) <= LINUX_VERSION_CODE
+#ifdef __has_include
+#if __has_include(<linux/wakeup_reason.h>)
 #include <linux/wakeup_reason.h>
+#define QDF_WAKEUP_REASON_SUPPORT
+#endif
 #endif
 
 /*
@@ -43,7 +44,7 @@ static qdf_is_drv_supported_callback    is_drv_supported_cb;
 static qdf_recovery_reason_update_callback   update_recovery_reason_cb;
 static qdf_bus_reg_dump   get_bus_reg_dump;
 
-#if KERNEL_VERSION(5, 4, 0) <= LINUX_VERSION_CODE
+#ifdef QDF_WAKEUP_REASON_SUPPORT
 void qdf_log_abnormal_wakeup_reason(int irq)
 {
 	log_abnormal_wakeup_reason("wlan_wake_irq %d", irq);

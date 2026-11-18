@@ -436,7 +436,7 @@ void qdf_get_bus_reg_dump(struct device *dev, uint8_t *buf, uint32_t len);
  * qdf_log_abnormal_wakeup_reason() - log an abnormal wakeup reason
  * @irq: wake IRQ number
  *
- * Logs the wake IRQ when supported by the underlying kernel.
+ * Logs the wake IRQ when supported by the kernel.
  */
 void qdf_log_abnormal_wakeup_reason(int irq);
 
