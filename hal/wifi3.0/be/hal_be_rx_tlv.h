@@ -212,7 +212,7 @@ struct rx_pkt_tlvs {
 #define HAL_RX_TLV_AMPDU_FLAG_GET(_rx_pkt_tlv)		\
 	HAL_RX_MPDU_START(_rx_pkt_tlv).ampdu_flag
 
-#ifdef RECEIVE_OFFLOAD
+#if defined(RECEIVE_OFFLOAD) || defined(WLAN_SUPPORT_RX_FISA)
 #define HAL_RX_TLV_GET_TCP_PURE_ACK(_rx_pkt_tlv) \
 	HAL_RX_MSDU_END(_rx_pkt_tlv).tcp_only_ack
 
@@ -1762,7 +1762,7 @@ uint16_t hal_rx_get_rx_sequence_be(uint8_t *buf)
 	return HAL_RX_MPDU_SEQUENCE_NUMBER_GET(rx_pkt_tlvs);
 }
 
-#ifdef RECEIVE_OFFLOAD
+#if defined(RECEIVE_OFFLOAD) || defined(WLAN_SUPPORT_RX_FISA)
 #if defined(QCA_WIFI_KIWI_V2) || defined(QCA_WIFI_WCN7750) || \
 	defined(QCA_WIFI_QCC2072) || defined(QCA_WIFI_WCN8750)
 static inline
@@ -1959,6 +1959,9 @@ hal_rx_tlv_get_offload_info_be(uint8_t *rx_tlv,
 	return 0;
 }
 
+#endif
+
+#if defined(RECEIVE_OFFLOAD) || defined(WLAN_SUPPORT_RX_FISA)
 static inline int hal_rx_get_proto_params_be(uint8_t *buf, void *proto_params)
 {
 	struct rx_pkt_tlvs *rx_pkt_tlvs = (struct rx_pkt_tlvs *)buf;

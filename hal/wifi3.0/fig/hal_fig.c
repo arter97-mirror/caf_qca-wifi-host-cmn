@@ -2509,11 +2509,13 @@ static void hal_hw_txrx_ops_attach_fig(struct hal_soc *hal_soc)
 	/* rx - msdu end fast path info fields */
 	hal_soc->ops->hal_rx_msdu_packet_metadata_get =
 		hal_rx_msdu_packet_metadata_get_generic_be;
+#if defined(RECEIVE_OFFLOAD) || defined(WLAN_SUPPORT_RX_FISA)
 	hal_soc->ops->hal_rx_get_fisa_cumulative_l4_checksum =
 		hal_rx_get_fisa_cumulative_l4_checksum_be;
 	hal_soc->ops->hal_rx_get_fisa_cumulative_ip_length =
 		hal_rx_get_fisa_cumulative_ip_length_be;
 	hal_soc->ops->hal_rx_get_udp_proto = hal_rx_get_udp_proto_be;
+#endif
 	hal_soc->ops->hal_rx_get_fisa_flow_agg_continuation =
 		hal_rx_get_flow_agg_continuation_be;
 	hal_soc->ops->hal_rx_get_fisa_flow_agg_count =
@@ -2567,15 +2569,19 @@ static void hal_hw_txrx_ops_attach_fig(struct hal_soc *hal_soc)
 	hal_soc->ops->hal_rx_tlv_sgi_get = hal_rx_tlv_sgi_get_be;
 	hal_soc->ops->hal_rx_tlv_decap_format_get =
 					hal_rx_tlv_decap_format_get_be;
+#ifdef RECEIVE_OFFLOAD
 	hal_soc->ops->hal_rx_tlv_get_offload_info =
 					hal_rx_tlv_get_offload_info_be;
+#endif
 	hal_soc->ops->hal_rx_tlv_msdu_done_get = hal_rx_tlv_msdu_done_get_be;
 	hal_soc->ops->hal_rx_tlv_msdu_len_get =
 					hal_rx_msdu_start_msdu_len_get_be;
 	hal_soc->ops->hal_rx_get_frame_ctrl_field =
 					hal_rx_get_frame_ctrl_field_be;
+#if defined(RECEIVE_OFFLOAD) || defined(WLAN_SUPPORT_RX_FISA)
 	hal_soc->ops->hal_rx_get_proto_params = hal_rx_get_proto_params_be;
 	hal_soc->ops->hal_rx_get_l3_l4_offsets = hal_rx_get_l3_l4_offsets_be;
+#endif
 	hal_soc->ops->hal_rx_tlv_csum_err_get = hal_rx_tlv_csum_err_get_be;
 	hal_soc->ops->hal_rx_mpdu_info_ampdu_flag_get =
 					hal_rx_mpdu_info_ampdu_flag_get_fig;
