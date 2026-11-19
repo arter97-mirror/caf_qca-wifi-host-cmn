@@ -492,6 +492,9 @@ enum fils_erp_cryptosuite {
  *    -If set along with WLAN_HOST_CRYPTO_WPA2_ALLOW_NON_MLO_EHT_MFPC_SET,
  *     this mode supersedes.
  *
+ * @WLAN_HOST_CRYPTO_NO_RSN_ALLOW_NON_MLO_EHT: Connect to non-MLO EHT APs
+ * that have no RSN IE (open security or WPA1).
+ *
  * @WLAN_HOST_CRYPTO_WPA3_SAE_ALLOW_NON_MLO_EHT_HnP: Connect to non-MLO/MLO
  * WPA3-SAE without support for H2E (or no RSNXE IE in beacon) in non-MLO EHT.
  * This bit results in connecting to both H2E and HnP APs in EHT only mode.
@@ -507,7 +510,9 @@ enum wlan_crypto_oem_eht_mlo_config {
 	WLAN_HOST_CRYPTO_WPA2_ALLOW_MLO                   = BIT(1),
 	WLAN_HOST_CRYPTO_WPA2_ALLOW_NON_MLO_EHT_MFPC_SET  = BIT(2),
 	WLAN_HOST_CRYPTO_WPA2_ALLOW_MLO_MFPC_SET          = BIT(3),
-	/* Bits 4-15 are reserved for future WPA2 security configs */
+	/* Bits 4-14 are reserved for future WPA2 security configs */
+
+	WLAN_HOST_CRYPTO_NO_RSN_ALLOW_NON_MLO_EHT         = BIT(15),
 
 	WLAN_HOST_CRYPTO_WPA3_SAE_ALLOW_NON_MLO_EHT_HnP   = BIT(16),
 	WLAN_HOST_CRYPTO_WPA3_SAE_ALLOW_MLO_HnP           = BIT(17),
