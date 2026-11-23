@@ -997,6 +997,19 @@ dp_tx_page_pool_flush_inactive_pool(struct dp_tx_page_pool *tx_pp,
 			     qdf_list_size(&tx_pp->inactive_list));
 }
 
+#ifdef DP_TX_OUTSTANDING_IGNORE_EN
+/* Outstanding count is not maintained; rely on per-pool buffers in use */
+static inline bool dp_tx_page_pool_force_destroy(struct dp_pdev *pdev)
+{
+	return !pdev;
+}
+#else
+static inline bool dp_tx_page_pool_force_destroy(struct dp_pdev *pdev)
+{
+	return !pdev || !qdf_atomic_read(&pdev->num_tx_outstanding);
+}
+#endif
+
 /**
  * dp_tx_page_pool_process_destroy_list() - Destroy TX page pools
  * @soc: Pointer to dp_soc structure
@@ -1020,7 +1033,7 @@ static void dp_tx_page_pool_process_destroy_list(struct dp_soc *soc)
 
 	/* Check if there are pending TX descriptors */
 	pdev = dp_get_pdev_from_soc_pdev_id_wifi3(soc, OL_TXRX_PDEV_ID);
-	force_destroy = !pdev || !qdf_atomic_read(&pdev->num_tx_outstanding);
+	force_destroy = dp_tx_page_pool_force_destroy(pdev);
 
 	qdf_list_create(&process_list, 0);
 	qdf_list_create(&requeue_list, 0);
