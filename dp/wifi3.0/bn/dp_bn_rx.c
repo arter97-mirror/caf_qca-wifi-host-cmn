@@ -63,6 +63,35 @@ dp_rx_trace_pkt(struct dp_txrx_peer *txrx_peer, qdf_nbuf_t skb)
 }
 #endif
 
+#ifdef QCA_DP_RX_NBUF_AND_NBUF_DATA_PREFETCH
+static inline void
+dp_rx_prefetch_nbuf_data_bn(qdf_nbuf_t nbuf, qdf_nbuf_t next)
+{
+	qdf_prefetch(nbuf->data);
+	qdf_prefetch(nbuf->data + 64);
+	qdf_prefetch(nbuf->data + 128);
+
+	if (next) {
+		qdf_prefetch(next->data);
+		qdf_prefetch(next->data + 64);
+		if (next->next) {
+			uint8_t *addr = (uint8_t *)next->next;
+
+			/* skb->next and skb->cb span four cache lines */
+			qdf_prefetch(addr);
+			qdf_prefetch(addr + 64);
+			qdf_prefetch(addr + 128);
+			qdf_prefetch(addr + 192);
+		}
+	}
+}
+#else
+static inline void
+dp_rx_prefetch_nbuf_data_bn(qdf_nbuf_t nbuf, qdf_nbuf_t next)
+{
+}
+#endif
+
 #ifdef WLAN_FEATURE_DP_RX_RING_HISTORY
 /**
  * dp_rx_ring_record_entry_bn() - Record RX ring entry for BN
@@ -731,7 +760,7 @@ refill_opt_dp_ctrl:
 	nbuf = nbuf_head;
 	while (nbuf) {
 		next = nbuf->next;
-		dp_rx_prefetch_nbuf_data_be(nbuf, next);
+		dp_rx_prefetch_nbuf_data_bn(nbuf, next);
 		rx_tlv_hdr = qdf_nbuf_data(nbuf);
 		vdev_id = QDF_NBUF_CB_RX_VDEV_ID(nbuf);
 		peer_id = dp_rx_get_peer_id_be(nbuf);
