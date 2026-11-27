@@ -430,17 +430,6 @@ reg_get_6ghz_cli_pwr_type_per_ap_pwr_type(
 
 #ifdef CONFIG_REG_CLIENT
 #ifdef CONFIG_BAND_6GHZ
-/**
- * reg_check_if_6g_pwr_type_supp_for_chan() - Check if 6 GHz power type is
- *                                            supported for the channel
- * @pdev: Pointer to pdev
- * @pwr_type: 6 GHz power type
- * @chan_idx: Connection channel index
- *
- * Return: Return QDF_STATUS_SUCCESS if 6 GHz power type supported for
- *         the given channel, else return QDF_STATUS_E_FAILURE.
- */
-static
 QDF_STATUS reg_check_if_6g_pwr_type_supp_for_chan(
 			struct wlan_objmgr_pdev *pdev,
 			enum reg_6g_ap_type pwr_type,
@@ -487,8 +476,8 @@ reg_update_max_bw_6ghz_chan(struct wlan_objmgr_pdev *pdev,
 			    struct regulatory_channel *chan_list)
 {
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-	uint32_t chan_num;
-	uint16_t i, max_bw = 0;
+	enum channel_enum chan_num;
+	uint16_t chan_idx, i, max_bw = 0;
 	struct regulatory_channel *mas_chan_list;
 	uint32_t band_bitmap;
 
@@ -507,10 +496,12 @@ reg_update_max_bw_6ghz_chan(struct wlan_objmgr_pdev *pdev,
 	}
 
 	for (chan_num = MIN_6GHZ_CHANNEL; chan_num <= MAX_6GHZ_CHANNEL; chan_num++) {
+		chan_idx = reg_convert_enum_to_6g_idx(chan_num);
+		max_bw = 0;
 		for (i = 0; i < REG_MAX_SUPP_AP_TYPE; i++) {
 			mas_chan_list = pdev_priv_obj->mas_chan_list_6g_client[i][REG_DEFAULT_CLIENT];
-			if (mas_chan_list[chan_num].max_bw)
-				max_bw = QDF_MAX(max_bw, mas_chan_list[chan_num].max_bw);
+			if (mas_chan_list[chan_idx].max_bw)
+				max_bw = QDF_MAX(max_bw, mas_chan_list[chan_idx].max_bw);
 		}
 		chan_list[chan_num].max_bw = max_bw;
 	}
@@ -525,15 +516,9 @@ reg_get_best_6g_power_type(struct wlan_objmgr_psoc *psoc,
 			   enum reg_6g_ap_type ap_pwr_type,
 			   uint32_t chan_freq)
 {
-	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
 	enum channel_enum chan_idx = reg_get_chan_enum_for_freq(chan_freq);
 
 	*pwr_type_6g = ap_pwr_type;
-	pdev_priv_obj = reg_get_pdev_obj(pdev);
-	if (!pdev_priv_obj) {
-		reg_err("pdev priv obj null");
-		return QDF_STATUS_E_FAILURE;
-	}
 
 	/*
 	 * If AP doesn't advertise 6 GHz power type or advertised invalid power
@@ -541,8 +526,9 @@ reg_get_best_6g_power_type(struct wlan_objmgr_psoc *psoc,
 	 * connection channel, if not select LPI power type if LPI rules are
 	 * present for connection channel, otherwise don't connect.
 	 */
-	if (ap_pwr_type < REG_INDOOR_AP ||
-	    ap_pwr_type >= REG_CURRENT_MAX_AP_TYPE) {
+	if ((ap_pwr_type < REG_INDOOR_AP ||
+	     ap_pwr_type >= REG_CURRENT_MAX_AP_TYPE) &&
+	     (ap_pwr_type != REG_INDOOR_SP_AP)) {
 		if (QDF_IS_STATUS_SUCCESS(
 			reg_check_if_6g_pwr_type_supp_for_chan(pdev,
 							REG_VERY_LOW_POWER_AP,
@@ -565,22 +551,35 @@ reg_get_best_6g_power_type(struct wlan_objmgr_psoc *psoc,
 				ap_pwr_type);
 			return QDF_STATUS_E_NOSUPPORT;
 		}
+	} else if (ap_pwr_type == REG_INDOOR_SP_AP) {
+		if (QDF_IS_STATUS_SUCCESS(reg_check_if_6g_pwr_type_supp_for_chan(
+					  pdev, REG_STANDARD_POWER_AP, chan_idx)))
+			*pwr_type_6g = REG_STANDARD_POWER_AP;
+		else if (QDF_IS_STATUS_SUCCESS(reg_check_if_6g_pwr_type_supp_for_chan(
+						pdev, REG_INDOOR_AP, chan_idx)))
+			*pwr_type_6g = REG_INDOOR_AP;
+		else
+			goto vlp_support_check;
+
+		reg_debug("AP power type: %d , is supported by client of power type %d",
+			  ap_pwr_type, *pwr_type_6g);
+		return QDF_STATUS_SUCCESS;
 	}
 
-	if (pdev_priv_obj->reg_rules.num_of_6g_client_reg_rules[ap_pwr_type] &&
-	    QDF_IS_STATUS_SUCCESS(reg_check_if_6g_pwr_type_supp_for_chan(
-						pdev,
-						ap_pwr_type, chan_idx))) {
+	if (QDF_IS_STATUS_SUCCESS(reg_check_if_6g_pwr_type_supp_for_chan(
+							pdev,
+							ap_pwr_type, chan_idx))) {
 		reg_debug("AP power type: %d , is supported by client",
 			  ap_pwr_type);
 		return QDF_STATUS_SUCCESS;
 	}
 
+vlp_support_check:
 	if (ap_pwr_type == REG_INDOOR_AP ||
-	    ap_pwr_type == REG_STANDARD_POWER_AP) {
-		if (pdev_priv_obj->reg_rules.num_of_6g_client_reg_rules[REG_VERY_LOW_POWER_AP] &&
-		    QDF_IS_STATUS_SUCCESS(
-			reg_check_if_6g_pwr_type_supp_for_chan(pdev,
+	    ap_pwr_type == REG_STANDARD_POWER_AP ||
+	    ap_pwr_type == REG_INDOOR_SP_AP) {
+		if (QDF_IS_STATUS_SUCCESS(reg_check_if_6g_pwr_type_supp_for_chan(
+							pdev,
 							REG_VERY_LOW_POWER_AP,
 							chan_idx))) {
 			*pwr_type_6g = REG_VERY_LOW_POWER_AP;
@@ -1279,6 +1278,13 @@ QDF_STATUS reg_set_curr_country(struct wlan_regulatory_psoc_priv_obj *soc_reg,
 	uint8_t phy_num;
 	struct set_country country_code;
 	QDF_STATUS status;
+
+	/* Validate firmware num_phy to prevent out-of-bounds writes. */
+	if (regulat_info->num_phy > PSOC_MAX_PHY_REG_CAP) {
+		reg_err("psoc %u: num_phy %u exceeds PSOC_MAX_PHY_REG_CAP",
+			wlan_psoc_get_id(psoc), regulat_info->num_phy);
+		return QDF_STATUS_E_INVAL;
+	}
 
 	/*
 	 * During SSR/WLAN restart ignore master channel list

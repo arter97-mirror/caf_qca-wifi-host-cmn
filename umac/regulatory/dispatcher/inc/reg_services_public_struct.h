@@ -579,19 +579,25 @@ enum channel_state {
  * @REG_INDOOR_AP: Indoor AP
  * @REG_STANDARD_POWER_AP: Standard Power AP
  * @REG_VERY_LOW_POWER_AP: Very low power AP
+ * @REG_INDOOR_ENABLED_AP: Indoor Enabled AP
  * @REG_CURRENT_MAX_AP_TYPE: current maximum, used to determine array size
  * @REG_MAX_SUPP_AP_TYPE: Current maximum AP power typer supported in the IEEE
  * standard.
  * @REG_MAX_AP_TYPE: Maximum value possible for (3 bits) regulatory info
  * sub-field in the 6G HE Operation IE
+ * @REG_INDOOR_SP_AP: Composite AP (Supports LPI and SP)
  */
 enum reg_6g_ap_type {
 	REG_INDOOR_AP = 0,
 	REG_STANDARD_POWER_AP = 1,
 	REG_VERY_LOW_POWER_AP = 2,
+#ifdef CONFIG_REG_CLIENT
+	REG_INDOOR_ENABLED_AP = 3,
+#endif
 	REG_CURRENT_MAX_AP_TYPE,
-	REG_MAX_SUPP_AP_TYPE = REG_VERY_LOW_POWER_AP,
-	REG_MAX_AP_TYPE = 7,
+	REG_MAX_SUPP_AP_TYPE = REG_CURRENT_MAX_AP_TYPE - 1,
+	REG_INDOOR_SP_AP = 8,
+	REG_MAX_AP_TYPE = 9
 };
 
 /**

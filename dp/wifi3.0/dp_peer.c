@@ -2757,6 +2757,12 @@ dp_rx_mlo_peer_map_handler(struct dp_soc *soc, uint16_t peer_id,
 		}
 	}
 
+	if (peer_id > soc->max_peer_id) {
+		dp_err("mlo_peer_map_event (soc:%pK): invalid peer_id %d > max_peer_id %d",
+		       soc, peer_id, soc->max_peer_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	peer = dp_peer_find_add_id(soc, peer_mac_addr, ml_peer_id,
 				   hw_peer_id, vdev_id, CDP_MLD_PEER_TYPE);
 	if (peer) {
@@ -2889,6 +2895,12 @@ dp_rx_peer_map_handler(struct dp_soc *soc, uint16_t peer_id,
 		soc, peer_id, hw_peer_id,
 		QDF_MAC_ADDR_REF(peer_mac_addr), vdev_id);
 	DP_STATS_INC(soc, t2h_msg_stats.peer_map, 1);
+
+	if (peer_id > soc->max_peer_id) {
+		dp_err("peer_map_event (soc:%pK): invalid peer_id %d > max_peer_id %d",
+		       soc, peer_id, soc->max_peer_id);
+		return QDF_STATUS_E_INVAL;
+	}
 
 	/* Peer map event for WDS ast entry get the peer from
 	 * obj map
