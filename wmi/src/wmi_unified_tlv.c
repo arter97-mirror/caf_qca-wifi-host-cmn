@@ -1023,7 +1023,7 @@ send_over_wmi:
 	return wmi_unified_cmd_send(wmi_handle, buf, buflen, cmd_id);
 }
 
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#if defined(FEATURE_WLAN_SUPPORT_P2P_R2) || defined(FEATURE_WLAN_SUPPORT_PCC)
 /**
  * wmi_vdev_add_p2p_mode_tlv() - add P2P mode TLv in VDEV create command
  * @buf_ptr: pointer to TLV buffer
@@ -25419,6 +25419,12 @@ static void populate_tlv_service(uint32_t *wmi_service)
 				WMI_SERVICE_DELETE_ALL_PEER_BITMAP_SUPPORT;
 	wmi_service[wmi_service_l3_header_padding_enable] =
 				WMI_SERVICE_L3_HEADER_PADDING_ENABLE;
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
+	wmi_service[wmi_service_wfd_r2] = WMI_SERVICE_WFD_R2;
+#endif
+#ifdef FEATURE_WLAN_SUPPORT_PCC
+	wmi_service[wmi_service_pcc_mode] = WMI_SERVICE_PCC_MODE;
+#endif
 }
 
 /**
