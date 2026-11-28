@@ -547,7 +547,8 @@ static inline void hif_event_history_deinit(struct hif_opaque_softc *hif_ctx,
 
 void hif_display_ctrl_traffic_pipes_state(struct hif_opaque_softc *hif_ctx);
 
-#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF)
+#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF) || \
+	defined(RECORD_DP_CE_EVTS)
 void hif_display_latest_desc_hist(struct hif_opaque_softc *hif_ctx);
 #else
 static inline void hif_display_latest_desc_hist(struct hif_opaque_softc *hif_ctx) {}
@@ -858,10 +859,12 @@ enum hif_target_status {
  * @HIF_LOWDESC_CE_CFG: Configure HIF with Low descriptor CE
  * @HIF_LOWDESC_CE_NO_PKTLOG_CFG: Configure HIF with Low descriptor
  *  							+ No pktlog CE
+ * @HIF_LOWMEM_CE_NO_PKTLOG_CFG: Configure HIF low memory with no pktlog
  */
 enum hif_attribute_flags {
 	HIF_LOWDESC_CE_CFG = 1,
-	HIF_LOWDESC_CE_NO_PKTLOG_CFG
+	HIF_LOWDESC_CE_NO_PKTLOG_CFG,
+	HIF_LOWMEM_CE_NO_PKTLOG_CFG
 };
 
 #define HIF_DATA_ATTR_SET_TX_CLASSIFY(attr, v) \

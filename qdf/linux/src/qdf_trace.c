@@ -3674,8 +3674,6 @@ QDF_STATUS qdf_print_ctrl_cleanup(unsigned int idx)
 		print_ctrl_obj[idx].cat_info[i].category_verbose_mask =
 							QDF_TRACE_LEVEL_NONE;
 	}
-	print_ctrl_obj[idx].custom_print = NULL;
-	print_ctrl_obj[idx].custom_ctxt = NULL;
 	qdf_print_clean_node_flag(idx);
 	print_ctrl_obj[idx].in_use = false;
 
@@ -3683,10 +3681,7 @@ QDF_STATUS qdf_print_ctrl_cleanup(unsigned int idx)
 }
 qdf_export_symbol(qdf_print_ctrl_cleanup);
 
-int qdf_print_ctrl_register(const struct category_info *cinfo,
-			    void *custom_print_handler,
-			    void *custom_ctx,
-			    const char *pctrl_name)
+int qdf_print_ctrl_register(const struct category_info *cinfo)
 {
 	int idx = -1;
 	int i = 0;
@@ -3716,17 +3711,6 @@ int qdf_print_ctrl_register(const struct category_info *cinfo,
 	 *
 	 * We need to only set in_use to 1 in such a case
 	 */
-
-	if (pctrl_name) {
-		qdf_str_lcopy(print_ctrl_obj[idx].name, pctrl_name,
-			      sizeof(print_ctrl_obj[idx].name));
-	}
-
-	if (custom_print_handler)
-		print_ctrl_obj[idx].custom_print = custom_print_handler;
-
-	if (custom_ctx)
-		print_ctrl_obj[idx].custom_ctxt = custom_ctx;
 
 	if (cinfo) {
 		for (i = 0; i < MAX_SUPPORTED_CATEGORY; i++) {
@@ -4042,8 +4026,7 @@ void qdf_shared_print_ctrl_init(void)
 	for (i = 0; i < qdf_dbg_arr_cnt; i++) {
 		process_qdf_dbg_arr_param(cinfo, i);
 	}
-	qdf_pidx = qdf_print_ctrl_register(cinfo, NULL, NULL,
-			"LOG_SHARED_OBJ");
+	qdf_pidx = qdf_print_ctrl_register(cinfo);
 }
 qdf_export_symbol(qdf_shared_print_ctrl_init);
 #endif
