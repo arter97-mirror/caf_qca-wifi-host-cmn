@@ -134,6 +134,11 @@
 #include "wlan_mgmt_rx_srng_public_structs.h"
 #endif
 
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+#include <hal_internal.h>
+#include <wlan_ipa_ring_stats_api.h>
+#endif
+
 #define WMI_UNIFIED_MAX_EVENT 0x100
 
 #ifdef WMI_EXT_DBG
@@ -3676,6 +3681,15 @@ QDF_STATUS
 (*pdev_pb_send_inference_cmd)(wmi_unified_t wmi_handle,
 				 struct reg_txpb_cmd_params *params);
 #endif
+
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+QDF_STATUS (*send_ipa_ring_stats_req_cmd)(wmi_unified_t wmi_handle,
+				enum hal_srng_ring_id srng_id);
+QDF_STATUS (*extract_ipa_ring_stats_event)(wmi_unified_t wmi_handle,
+				void *evt_buf,
+				uint32_t evt_len,
+				struct ipa_ring_stats_event_params *param);
+#endif
 };
 
 /* Forward declaration for psoc*/
@@ -4144,6 +4158,21 @@ void wmi_gpio_attach_tlv(wmi_unified_t wmi_handle);
 #else
 static inline void
 wmi_gpio_attach_tlv(struct wmi_unified *wmi_handle)
+{
+}
+#endif
+
+/**
+ * wmi_ipa_ring_stats_attach_tlv() - attach IPA ring stats TLV ops
+ * @wmi_handle: wmi handle
+ *
+ * Return: void
+ */
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+void wmi_ipa_ring_stats_attach_tlv(wmi_unified_t wmi_handle);
+#else
+static inline void
+wmi_ipa_ring_stats_attach_tlv(wmi_unified_t wmi_handle)
 {
 }
 #endif
