@@ -10679,6 +10679,9 @@ next_desc:
 						  fast_tail_desc, ring_id,
 						  fast_desc_count);
 		dp_tx_nbuf_dev_kfree_list(&h);
+		fast_head_desc = NULL;
+		fast_tail_desc = NULL;
+		fast_desc_count = 0;
 	}
 
 	/*
