@@ -134,6 +134,11 @@
 #include "wlan_mgmt_rx_srng_public_structs.h"
 #endif
 
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+#include <hal_internal.h>
+#include <wlan_ipa_ring_stats_api.h>
+#endif
+
 #define WMI_UNIFIED_MAX_EVENT 0x100
 
 #ifdef WMI_EXT_DBG
@@ -749,10 +754,10 @@ QDF_STATUS (*send_set_p2pgo_oppps_req_cmd)(wmi_unified_t wmi_handle,
 
 QDF_STATUS (*send_set_p2pgo_noa_req_cmd)(wmi_unified_t wmi_handle,
 			struct p2p_ps_params *noa);
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#if defined(FEATURE_WLAN_SUPPORT_USD) || defined(FEATURE_WLAN_SUPPORT_P2P_R2)
 QDF_STATUS (*send_p2p_usd_req_cmd)(wmi_unified_t wmi_handle,
 				   struct p2p_usd_attr_params *param);
-#endif /* FEATURE_WLAN_SUPPORT_USD */
+#endif /* FEATURE_WLAN_SUPPORT_USD || FEATURE_WLAN_SUPPORT_P2P_R2 */
 
 #ifdef FEATURE_P2P_LISTEN_OFFLOAD
 QDF_STATUS (*send_p2p_lo_start_cmd)(wmi_unified_t wmi_handle,
@@ -862,6 +867,14 @@ QDF_STATUS (*send_set_gateway_params_cmd)(wmi_unified_t wmi_handle,
 QDF_STATUS (*send_set_rssi_monitoring_cmd)(wmi_unified_t wmi_handle,
 					struct rssi_monitor_param *req);
 #endif /* FEATURE_RSSI_MONITOR */
+
+#ifdef FEATURE_CQM_RSSI
+QDF_STATUS (*send_set_cqm_rssi_config_cmd)(wmi_unified_t wmi_handle,
+					   struct cqm_rssi_config_param *req);
+QDF_STATUS
+(*extract_rssi_adaptive_breach_event)(wmi_unified_t wmi_handle, void *evt_buf,
+				      struct vdev_cqm_rssi_breach_event *event);
+#endif /* FEATURE_CQM_RSSI */
 
 QDF_STATUS (*send_roam_scan_offload_rssi_thresh_cmd)(
 			wmi_unified_t wmi_handle,
@@ -3668,6 +3681,15 @@ QDF_STATUS
 (*pdev_pb_send_inference_cmd)(wmi_unified_t wmi_handle,
 				 struct reg_txpb_cmd_params *params);
 #endif
+
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+QDF_STATUS (*send_ipa_ring_stats_req_cmd)(wmi_unified_t wmi_handle,
+				enum hal_srng_ring_id srng_id);
+QDF_STATUS (*extract_ipa_ring_stats_event)(wmi_unified_t wmi_handle,
+				void *evt_buf,
+				uint32_t evt_len,
+				struct ipa_ring_stats_event_params *param);
+#endif
 };
 
 /* Forward declaration for psoc*/
@@ -4136,6 +4158,21 @@ void wmi_gpio_attach_tlv(wmi_unified_t wmi_handle);
 #else
 static inline void
 wmi_gpio_attach_tlv(struct wmi_unified *wmi_handle)
+{
+}
+#endif
+
+/**
+ * wmi_ipa_ring_stats_attach_tlv() - attach IPA ring stats TLV ops
+ * @wmi_handle: wmi handle
+ *
+ * Return: void
+ */
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+void wmi_ipa_ring_stats_attach_tlv(wmi_unified_t wmi_handle);
+#else
+static inline void
+wmi_ipa_ring_stats_attach_tlv(wmi_unified_t wmi_handle)
 {
 }
 #endif

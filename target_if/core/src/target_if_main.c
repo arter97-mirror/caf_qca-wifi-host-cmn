@@ -119,6 +119,10 @@
 #include <target_if_wifi_radar.h>
 #endif
 
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+#include <target_if_ipa_ring_stats.h>
+#endif
+
 static struct target_if_ctx *g_target_if_ctx;
 
 struct target_if_ctx *target_if_get_ctx(void)
@@ -685,6 +689,11 @@ QDF_STATUS target_if_register_tx_ops(struct wlan_lmac_if_tx_ops *tx_ops)
 #ifdef CONVERGED_P2P_ENABLE
 	/* Converged UMAC components to register P2P TX-ops */
 	target_if_p2p_register_tx_ops(tx_ops);
+#endif
+
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+	/* Converged UMAC components to register IPA ring stats tx ops */
+	target_if_ipa_ring_stats_register_tx_ops(tx_ops);
 #endif
 
 	return QDF_STATUS_SUCCESS;
