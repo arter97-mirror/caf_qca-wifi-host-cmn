@@ -4723,6 +4723,7 @@ struct wmi_host_peer_adv_stats {
  * @rx_other_11ax_msdu_cnt: number of Rx 11ax MSDUs with other BSS color counter
  *                          updated at EOP (end of packet)
  * @pdev_id: pdev id
+ * @pending_mpdu_msdus: number of pending MPDU MSDUs
  */
 typedef struct {
 	uint32_t	rx_rssi_comb;
@@ -4737,6 +4738,7 @@ typedef struct {
 	uint32_t	rx_matched_11ax_msdu_cnt;
 	uint32_t	rx_other_11ax_msdu_cnt;
 	uint32_t	pdev_id;
+	uint32_t        pending_mpdu_msdus;
 } wmi_host_pdev_ext_stats;
 
 /**
@@ -5068,7 +5070,8 @@ typedef struct {
 	uint32_t mpdu_suc_retry;
 	uint32_t mpdu_suc_multitry;
 	uint32_t mpdu_fail_retry;
-	uint32_t reserved[13];
+	uint32_t pending_mpdu_msdus;
+	uint32_t reserved[12];
 } wmi_host_vdev_extd_stats;
 
 /**
@@ -5659,6 +5662,7 @@ typedef enum {
 #endif
 	wmi_sched_mode_probe_resp_event_id,
 	wmi_p2p_cli_dfs_ap_bmiss_detected_eventid,
+	wmi_rssi_adaptive_breach_event_id,
 #ifdef FEATURE_MGMT_RX_OVER_SRNG
 	wmi_mgmt_srng_reap_eventid,
 #endif
@@ -5672,6 +5676,9 @@ typedef enum {
 	wmi_pdev_power_boost_eventid,
 #endif
 
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+	wmi_vendor_get_ipa_ring_stats_id,
+#endif
 	wmi_events_max,
 } wmi_conv_event_id;
 
@@ -6867,6 +6874,12 @@ typedef enum {
 #endif
 	wmi_service_delete_all_peer_bitmap_support,
 	wmi_service_l3_header_padding_enable,
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
+	wmi_service_wfd_r2,
+#endif
+#ifdef FEATURE_WLAN_SUPPORT_PCC
+	wmi_service_pcc_mode,
+#endif
 	wmi_services_max,
 } wmi_conv_service_ids;
 #define WMI_SERVICE_UNAVAILABLE 0xFFFF

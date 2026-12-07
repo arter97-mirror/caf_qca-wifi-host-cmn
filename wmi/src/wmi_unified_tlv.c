@@ -75,6 +75,9 @@
 #ifdef CONVERGED_P2P_ENABLE
 #include "wlan_p2p_api.h"
 #endif
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+#include "wmi_unified_ipa_ring_stats_api.h"
+#endif
 
 /*
  * If FW supports WMI_SERVICE_SCAN_CONFIG_PER_CHANNEL,
@@ -1023,7 +1026,7 @@ send_over_wmi:
 	return wmi_unified_cmd_send(wmi_handle, buf, buflen, cmd_id);
 }
 
-#ifdef FEATURE_WLAN_SUPPORT_USD
+#if defined(FEATURE_WLAN_SUPPORT_P2P_R2) || defined(FEATURE_WLAN_SUPPORT_PCC)
 /**
  * wmi_vdev_add_p2p_mode_tlv() - add P2P mode TLv in VDEV create command
  * @buf_ptr: pointer to TLV buffer
@@ -14913,6 +14916,7 @@ static QDF_STATUS extract_pdev_ext_stats_tlv(wmi_unified_t wmi_handle,
 	pdev_ext_stats->my_rx_count = ev->my_rx_count;
 	pdev_ext_stats->rx_matched_11ax_msdu_cnt = ev->rx_matched_11ax_msdu_cnt;
 	pdev_ext_stats->rx_other_11ax_msdu_cnt = ev->rx_other_11ax_msdu_cnt;
+	pdev_ext_stats->pending_mpdu_msdus = ev->pending_mpdu_msdus;
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -24338,6 +24342,10 @@ static void populate_tlv_events_id(WMI_EVT_ID *event_ids)
 	event_ids[wmi_dbg_mesg_flush_complete_event_id] =
 				WMI_DEBUG_MESG_FLUSH_COMPLETE_EVENTID;
 	event_ids[wmi_rssi_breach_event_id] = WMI_RSSI_BREACH_EVENTID;
+#ifdef FEATURE_CQM_RSSI
+	event_ids[wmi_rssi_adaptive_breach_event_id] =
+					WMI_RSSI_ADAPTIVE_BREACH_EVENTID;
+#endif
 
 	/* GPIO Event */
 	event_ids[wmi_gpio_input_event_id] = WMI_GPIO_INPUT_EVENTID;
@@ -24722,6 +24730,10 @@ static void populate_tlv_events_id(WMI_EVT_ID *event_ids)
 #endif
 #ifdef FEATURE_WLAN_TX_POWERBOOST
 	event_ids[wmi_pdev_power_boost_eventid] = WMI_PDEV_POWER_BOOST_EVENTID;
+#endif
+#ifdef WLAN_FEATURE_IPA_RING_STATS
+	event_ids[wmi_vendor_get_ipa_ring_stats_id] =
+				WMI_IPA_RING_STATS_CONF_EVENTID;
 #endif
 }
 
@@ -25415,6 +25427,12 @@ static void populate_tlv_service(uint32_t *wmi_service)
 				WMI_SERVICE_DELETE_ALL_PEER_BITMAP_SUPPORT;
 	wmi_service[wmi_service_l3_header_padding_enable] =
 				WMI_SERVICE_L3_HEADER_PADDING_ENABLE;
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
+	wmi_service[wmi_service_wfd_r2] = WMI_SERVICE_WFD_R2;
+#endif
+#ifdef FEATURE_WLAN_SUPPORT_PCC
+	wmi_service[wmi_service_pcc_mode] = WMI_SERVICE_PCC_MODE;
+#endif
 }
 
 /**
@@ -25477,6 +25495,7 @@ void wmi_tlv_attach(wmi_unified_t wmi_handle)
 	wmi_coap_attach_tlv(wmi_handle);
 	wmi_mlme_attach_tlv(wmi_handle);
 	wmi_wifi_radar_attach_tlv(wmi_handle);
+	wmi_ipa_ring_stats_attach_tlv(wmi_handle);
 }
 qdf_export_symbol(wmi_tlv_attach);
 
