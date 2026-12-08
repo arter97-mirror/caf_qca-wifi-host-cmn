@@ -2077,7 +2077,19 @@ static inline void dp_process_htt_stat_msg(struct htt_stats_context *htt_stats,
 
 		cookie_msb = *(msg_word + 2);
 		pdev_id = *(msg_word + 2) & HTT_PID_BIT_MASK;
+		if (pdev_id >= MAX_PDEV_CNT) {
+			dp_htt_err("Invalid pdev_id %d in HTT stats msg",
+				   pdev_id);
+			qdf_nbuf_free(htt_msg);
+			continue;
+		}
+
 		pdev = soc->pdev_list[pdev_id];
+		if (!pdev) {
+			dp_htt_err("pdev is NULL for pdev_id %d", pdev_id);
+			qdf_nbuf_free(htt_msg);
+			continue;
+		}
 
 		if (!cookie_val && (cookie_msb & DBG_STATS_COOKIE_HTT_DBGFS)) {
 			dp_htt_stats_dbgfs_send_msg(pdev, msg_word,
@@ -2451,19 +2463,22 @@ dp_pktlog_msg_handler(struct htt_soc *soc,
 #ifdef QCA_VDEV_STATS_HW_OFFLOAD_SUPPORT
 /*
  * dp_vdev_txrx_hw_stats_handler - Handle vdev stats received from FW
- * @soc - htt soc handle
- * @ msg_word - buffer containing stats
+ * @soc: htt soc handle
+ * @msg_word: buffer containing stats
+ * @htt_t2h_msg: HTT message nbuf
  *
  * Return: void
  */
 static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
-					  uint32_t *msg_word)
+					  uint32_t *msg_word,
+					  qdf_nbuf_t htt_t2h_msg)
 {
 	struct dp_soc *dpsoc = (struct dp_soc *)soc->dp_soc;
 	uint8_t pdev_id;
 	uint8_t vdev_id;
 	uint8_t target_pdev_id;
 	uint16_t payload_size;
+	uint32_t msg_len;
 	struct dp_pdev *pdev;
 	struct dp_vdev *vdev;
 	uint8_t *tlv_buf;
@@ -2476,6 +2491,12 @@ static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
 	uint64_t soc_drop_cnt = 0;
 	struct cdp_pkt_info tx_comp = { 0 };
 	struct cdp_pkt_info tx_failed =  { 0 };
+
+	msg_len = qdf_nbuf_len(htt_t2h_msg);
+	if (msg_len < HTT_VDEV_TXRX_STATS_COMMON_HDR_SIZE) {
+		dp_htt_err("nbuf len %u less than fixed header size", msg_len);
+		return;
+	}
 
 	target_pdev_id =
 		HTT_T2H_VDEVS_TXRX_STATS_PERIODIC_IND_PDEV_ID_GET(*msg_word);
@@ -2494,8 +2515,14 @@ static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
 	payload_size =
 	HTT_T2H_VDEVS_TXRX_STATS_PERIODIC_IND_PAYLOAD_SIZE_GET(*msg_word);
 
+	if (payload_size > msg_len - HTT_VDEV_TXRX_STATS_COMMON_HDR_SIZE) {
+		dp_htt_err("payload_size %u exceeds nbuf len %u",
+			   payload_size, msg_len);
+		payload_size = msg_len - HTT_VDEV_TXRX_STATS_COMMON_HDR_SIZE;
+	}
+
 	qdf_trace_hex_dump(QDF_MODULE_ID_DP_HTT, QDF_TRACE_LEVEL_INFO,
-			   (void *)msg_word, payload_size + 16);
+			   (void *)msg_word, msg_len);
 
 	/* Adjust msg_word to point to the first TLV in buffer */
 	msg_word = msg_word + 4;
@@ -2510,9 +2537,23 @@ static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
 		/* Add header size to tlv length*/
 		tlv_length += 4;
 
+		if (tlv_length > payload_size) {
+			dp_htt_err("Invalid tlv_length %u exceeds payload_size %u",
+				   tlv_length, payload_size);
+			break;
+		}
+
 		switch (tlv_type) {
 		case HTT_STATS_SOC_TXRX_STATS_COMMON_TAG:
 		{
+			if (tlv_length < HTT_VDEV_TXRX_STATS_SOC_TLV_MIN_SIZE) {
+				dp_htt_err("SOC_COMMON tlv_length %u too short",
+					   tlv_length);
+				/* break skips processing and advances to
+				 * next TLV
+				 */
+				break;
+			}
 			tag_buf = tlv_buf_temp +
 					HTT_VDEV_STATS_GET_INDEX(SOC_DROP_CNT);
 			soc_drop_cnt = HTT_VDEV_GET_STATS_U64(tag_buf);
@@ -2521,6 +2562,14 @@ static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
 		}
 		case HTT_STATS_VDEV_TXRX_STATS_HW_STATS_TAG:
 		{
+			if (tlv_length < HTT_VDEV_TXRX_STATS_HW_TLV_MIN_SIZE) {
+				dp_htt_err("HW_STATS tlv_length %u too short",
+					   tlv_length);
+				/* break skips processing and advances to
+				 * next TLV
+				 */
+				break;
+			}
 			tag_buf = tlv_buf_temp +
 					HTT_VDEV_STATS_GET_INDEX(VDEV_ID);
 			vdev_id = (uint8_t)(*tag_buf);
@@ -2626,7 +2675,8 @@ invalid_vdev:
 }
 #else
 static void dp_vdev_txrx_hw_stats_handler(struct htt_soc *soc,
-					  uint32_t *msg_word)
+					  uint32_t *msg_word,
+					  qdf_nbuf_t htt_t2h_msg)
 {}
 #endif
 
@@ -2686,15 +2736,23 @@ static void dp_sawf_mpdu_stats_handler(struct htt_soc *soc,
  * time_allow_print() - time allow print
  * @htt_ring_tt:	ringi_id array of timestamps
  * @ring_id:		ring_id (index)
+ * @th_time:		threshold time
+ * @max_ring_id:	number of valid entries in @htt_bp_handler
  *
  * Return: 1 for successfully saving timestamp in array
  *	and 0 for timestamp falling within 2 seconds after last one
  */
 static bool time_allow_print(struct bp_handler *htt_bp_handler,
-			     u_int8_t ring_id, u_int32_t th_time)
+			     u_int8_t ring_id, u_int32_t th_time,
+			     u_int8_t max_ring_id)
 {
 	unsigned long tstamp;
-	struct bp_handler *path = &htt_bp_handler[ring_id];
+	struct bp_handler *path;
+
+	if (ring_id >= max_ring_id)
+		return 0;
+
+	path = &htt_bp_handler[ring_id];
 
 	tstamp = qdf_get_system_timestamp();
 
@@ -3116,14 +3174,16 @@ static void dp_htt_bkp_event_alert(u_int32_t *msg_word, struct htt_soc *soc)
 
 	switch (ring_type) {
 	case HTT_SW_RING_TYPE_UMAC:
-		if (!time_allow_print(radio_tt->umac_path, ring_id, th_time))
+		if (!time_allow_print(radio_tt->umac_path, ring_id, th_time,
+				      HTT_SW_UMAC_RING_IDX_MAX))
 			return;
 		dp_htt_alert_print(msg_type, pdev, ring_id, hp_idx, tp_idx,
 				   bkp_time, radio_tt->umac_path,
 				   "HTT_SW_RING_TYPE_UMAC");
 	break;
 	case HTT_SW_RING_TYPE_LMAC:
-		if (!time_allow_print(radio_tt->lmac_path, ring_id, th_time))
+		if (!time_allow_print(radio_tt->lmac_path, ring_id, th_time,
+				      HTT_SW_LMAC_RING_IDX_MAX))
 			return;
 		dp_htt_alert_print(msg_type, pdev, ring_id, hp_idx, tp_idx,
 				   bkp_time, radio_tt->lmac_path,
@@ -3960,7 +4020,7 @@ static void dp_htt_t2h_msg_handler(void *context, HTC_PACKET *pkt)
 	}
 	case HTT_T2H_MSG_TYPE_VDEVS_TXRX_STATS_PERIODIC_IND:
 	{
-		dp_vdev_txrx_hw_stats_handler(soc, msg_word);
+		dp_vdev_txrx_hw_stats_handler(soc, msg_word, htt_t2h_msg);
 		break;
 	}
 	case HTT_T2H_SAWF_DEF_QUEUES_MAP_REPORT_CONF:
