@@ -4028,8 +4028,9 @@ dp_rx_deliver_lists_if_ready(struct dp_soc *soc, struct dp_vdev *vdev,
 				 vdev, txrx_peer, peer_id, vdev_id))
 		return;
 
-	dp_rx_deliver_to_stack(soc, vdev, txrx_peer, *deliver_head,
-			       *deliver_tail);
+	if (*deliver_head)
+		dp_rx_deliver_to_stack(soc, vdev, txrx_peer, *deliver_head,
+				       *deliver_tail);
 	*deliver_head = NULL;
 	*deliver_tail = NULL;
 	dp_rx_deliver_fast_list(soc, vdev, txrx_peer, peer_id,

@@ -2779,6 +2779,11 @@ dp_rx_validate_rx_callbacks(struct dp_soc *soc,
 {
 	int num_nbuf;
 
+	if (qdf_unlikely(!nbuf_head)) {
+		dp_err("NULL nbuf_head from caller");
+		return QDF_STATUS_E_FAILURE;
+	}
+
 	if (qdf_unlikely(!vdev || vdev->delete.pending)) {
 		num_nbuf = dp_rx_drop_nbuf_list(NULL, nbuf_head);
 		/*
