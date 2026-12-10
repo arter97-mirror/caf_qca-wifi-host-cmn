@@ -519,7 +519,7 @@ dp_tx_populate_bn_hal_desc(struct dp_soc *soc, struct dp_vdev *vdev,
 	hal_tx_desc_set_fw_metadata(hal_tx_desc, vdev->htt_tcl_metadata);
 	hal_tx_desc_set_buf_length(hal_tx_desc, tx_desc->length);
 
-	if (qdf_unlikely(nbuf->ip_summed == CHECKSUM_PARTIAL)) {
+	if (qdf_likely(nbuf->ip_summed == CHECKSUM_PARTIAL)) {
 		hal_tx_desc_set_l3_checksum_en(hal_tx_desc, 1);
 		hal_tx_desc_set_l4_checksum_en(hal_tx_desc, 1);
 	}
@@ -556,7 +556,7 @@ dp_tx_populate_bn_hal_desc(struct dp_soc *soc, struct dp_vdev *vdev,
 	hal_tx_desc_set_fw_metadata(hal_tx_desc_cached, vdev->htt_tcl_metadata);
 	hal_tx_desc_set_buf_length(hal_tx_desc_cached, tx_desc->length);
 
-	if (qdf_unlikely(nbuf->ip_summed == CHECKSUM_PARTIAL)) {
+	if (qdf_likely(nbuf->ip_summed == CHECKSUM_PARTIAL)) {
 		hal_tx_desc_set_l3_checksum_en(hal_tx_desc_cached, 1);
 		hal_tx_desc_set_l4_checksum_en(hal_tx_desc_cached, 1);
 	}
