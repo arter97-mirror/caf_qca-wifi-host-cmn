@@ -160,6 +160,16 @@ static inline bool __qdf_timer_mod(struct __qdf_timer_t *timer, uint32_t msec)
 			 jiffies + __qdf_scaled_msecs_to_jiffies(msec));
 }
 
+static inline bool __qdf_timer_is_pending(struct __qdf_timer_t *timer)
+{
+	return timer_pending(&timer->os_timer);
+}
+
+static inline bool __qdf_timer_is_initialized(struct __qdf_timer_t *timer)
+{
+	return !!timer->callback;
+}
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0))
 static inline bool __qdf_timer_stop(struct __qdf_timer_t *timer)
 {
@@ -171,6 +181,7 @@ static inline void __qdf_timer_free(struct __qdf_timer_t *timer)
 	struct timer_list *os_timer = &timer->os_timer;
 
 	timer_delete_sync(os_timer);
+	timer->callback = NULL;
 
 	if (object_is_on_stack(os_timer))
 		timer_destroy_on_stack(os_timer);
@@ -201,6 +212,7 @@ static inline void __qdf_timer_free(struct __qdf_timer_t *timer)
 	struct timer_list *os_timer = &timer->os_timer;
 
 	del_timer_sync(os_timer);
+	timer->callback = NULL;
 
 	if (object_is_on_stack(os_timer))
 		destroy_timer_on_stack(os_timer);
