@@ -4740,7 +4740,8 @@ void dp_soc_reset_dpdk_intr_mask(struct dp_soc *soc)
 }
 #endif
 
-#ifdef WLAN_DP_LOAD_BALANCE_SUPPORT
+#if defined(WLAN_DP_LOAD_BALANCE_SUPPORT) || \
+	defined(WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY)
 int dp_soc_get_ext_grp_id_from_reo_num(struct cdp_soc_t *cdp_soc,
 				       uint8_t reo_num)
 {

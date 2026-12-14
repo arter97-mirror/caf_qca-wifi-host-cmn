@@ -3633,7 +3633,10 @@ cdp_get_per_ring_pkt_avg(ol_txrx_soc_handle soc,
 	soc->ops->cmn_drv_ops->get_per_ring_pkt_avg(soc, pkt_avg_cnt,
 						    total_avg_pkt_cnt);
 }
+#endif
 
+#if defined(WLAN_DP_LOAD_BALANCE_SUPPORT) || \
+	defined(WLAN_DP_PASSTHRU_RX_IRQ_AFFINITY)
 /**
  * cdp_get_ext_grp_id_from_reo_num() - get ext group id from reo number
  * @soc: Datapath soc handle
