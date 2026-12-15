@@ -3599,6 +3599,25 @@ struct dp_mon_dest_ring_history {
 #endif
 
 /* SOC level structure for data path */
+#ifdef CONFIG_BORON
+#define DP_PEER_INFO_CACHE
+#define DP_PEER_INFO_CACHE_SIZE 8
+
+/**
+ * struct dp_peer_info_cache - per-CPU cache of the last peer info lookup
+ * @mac: peer MAC address
+ * @vdev_id: vdev the lookup was done on
+ * @gen: soc peer_info_gen sampled before the hash find
+ * @info: cached lookup result
+ */
+struct dp_peer_info_cache {
+	uint8_t mac[QDF_MAC_ADDR_SIZE];
+	uint8_t vdev_id;
+	uint32_t gen;
+	struct cdp_peer_output_param info;
+} ____cacheline_aligned;
+#endif
+
 struct dp_soc {
 	/**
 	 * reuse memory section starts
@@ -4302,6 +4321,10 @@ struct dp_soc {
 	struct dp_dal_ctx *dal_ctx;
 	int dp_dal_mode;
 	bool dal_mode_switch_in_progress;
+#endif
+#ifdef DP_PEER_INFO_CACHE
+	qdf_atomic_t peer_info_gen;
+	struct dp_peer_info_cache peer_info_cache[DP_PEER_INFO_CACHE_SIZE];
 #endif
 };
 

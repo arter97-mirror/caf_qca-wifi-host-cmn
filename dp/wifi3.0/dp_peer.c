@@ -663,6 +663,7 @@ void dp_peer_find_hash_remove(struct dp_soc *soc, struct dp_peer *peer)
 	} else {
 		dp_err("unknown peer type %d", peer->peer_type);
 	}
+	dp_peer_info_gen_inc(soc);
 }
 
 uint8_t dp_get_peer_link_id(struct dp_peer *peer)
@@ -759,6 +760,7 @@ void dp_peer_find_hash_remove(struct dp_soc *soc, struct dp_peer *peer)
 
 	dp_peer_unref_delete(peer, DP_MOD_ID_CONFIG);
 	qdf_spin_unlock_bh(&soc->peer_hash_lock);
+	dp_peer_info_gen_inc(soc);
 }
 
 
@@ -3407,6 +3409,7 @@ QDF_STATUS dp_peer_set_tx_classify_idx(struct dp_soc *soc, uint16_t peer_id,
 	if (peer) {
 		peer->txpt_classify_idx = peer_classify_info_idx;
 		peer->txpt_classify_idx_valid = true;
+		dp_peer_info_gen_inc(soc);
 		dp_peer_unref_delete(peer, DP_MOD_ID_HTT);
 		return QDF_STATUS_SUCCESS;
 	}
@@ -4330,6 +4333,7 @@ QDF_STATUS dp_register_peer(struct cdp_soc_t *soc_hdl, uint8_t pdev_id,
 
 	qdf_spin_lock_bh(&peer->peer_info_lock);
 	peer->state = OL_TXRX_PEER_STATE_CONN;
+	dp_peer_info_gen_inc(soc);
 
 	if (peer->vdev->opmode == wlan_op_mode_sta)
 		dp_mon_update_conn_info(peer, sta_desc);
@@ -4369,6 +4373,7 @@ QDF_STATUS dp_peer_state_update(struct cdp_soc_t *soc_hdl, uint8_t *peer_mac,
 	}
 	peer->state = state;
 	peer->authorize = (state == OL_TXRX_PEER_STATE_AUTH) ? 1 : 0;
+	dp_peer_info_gen_inc(soc);
 
 	if (peer->txrx_peer)
 		peer->txrx_peer->authorize = peer->authorize;
@@ -4411,6 +4416,7 @@ QDF_STATUS dp_register_peer(struct cdp_soc_t *soc_hdl, uint8_t pdev_id,
 
 	qdf_spin_lock_bh(&peer->peer_info_lock);
 	peer->state = OL_TXRX_PEER_STATE_CONN;
+	dp_peer_info_gen_inc(soc);
 
 	if (peer->vdev->opmode == wlan_op_mode_sta)
 		dp_mon_update_conn_info(peer, sta_desc);
@@ -4441,6 +4447,7 @@ QDF_STATUS dp_peer_state_update(struct cdp_soc_t *soc_hdl, uint8_t *peer_mac,
 	}
 	peer->state = state;
 	peer->authorize = (state == OL_TXRX_PEER_STATE_AUTH) ? 1 : 0;
+	dp_peer_info_gen_inc(soc);
 
 	if (peer->txrx_peer)
 		peer->txrx_peer->authorize = peer->authorize;
@@ -4776,8 +4783,51 @@ void dp_peer_param_reset_ast_idx(struct cdp_peer_output_param *param)
 }
 #endif
 
+#ifdef DP_PEER_INFO_CACHE
+static inline struct dp_peer_info_cache *
+dp_peer_info_cache_slot(struct dp_soc *soc)
+{
+	uint32_t cpu = qdf_get_smp_processor_id();
+
+	if (qdf_unlikely(cpu >= DP_PEER_INFO_CACHE_SIZE))
+		return NULL;
+
+	return &soc->peer_info_cache[cpu];
+}
+
+static inline bool
+dp_peer_info_cache_get(struct dp_peer_info_cache *slot, struct dp_soc *soc,
+		       uint8_t *peer_mac, uint8_t vdev_id,
+		       struct cdp_peer_output_param *param)
+{
+	if (qdf_likely(slot &&
+		       slot->gen == (uint32_t)qdf_atomic_read(&soc->peer_info_gen) &&
+		       slot->vdev_id == vdev_id &&
+		       !qdf_mem_cmp(slot->mac, peer_mac, QDF_MAC_ADDR_SIZE))) {
+		*param = slot->info;
+		return true;
+	}
+
+	return false;
+}
+
+static inline void
+dp_peer_info_cache_put(struct dp_peer_info_cache *slot, uint32_t gen,
+		       uint8_t *peer_mac, uint8_t vdev_id,
+		       struct cdp_peer_output_param *param)
+{
+	if (!slot || param->state == OL_TXRX_PEER_STATE_INVALID)
+		return;
+
+	qdf_mem_copy(slot->mac, peer_mac, QDF_MAC_ADDR_SIZE);
+	slot->vdev_id = vdev_id;
+	slot->info = *param;
+	slot->gen = gen;
+}
+#endif
+
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_FEATURE_MULTI_LINK_SAP)
-void dp_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl,
+static void __dp_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl,
 			     uint8_t *peer_mac,
 			     uint8_t vdev_id,
 			     struct cdp_peer_output_param *param)
@@ -4819,7 +4869,7 @@ void dp_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl,
 }
 
 #else
-void dp_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl,
+static void __dp_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl,
 			     uint8_t *peer_mac,
 			     uint8_t vdev_id,
 			     struct cdp_peer_output_param *param)
@@ -4830,6 +4880,26 @@ void dp_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl,
 	dp_get_peer_details(soc_hdl, vdev_id, peer_mac, param, false);
 }
 #endif
+
+void dp_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl, uint8_t *peer_mac,
+			     uint8_t vdev_id,
+			     struct cdp_peer_output_param *param)
+{
+#ifdef DP_PEER_INFO_CACHE
+	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
+	struct dp_peer_info_cache *slot = dp_peer_info_cache_slot(soc);
+	uint32_t gen;
+
+	if (dp_peer_info_cache_get(slot, soc, peer_mac, vdev_id, param))
+		return;
+
+	gen = qdf_atomic_read(&soc->peer_info_gen);
+	__dp_get_info_by_peer_mac(soc_hdl, peer_mac, vdev_id, param);
+	dp_peer_info_cache_put(slot, gen, peer_mac, vdev_id, param);
+#else
+	__dp_get_info_by_peer_mac(soc_hdl, peer_mac, vdev_id, param);
+#endif
+}
 
 #endif
 
