@@ -371,12 +371,32 @@ static inline void dp_rx_flush_rx_cached(struct dp_peer *peer, bool drop)
 }
 #endif
 
+#ifdef DP_PEER_INFO_CACHE
+/**
+ * dp_peer_info_gen_inc() - invalidate all cached peer info lookups
+ * @soc: DP soc
+ *
+ * Must be called whenever a peer is created or deleted or any field
+ * reported by dp_get_info_by_peer_mac() changes.
+ */
+static inline void dp_peer_info_gen_inc(struct dp_soc *soc)
+{
+	/* fully ordered: the state change must be visible before the new gen */
+	qdf_atomic_inc_return(&soc->peer_info_gen);
+}
+#else
+static inline void dp_peer_info_gen_inc(struct dp_soc *soc)
+{
+}
+#endif
+
 static inline void
 dp_clear_peer_internal(struct dp_soc *soc, struct dp_peer *peer)
 {
 	qdf_spin_lock_bh(&peer->peer_info_lock);
 	peer->state = OL_TXRX_PEER_STATE_DISC;
 	qdf_spin_unlock_bh(&peer->peer_info_lock);
+	dp_peer_info_gen_inc(soc);
 
 	dp_rx_flush_rx_cached(peer, true);
 }
