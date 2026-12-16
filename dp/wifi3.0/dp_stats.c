@@ -6863,6 +6863,7 @@ void dp_print_soc_tx_stats(struct dp_soc *soc)
 {
 	uint8_t desc_pool_id;
 	struct dp_tx_desc_pool_s *tx_desc_pool;
+	struct dp_tx_desc_pool_s *spcl_tx_desc_pool;
 
 	soc->stats.tx.desc_in_use = 0;
 
@@ -6874,9 +6875,10 @@ void dp_print_soc_tx_stats(struct dp_soc *soc)
 		tx_desc_pool = dp_get_tx_desc_pool(soc, desc_pool_id);
 		soc->stats.tx.desc_in_use +=
 			tx_desc_pool->num_allocated;
-		tx_desc_pool = dp_get_spcl_tx_desc_pool(soc, desc_pool_id);
-		soc->stats.tx.desc_in_use +=
-			tx_desc_pool->num_allocated;
+		spcl_tx_desc_pool = dp_get_spcl_tx_desc_pool(soc, desc_pool_id);
+		if (spcl_tx_desc_pool != tx_desc_pool)
+			soc->stats.tx.desc_in_use +=
+				spcl_tx_desc_pool->num_allocated;
 	}
 
 	DP_PRINT_STATS("Tx Descriptors In Use = %u",
