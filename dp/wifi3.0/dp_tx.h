@@ -2276,6 +2276,10 @@ dp_tx_get_global_desc_in_use(struct dp_global_context *dp_global)
 }
 #endif
 
+#if defined(QCA_DP_TX_OUTSTANDING_IGNORE) && !defined(QCA_TX_LIMIT_CHECK)
+#define DP_TX_OUTSTANDING_IGNORE_EN
+#endif
+
 #ifdef QCA_TX_LIMIT_CHECK
 static inline bool is_spl_packet(qdf_nbuf_t nbuf)
 {
@@ -2558,24 +2562,38 @@ __dp_tx_outstanding_inc(struct dp_soc *soc)
 {
 }
 
+#ifdef DP_TX_OUTSTANDING_IGNORE_EN
+static inline void
+dp_tx_outstanding_inc(struct dp_pdev *pdev)
+{
+}
+#else
 static inline void
 dp_tx_outstanding_inc(struct dp_pdev *pdev)
 {
 	qdf_atomic_inc(&pdev->num_tx_outstanding);
 	dp_update_tx_desc_stats(pdev);
 }
+#endif
 
 static inline void
 __dp_tx_outstanding_dec(struct dp_soc *soc)
 {
 }
 
+#ifdef DP_TX_OUTSTANDING_IGNORE_EN
+static inline void
+dp_tx_outstanding_dec(struct dp_pdev *pdev)
+{
+}
+#else
 static inline void
 dp_tx_outstanding_dec(struct dp_pdev *pdev)
 {
 	qdf_atomic_dec(&pdev->num_tx_outstanding);
 	dp_update_tx_desc_stats(pdev);
 }
+#endif
 
 static inline void
 __dp_tx_outstanding_sub(struct dp_soc *soc, uint32_t count)
@@ -2589,12 +2607,19 @@ __dp_tx_outstanding_sub(struct dp_soc *soc, uint32_t count)
  *
  * Return: void
  */
+#ifdef DP_TX_OUTSTANDING_IGNORE_EN
+static inline void
+dp_tx_outstanding_sub(struct dp_pdev *pdev, uint32_t count)
+{
+}
+#else
 static inline void
 dp_tx_outstanding_sub(struct dp_pdev *pdev, uint32_t count)
 {
 	qdf_atomic_sub(count, &pdev->num_tx_outstanding);
 	dp_update_tx_desc_stats(pdev);
 }
+#endif
 #endif //QCA_TX_LIMIT_CHECK
 
 /**
