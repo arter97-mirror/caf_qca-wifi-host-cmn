@@ -615,12 +615,7 @@ qdf_nbuf_t dp_tx_fast_send_bn(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	DP_STATS_INC(vdev, tx_i[xmit_type].rcvd_in_fast_xmit_flow, 1);
 	DP_STATS_INC(vdev, tx_i[xmit_type].rcvd_per_core[desc_pool_id], 1);
 
-	if (qdf_unlikely(vdev->skip_sw_tid_classification
-			 & DP_TXRX_HLOS_TID_OVERRIDE_ENABLED)) {
-		tid = qdf_nbuf_get_priority(nbuf);
-		if (tid >= DP_TX_INVALID_QOS_TAG)
-			tid = HTT_TX_EXT_TID_INVALID;
-	}
+	tid = dp_tx_fast_get_hlos_tid(vdev, nbuf);
 
 	pdev = vdev->pdev;
 

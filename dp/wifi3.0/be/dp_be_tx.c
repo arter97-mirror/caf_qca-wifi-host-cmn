@@ -2377,13 +2377,7 @@ qdf_nbuf_t dp_tx_fast_send_be(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	if (dp_tx_limit_check(vdev, nbuf))
 		return nbuf;
 
-	if (qdf_unlikely(vdev->skip_sw_tid_classification
-				& DP_TXRX_HLOS_TID_OVERRIDE_ENABLED)) {
-		tid = qdf_nbuf_get_priority(nbuf);
-
-		if (tid >= DP_TX_INVALID_QOS_TAG)
-			tid = HTT_TX_EXT_TID_INVALID;
-	}
+	tid = dp_tx_fast_get_hlos_tid(vdev, nbuf);
 
 	tx_desc = dp_tx_desc_alloc(soc, desc_pool_id, nbuf);
 

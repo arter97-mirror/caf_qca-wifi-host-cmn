@@ -621,6 +621,44 @@ static inline uint8_t dp_get_ext_tx_desc_pool_num(struct dp_soc *soc)
 }
 #endif
 
+#ifdef ATH_TX_PRI_OVERRIDE
+/**
+ * dp_tx_fast_get_hlos_tid() - TID for the fast TX path
+ * @vdev: DP vdev
+ * @nbuf: network buffer
+ *
+ * skb->priority is set by the HDD classifier from the DSCP-to-UP map,
+ * same as the regular TX path does with DP_TX_TID_OVERRIDE.
+ *
+ * Return: TID, or HTT_TX_EXT_TID_INVALID to leave it to HW
+ */
+static inline uint8_t dp_tx_fast_get_hlos_tid(struct dp_vdev *vdev,
+					      qdf_nbuf_t nbuf)
+{
+	uint8_t tid = qdf_nbuf_get_priority(nbuf);
+
+	if (tid >= CDP_DATA_TID_MAX)
+		return HTT_TX_EXT_TID_INVALID;
+
+	return tid;
+}
+#else
+static inline uint8_t dp_tx_fast_get_hlos_tid(struct dp_vdev *vdev,
+					      qdf_nbuf_t nbuf)
+{
+	uint8_t tid = HTT_TX_EXT_TID_INVALID;
+
+	if (qdf_unlikely(vdev->skip_sw_tid_classification &
+			 DP_TXRX_HLOS_TID_OVERRIDE_ENABLED)) {
+		tid = qdf_nbuf_get_priority(nbuf);
+		if (tid >= DP_TX_INVALID_QOS_TAG)
+			tid = HTT_TX_EXT_TID_INVALID;
+	}
+
+	return tid;
+}
+#endif
+
 #if defined(WLAN_MAX_PDEVS) && (WLAN_MAX_PDEVS == 1)
 static inline void dp_update_fw_rsn_cnt(struct dp_soc *soc, uint8_t ring_id,
 					uint8_t tx_status)
